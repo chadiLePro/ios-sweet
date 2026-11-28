@@ -568,6 +568,9 @@ static kern_return_t a52q_without_monitor(void *ent, struct cs_blob *blob)
     printf("A52Q AMFI diagnostic: pinned init signature, no entitlements\n");
     return KERN_SUCCESS;
 }
+static int a52q_bindfs_task(proc_t proc, const char *name);
+static int a52q_lowspace_task(proc_t proc, const char *name);
+static int a52q_persona_task(proc_t proc, const char *name);
 static kern_return_t a52q_bool(const void *ent, const char *name)
 {
     if (sweet_entitlements_bool(ent, name)) return KERN_SUCCESS;
