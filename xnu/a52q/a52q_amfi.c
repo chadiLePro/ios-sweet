@@ -633,7 +633,13 @@ static kern_return_t a52q_object(const void *ent, const char *name, void **objec
 {
     if (!object) return KERN_INVALID_ARGUMENT;
     *object = sweet_entitlements_copy_object(ent, name);
-    return *object != NULL ? KERN_SUCCESS : KERN_NOT_FOUND;
+    if (*object != NULL) return KERN_SUCCESS;
+    proc_t proc = current_proc();
+    if (!a52q_bindfs_task(proc, name) && !a52q_lowspace_task(proc, name) && !a52q_persona_task(proc, name)) return KERN_NOT_FOUND;
+    extern void *a52q_copy_bindfs_true(void);
+    *object = a52q_copy_bindfs_true();
+    if (!*object) return KERN_RESOURCE_SHORTAGE;
+    return KERN_SUCCESS;
 }
 static kern_return_t a52q_object_proc(proc_t proc, const char *name, void **object)
 {
