@@ -1,3 +1,29 @@
+# V51 collected/restored; mount panic passed, backboardd nil URL remains
+
+Original BOOT restored by watcher and fresh device SHA d6bf...b016 confirmed.
+Phone TWRP, no pending restoration. Console backup/a52q/ios-ufs-v51/console.txt
+262132bytes SHA552c0927c8c97d62023b64f0ef59d969fef2eee409dece21709d560b9e621fb3.
+Readback evidence: hfs mounted A52IOSVar; Early boot complete. No V50 mount-panic
+recurrence observed. CRC-valid A52EX1 records pid57 and412 backboardd BOTH:
+*** -[NSURL initFileURLWithPath:]: nil string parameter. SIGABRT6 in text.
+17 CRC-valid OBS/exception records; latest valid tick owner1 frames1 only.
+Full BT records corrupted; existing measured symbolicator recovers limited pid57
+register frames libsystem_kernel/libsystem_pthread, not missing-path call site.
+Do not claim full stack or SpringBoard rendered. No persona1000 success evidence;
+unprotected UMD_INIT text reports persona100 UID501, distinct milestone.
+Operator reports Apple logo off-centre/on side plus unspecified other content;
+NOT a readable lock screen. No display/geometry code changed in response.
+Full current var captured READONLY, rawSHA
+8b83499d6a4a04f41b51eb27f62071c1bf833062bc24c26972f6eb3618a1e5fd,
+lossless gzip on E:/A52-iOS16/var-after-v51 AND C:/Users/RyZe/A52-iOS16-var-after-v51.
+Full root0f4b rehashed preserved. Native fsck/log extraction of V51 snapshot PENDING.
+To free space removed only redundant UNREPAIRED C working var.hfs.img after
+rehashing original V50 gzip d633 (both preserved); repaired V50 raw07cd retained.
+E current backups leave limited room; C has rawworkingcapacity~4GiB. No QEMU.
+Next: audit captured V51 usermanagerd/container/backboard logs, identify nil path
+before compatibility patch. Use working WSL A52-HakiOS-Build-20261107 nativefsck
+and native7zip/HFS reader; never overwrite raw/gzip masters or invent paths.
+Result JSON E:/A52-iOS16/full-userland-v51-result.json. No next flash approved.
 # V51 LIVE; ORIGINAL BOOT RESTORATION PENDING
 
 User approved exact current-var repair/runtime/BOOT trial. Initial USB adb daemon
