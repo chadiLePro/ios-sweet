@@ -1,3 +1,27 @@
+# V51 LIVE; ORIGINAL BOOT RESTORATION PENDING
+
+User approved exact current-var repair/runtime/BOOT trial. Initial USB adb daemon
+failed at3087007744 bytes; resume verified FULL current extent against precise
+source prefix/backup suffix, archived failed receipt and resumed remaining chunks.
+Full4GiB readback07cd...40771 PASS, root0f4b/protected hashes unchanged.
+BOOT6fdbc1c6...ecf61aff flashed/read back; TWRP departure confirmed.
+watch_ios_ufs_v51_restore.py PID2520, generic guard child12416 verified live with
+EXACT receipt backup/a52q/ios-ufs-v51/receipt.json. requires_restore TRUE.
+Operator told FIVE FULL minutes then reset TWRP; no System/format.
+On recovery watcher collects console and restores BOOTd6bf. Verify fresh hash
+and receipt FIRST before new work. Keep logs, do not overwrite/retry trial yet.
+Root RO, runtime var writes ONLY approved16-20GiB. Rollback d633 rawgzip both
+C and E retained. No UI/persona/mount success claimed for V51 yet.
+Kernel a982...b92d sourcee9a6276 fullHFS46476825748, nativefsckrepaironlyheaders.
+# V51 var interrupted/resume verification ACTIVE; DO NOT BOOT
+
+ADB daemon failed after3087007744 bytes written, before next chunk push. Phone recovery and original BOOT unchanged. Failed receipt preserved. Resume script resume_v51_var_install.py session19241 requires full current var SHA to match exact repaired-source prefix and original-backup suffix, plus original host/device checks. Then archives failed receipt and resumes remaining chunks only. Same approved write; no expanded ranges/backup waiver. Log research/v51-var-resume.log. Must wait full readback/root/protected validation before V51 starter.
+
+# V51 exact var repair/runtime/trial APPROVED; installer active
+
+User: yes u can boot it, accepting reviewed exact ranges/rollback. TWRP connected.
+Session84299 a52q_install_full_userland_var_v51.py install --approved-exact-var-write --approved-var-runtime; log research/v51-var-install.log. Wait verified receipt before BOOT starter. No trial running yet.
+
 # V51 READY; no new device writes, exact repair/trial approval pending
 
 Full HFS46476825748 success source e9a6276;102 archived source hashes verified.
