@@ -1,3 +1,37 @@
+# V51 READY; no new device writes, exact repair/trial approval pending
+
+Full HFS46476825748 success source e9a6276;102 archived source hashes verified.
+Kernel a9824d7203f898c16879127fd03ad293a6a812e318fa5f517be13ccc1ca6b92d.
+BOOT full-userland-v51/build/a52q-ios-ufs-UNTESTED.img 96MiB SHA
+6fdbc1c6cc291899a2f0167fe0e895386c1c6063144b37a7f43465d4ecf61aff.
+ONLY product change vs V50 removes double vnode_put after vnode_close on var
+init failure, logs underlying errno. Preserves working display/root/policy/keybag.
+QEMU stayed disabled. Native WSL A52-HakiOS-Build-20261107 has fsck.hfsplus:
+original current var -fn exit8 directory count6065 should6066; separate host copy
+-fy repaired; subsequent -fn exit0. Complete byte comparison shows ONLY volume
+header bytes changed; all file contents/catalog metadata untouched. Seed metadata
+read from native catalog: systembag uid0 gid0 mode0600 SHA d1db41b2...5656 and
+zoneinfo uid0gid0 symlink /usr/share/zoneinfo.default intact.
+Repaired raw on C:/Users/RyZe/A52-iOS16-storage-data-post-v50-native/var.repaired.hfs.img
+SHA07cd53f6f756b81f4cf1992022d55c38581bc55167c65a687b14edf532640771.
+Exact original rollback E:/A52-iOS16/var-after-v50/var.raw.gz rawd633...ec81c,
+also retained C. Snapshot includes reported extra reboot; cannot attribute all
+historical logs to V50. Persona1000 historical failureError1, no V50 success proof.
+Native extraction initially7zip HeadersError; later native fsck confirms/repairs;
+audit.json/log updated in E:/A52-iOS16/storage-data-post-v50-v1. No clean-original
+claim. Container/log data recovered. No fix to speculative NSURL/graphics paths.
+NEW current-var layout file E:/A52-iOS16/storage-data-post-v50-v1/var-layout-post-v50.json
+used in packaged V51 (CRC88fb9fff); not old DED. All payload/master/BOOT bindings
+checked by installer prepare, full source+decompressed rollback hash PASS.
+Review E:/A52-iOS16/full-userland-var-install-v51-review.json ready. Generated
+installer/backend/starter/watch wrappers v51; do NOT execute without new exact
+var[16GiB,20GiB) write/runtime and BOOT96MiB trial approval+operator readiness.
+After approval install via a52q_install_full_userland_var_v51.py install
+--approved-exact-var-write --approved-var-runtime; then start_full_userland_trial_v51.py
+--operator-ready --approved-var-runtime. Confirm watcher explicit ios-ufs-v51 receipt,
+five-minute manual recovery reset. BOOT restoration cannot undo var writes.
+No host suite/kernel emulation run; native filesystem/integrity checks performed.
+Unrelated odd untracked files left untouched. Phone was TWRP/originalBOOTd6bf.
 # V51 cleanup-fix build ACTIVE; readonly var audit permission pending
 
 User asks build/fix everything. Pushed e9a6276, full HFS46476825748 running.
