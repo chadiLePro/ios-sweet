@@ -55,6 +55,9 @@ def validate_runtime_snapshot(snapshot, root_sha256):
     keys={'format','target','offset_bytes','bytes','sha256','root_sha256',
           'source_boot_sha256','source_kernel_sha256','root_preserved',
           'original_boot_restored','other_file_data_preserved','repair_changed_files'}
+    reset = snapshot.get('development_persona_reset') if isinstance(snapshot, dict) else None
+    if reset is not None:
+        keys.add('development_persona_reset')
     if (not isinstance(snapshot,dict) or set(snapshot)!=keys or
         snapshot['format']!='a52q-runtime-var-v1' or snapshot['target']!='/dev/block/sda31' or
         type(snapshot['offset_bytes']) is not int or snapshot['offset_bytes']!=ROOT_BYTES or
@@ -64,15 +67,29 @@ def validate_runtime_snapshot(snapshot, root_sha256):
         any(snapshot[k] is not True for k in ('root_preserved','original_boot_restored','other_file_data_preserved'))):
         raise ValueError('unverified or out-of-range runtime var snapshot')
     changes=snapshot['repair_changed_files']
-    # Observed forced-reset repair affected this active log only. Never silently
-    # accept repairs that alter executable, keybag or other payload file data.
-    if not isinstance(changes,dict) or not set(changes)<={'log/com.apple.xpc.launchd/launchd.log'}:
+    # Ordinary repair may affect this active log only. A persona migration
+    # additionally needs the explicit marker and exact reviewed hash pair below.
+    allowed = {'log/com.apple.xpc.launchd/launchd.log'}
+    if reset is not None:
+        # Explicit, measured V51 development-state migration, not arbitrary
+        # keybag repair or signature-policy relaxation. Apple must regenerate
+        # the missing user persona; systembag is never changed by this path.
+        expected = {
+            'before_sha256': 'fb00b2db2fe979fa9b117874c35c33132a5d9d0175220408f4891af4ae9055cc',
+            'after_sha256': '45afc22a977d118c3b7a263c4d23982a55611a1b4b4f4a1d6846c191f94e1b5b',
+        }
+        if (reset != 'a52q-persona-reset-v1' or not isinstance(changes, dict) or
+                changes.get('keybags/persona.kb') != expected):
+            raise ValueError('unrecognized development persona reset')
+        allowed.add('keybags/persona.kb')
+    if not isinstance(changes,dict) or not set(changes)<=allowed:
         raise ValueError('unreviewed repaired var file data')
     for change in changes.values():
         if (not isinstance(change,dict) or set(change)!={'before_sha256','after_sha256'} or
             any(not digest_valid(change[k]) for k in change) or
             change['before_sha256']==change['after_sha256']):
-            raise ValueError('invalid repaired-log checksum evidence')
+            raise ValueError('invalid repaired-log checksum evidence' if reset is None
+                             else 'invalid declared-file checksum evidence')
 
 
 def inspect_data(path, proof, root_sha256):
