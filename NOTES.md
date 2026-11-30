@@ -1,3 +1,60 @@
+# V52 READY: explicit stale-persona reset, exact write/trial approval PENDING
+
+Host source commit52ac3f7 adds tools/a52q_persona_reset.py, exact opt-in/hash-pair
+validation in a52q_persistent_data.py, docs. NO xnu/shim/kernel changes. V52 uses
+verified V51 kernel a982...b92d (sourcee9a6276, CI46476825748); no new CI needed.
+BOOT shim/out/a52q-full-userland-v52/build/a52q-ios-ufs-UNTESTED.img 96MiB
+SHA c124a1120b57340c3acb8fc9c5dcf7d3ff8e421cecd5afe51ed6424b74416065.
+Kernel/payload/template checks PASS. Native fsck, whole changed-byte checks and
+positive/negative reset validation PASS. QEMU remains OFF, no host test suite.
+
+V51 new native audit: root mounted and backboardd NSURL nil-path crash confirmed;
+container manager reports missing personal persona. Captured UID501 manifest has
+only System100/Default200/Universal; FFFFFFFF system-session99/199 entry retained.
+Historical logs demonstrate no-user-entry branch attempts canonical persona1000.
+Removed ONLY UID501 stale entry and incremented generation1->2 in host copy;
+Apple usermanagerd must regenerate, no ID/type/credentials synthesized. Causality
+to NSURL exception remains hypothesis, personal1000/GUI not yet demonstrated.
+Systembag SHA d1db...5656 uid0/gid0/0600, sessions and timezone symlink unchanged.
+Measured persona file fb00b2db2fe979fa9b117874c35c33132a5d9d0175220408f4891af4ae9055cc
+->45afc22a977d118c3b7a263c4d23982a55611a1b4b4f4a1d6846c191f94e1b5b,
+1366->727 bytes, UID0/gid0/0644 unchanged. Host writer updates only existing file
+data and fork logical size (no catalog key/allocation change). Rejects all other
+states/unknown hashes; no executable/signature-policy relaxation.
+
+Native fsck original V51 var needed volume-header and allocation-bitmap repairs
+(offsets21363/21883, no file payload changes). Repaired image7c32...7beb2. Reset
+image final SHA b68300e91ad893982bf50ad90eedc80aa4dee2ee28a0b845b804c84d55d55485
+C:/Users/RyZe/A52-iOS16-storage-data-post-v51-native/var.repaired.hfs.img.
+Full original-to-candidate comparison limits changes to native repair ranges,
+persona data and its 8-byte logical size; all other file data identical. Native
+-fn after reset passes. Image NTFS-compressed, logical SHA reverified afterward.
+Prior V50 working raw also NTFS compressed; no root/staged original removed.
+Native hfsplus user tools do not support HFSX; NOT used for writes. New bounded
+writer parses inline/overflow extents and prevents bitmap/file overlap. QEMU OFF.
+
+Preserved original V51 rollback raw8b83499d6a4a04f41b51eb27f62071c1bf833062bc24c26972f6eb3618a1e5fd
+lossless gzip BOTH E:/A52-iOS16/var-after-v51 and C:/Users/RyZe/A52-iOS16-var-after-v51.
+New proof/layout E:/A52-iOS16/storage-data-post-v51-reset-v1. Reports include
+persona-reset-applied, byte proof, nativefsck and validation-checks. Full review
+E:/A52-iOS16/persona-reset-v52-review.md and full-userland-var-install-v52-review.json.
+Installer prepare rehashed FULL source, decompressed rollback, payload bindings;
+all PASS. Generated installer/backend/starter/watcher v52 point at new image/plan,
+backup8b and EXACT backup/a52q/ios-ufs-v52 receipt. No new phone write this turn.
+Fresh original BOOTd6bf hash and TWRP confirmed. No restoration pending.
+After explicit NEW exact var[16GiB,20GiB) replacement/runtime and BOOT96MiB trial
+approval plus operator readiness: a52q_install_full_userland_var_v52.py install
+--approved-exact-var-write --approved-var-runtime; THEN starter v52 operator-ready.
+Verify full source/root/protected hashes, dedicated live restoration watcher,
+five-minute manual reset. BOOT restoration cannot undo var changes. Next inspect
+real persona1000/UID501 creation, MCM missing-persona errors and backboardd crash.
+Do not claim SpringBoard or alter display/AppleKeyStore/catalog/UFS speculatively.
+
+Recovered V51 stack via unique CRC-constrained choice of bytes in two damaged
+repetitions; original console untouched, derived-stack-recovery has provenance.
+Only abort/dispatch/startup frames, not original NSURL caller. This is derived
+reconstruction, not a clean original full stack. Native logs include historical
+runs; do not attribute older EPERM/atomic-swap failures to V51.
 # V51 collected/restored; mount panic passed, backboardd nil URL remains
 
 Original BOOT restored by watcher and fresh device SHA d6bf...b016 confirmed.
