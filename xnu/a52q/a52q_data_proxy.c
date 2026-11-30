@@ -151,7 +151,9 @@ static int a52v_init(DTEntry node)
     printf("A52Q var proxy: verified separate 4GiB UFS %s extent; root unchanged\n",
         a52v_writable ? "development-writable" : "read-only");return 0;
 fail:
-    vnode_close(source,FREAD,ctx);vnode_put(source);return error;
+    /* vnode_close consumes both the open usecount and its iocount. */
+    printf("A52Q var proxy: initialization failed error=%d; closing source\n",error);
+    vnode_close(source,FREAD,ctx);return error;
 }
 int a52q_data_fstab(struct sysctl_req *req);
 int a52q_data_fstab(struct sysctl_req *req)

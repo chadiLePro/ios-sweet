@@ -1,3 +1,24 @@
+# V50 evidence preserved; vnode cleanup panic fixed on host, not built
+
+Nov30 user reports extra reboot. Original saved ios-ufs-v50/console.txt preserved.
+Fresh phone original BOOTd6bf SHA verified, recovery connected. Later pstore saved
+separately backup/a52q/ios-ufs-v50-later-recovery, never overwrote V50 console.
+V50 panic vnode_put iocount<1, pid3 mount. Exact V50 symbols resolve stack:
+a52q_sysctl_edt_fstab -> a52q_data_fstab+420 -> vnode_put -> panic.
+Archived vnode.h2037/2038 confirms vnode_close drops BOTH usecount/iocount.
+Host patch a52q_data_proxy.c fail path removes extra vnode_put after vnode_close;
+logs underlying init errno. No guards/CRC/storage changes. NOT built/tested/flashed.
+No persona1000/UID501 or progress past NSURL failure demonstrated by this boot.
+Read-only full root hash0f4b verified. Captured whole4GiB current var lossless,
+SHA d6330beecd8d2f6c7508494964c0a8f57cb2ed13308c7294096dbd2a339ec81c,
+var-after-v50 on E and C:/Users/RyZe/A52-iOS16-var-after-v50-later-reboot.
+Provenance includes extra reboot; cannot call immediate V50-only var snapshot.
+E lacked4GiB workspace so capture ran C then compressed archive copied to E.
+Filesystem/keybag/log audit NOT yet run; audit_var_after_v50.py uses QEMU appliance,
+prior no-QEMU preference retained. TWRP lacks hfsplus driver. No audit.log claimed.
+Next audit readonly working copy on C (space available), inspect original init
+error/CRC mismatch; do NOT bypass stale-var header checks. Root/display/catalog
+and persona patches untouched. No new phone write this turn.
 # V41 PACKAGED from completed artifact; phone disconnected, no flash
 
 Run45623917283 success/source0984ca8 downloaded/101 overlay hashes verified.
