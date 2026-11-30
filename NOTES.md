@@ -1,3 +1,18 @@
+# V51 cleanup-fix build ACTIVE; readonly var audit permission pending
+
+User asks build/fix everything. Pushed e9a6276, full HFS46476825748 running.
+run_v51_package.py session91526 logs research/v51-package-pipeline.log waits build,
+verifies102 source hashes and packages a52q-full-userland-v51. No phone writes.
+Only product delta vs V50: remove double vnode_put after vnode_close on init
+failure, log original errno. Preserve header checks, UI, root, catalog, keybag.
+Current post-extra-reboot var headerCRC c417bf2a != V50 packaged1501260147;
+stale header may trigger initialization failure; V50-only pre-panic bytes unknown.
+Ask user whether earlier no-QEMU can allow read-only Linux filesystem appliance
+on saved C working copy. Native Ubuntu WSL VHDX missing; TWRP lacks HFS support.
+E has1.1GiB free, C9.3GiB. Use C for4GiB audit working copy, keep compressed
+original on BOTH drives. Do not run audit_var_after_v50.py unmodified on E.
+No new trial or storage overwrite approved yet. Need review concrete var layout
+from audited snapshot; old DED profile in package is HOST ONLY not phone ready.
 # V50 evidence preserved; vnode cleanup panic fixed on host, not built
 
 Nov30 user reports extra reboot. Original saved ios-ufs-v50/console.txt preserved.
