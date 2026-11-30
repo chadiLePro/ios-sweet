@@ -1,3 +1,22 @@
+# V52 LIVE; ORIGINAL BOOT RESTORATION PENDING
+
+Approved V52 var b683...5485 installed/full readback verified. Root0f4b and
+protected partitions unchanged. BOOTc124a112...74416065 flashed/read back;
+TWRP departure confirmed. Explicit snapshot/user-persona reset now under trial.
+Operator told FIVE full minutes then reset TWRP, no System or formatting.
+Restoration wrapper watch_ios_ufs_v52_restore.py PID6956, guard child12188,
+EXACT receipt backup/a52q/ios-ufs-v52/receipt.json both live verified.
+requires_restore TRUE. On return watcher collects logs, restores original BOOTd6bf
+with full readback; confirm receipt and fresh device hash FIRST. Preserve evidence.
+Kernel exactV51 a982...b92d, root RO, var writes only16-20GiB. Reset may cause Apple
+usermanagerd to regenerate metadata; no persona1000 or GUI success claimed yet.
+Check canonical personal persona creation UID501 then MCM missing-persona and
+backboardd NSURL nil-path errors. Rollback original raw8b...e5fd gzip retained
+both C and E. BOOT restoration does NOT undo var runtime changes. No QEMU.
+# V52 exact var reset/runtime/BOOT trial APPROVED; installer active
+
+User replied boot it to concrete V52 exact-write review/readiness prompt. TWRP connected. Session29214 a52q_install_full_userland_var_v52.py install --approved-exact-var-write --approved-var-runtime; log research/v52-var-install.log. Wait full source/readback/root/protected verification before starter v52. No V52 BOOT flash yet.
+
 # V52 READY: explicit stale-persona reset, exact write/trial approval PENDING
 
 Host source commit52ac3f7 adds tools/a52q_persona_reset.py, exact opt-in/hash-pair
