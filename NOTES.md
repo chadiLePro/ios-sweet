@@ -1,3 +1,28 @@
+# V53 A52 HID service build ACTIVE; V52 BOOT restored, current var capturing
+
+User said fix it after readonly SWEET/A52 comparison. Source a628ffc adds A52-only
+A52HIDDigitizer.inc and apply.py include/IOResources registration. Existing HID
+base/queue/UserClient reused; NO Redmi touch hardware callbacks or synthetic events.
+Guard a52q_ui and native a52q display canvas1080x2400. Virtual/unassigned IDs,
+A52QDiscoveryOnly=true, InputHardwareAvailable=false. DT-declared surface67x150mm
+from live Samsung S6E3FC3_AMS646YD04 node (BE0043/0096), lcd_typeSDC_80000a;
+NOT measured touch calibration. Evidence backup/a52q/hid-panel-metrics-20261201.json.
+HID registration/newUserClient results added to existing CRC observer5. No framebuffer,
+UFS, keybag, catalog, backboardd binary or RAM-map changes. Touch is NOT functional.
+Cause of NSURL exception NOT established; this repairs missing registry discovery.
+Full HFS46675737364 running. finish_v53_build.py session86534 log v53-build.log
+verifies104 archived sources. Expected vs V51:101 unchanged, KernelConfigTables
+changed, SweetHID.cpp/new include added. No QEMU. Do not claim build passed yet.
+
+V52 experimental BOOT was STILL installed on Dec1 when task began. TWRP connected;
+resumed already-authorized watcher, collected missing-console error and restored
+original BOOT. Fresh SHA d6bf...b016 confirmed; restoration NOT pending now.
+V52 pstore absent; cannot infer its boot success or claim persona regeneration.
+Current device var fullSHA e37ed8b3019d1a78c8c33203041632dac279958aa99311017a090e7fdc7f09f5,
+differs from installedb683. Read-only capture_var_v52.py session90554 active,
+log research/v52-capture.log, C:/Users/RyZe/A52-iOS16-var-after-v52. Preservecurrent
+state, audit nativefsck/logs; DO NOT reapply stale V51 persona reset or old var image.
+No new test or userdata write authorized yet. Sourcecompile independent of capture.
 # V52 LIVE; ORIGINAL BOOT RESTORATION PENDING
 
 Approved V52 var b683...5485 installed/full readback verified. Root0f4b and
