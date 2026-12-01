@@ -74,6 +74,12 @@ def apply(root, filesystem='mockfs'):
     for ui_name in software_ui.PINS:
         ui_path='iokit/Kernel/arm/'+ui_name
         changes[ui_path]=software_ui.transform(ui_name,read(ui_path))
+    hid_path='iokit/Kernel/arm/hid/SweetHID.cpp'
+    hid=read(hid_path)
+    if hashlib.sha256(hid.encode()).hexdigest()!='cb8afe01c324d084d95e46bfe42575a2e1200f07155326bdd1448ee4c71ccb8a':
+        raise ValueError('reviewed shared HID source changed')
+    changes[hid_path]=hid+'\n#if defined(A52Q)\n#include "A52HIDDigitizer.inc"\n#endif\n'
+    changes['iokit/Kernel/arm/hid/A52HIDDigitizer.inc']=(HERE/'A52HIDDigitizer.inc').read_text()
     for ui_name in ('a52q_ui_bridge.h','a52q_ui_copy.h','A52DevelopmentPower.cpp','a52q_fb_console.h'):
         changes['iokit/Kernel/arm/'+ui_name]=(HERE/ui_name).read_text()
     for ui_name in ('a52q_ui_bridge.c','a52q_ui_profile.h','a52q_ui_bridge.h'):
@@ -238,6 +244,7 @@ def apply(root, filesystem='mockfs'):
             '    "   \'IONameMatch\' = \'ARM,v8\'; \'IOProbeScore\' = 10000:32; },"\n'
             '    " { \'IOClass\' = IOCoreSurfaceRoot; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = IOCoreSurfaceRoot; },"\n'
             '    " { \'IOClass\' = AppleCLCD; \'IOProviderClass\' = IOPlatformDevice; \'IONameMatch\' = \'a52q,display\'; },"\n'
+            '    " { \'IOClass\' = A52HIDDigitizer; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = A52HIDDigitizer; },"\n'
             '    " { \'IOClass\' = IOWatchdog; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = IOWatchdog; },"\n'
             '#endif\n#if defined(ARM64_BOARD_CONFIG_SWEET)')
     # Read-only software observation of CPU signal state, not SMP startup.
