@@ -1,5 +1,15 @@
 # V54 bounded pixel-copy diagnostic BUILDING; no new phone-write approval
 
+Host post-V53 repair/recheck/compare finished: ONLY same5 header bytes changed,
+before4e0b...a67b -> cd1ad8136b057bdbd21aedfb5273a348fd272d96be169834bb97ca31151c2fab.
+Root/file data/persona preserved. Native fsck recheck0. Fresh physical device var
+hash independently4e0b...a67b matches capture; research/v53-current-var-hash.log.
+storage-data-post-v53-v1/var-layout-post-v53.json prepared successfully.
+package_v54_build.py staged, awaiting verified C artifact46693604618. Then
+prepare_v54_trial.py generates strict header/backend/starter/watcher from V53
+with new hashes/source0c7051b; DOES NOT flash. Header prepare host-only must
+pass before final concrete review/approval. No V54 hardware write authorized.
+
 User asked fix screen. V53 evidence cannot establish source pixels vs scanout
 failure, so no speculative format/stride or daemon changes. Source0c7051b pushed:
 ONLY xnu/a52q/software_ui.py, A52-only observer after existing copy. First/power2
