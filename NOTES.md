@@ -1,4 +1,14 @@
-# V54r2 READY — same kernel, early collector; new exact-write approval PENDING
+# V54r2 exact two-header/runtime/BOOT trial APPROVED; installer checking
+
+User replied "fix it and boot" to concrete V54r2 exact two-header/BOOT/runtime
+review and readiness request. Running a52q_update_var_header_v54r2.py install
+--approved-exact-var-write --approved-var-runtime, session82155,
+research/v54r2-header-install.log. Wait full varC4/root/protected VERIFIED before
+starter. Then start_full_userland_trial_v54r2.py --operator-ready
+--approved-var-runtime, confirm exact receipt watcher + recovery departure.
+No claimed screen fix; same diagnostic kernel. No V54r2 BOOT flash yet.
+
+# V54r2 packaged review (approved above)
 
 No new phone writes. Original BOOT restored/fresh SHA d6bf...b016. V54 user saw
 flashing colours and ONE reset straight to TWRP. No pixel records survived;
