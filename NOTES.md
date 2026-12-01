@@ -1,4 +1,40 @@
-# V54 bounded pixel-copy diagnostic BUILDING; no new phone-write approval
+# V54 PACKAGED — exact header/runtime/BOOT approval and readiness PENDING
+
+Full HFS46693604618 SUCCESS, source0c7051b. Kernel
+ff6a1e1bf121affd024a90d2ae6afd54160b083d106ea3d1ee2884139bab2c27.
+104 archived overlay hashes verified:103 unchanged, SweetFramebuffer.cpp only
+changed by bounded source/destination pixel diagnostic. Artifact on C (not E):
+C:/Users/RyZe/A52-iOS16/builds/46693604618/artifact. No QEMU/host test suites.
+Payload/build/package/header host-prepare all exit0. BOOT96MiB
+shim/out/a52q-full-userland-v54/build/a52q-ios-ufs-UNTESTED.img SHA
+d637b3cb3566a9564886fe9694649e87473c0d40dd918f1cc3e75aede136f90e.
+
+Review E:/A52-iOS16/display-pixel-v54-review.md and var-header-v54-review.json.
+NO V54 phone writes. Original BOOT d6bf...b016 remains restored. New exact
+approval needed: initial sda31 [17179869184,17179873280) =4096B header only;
+temporary BOOT sda19 [0,100663296); bounded runtime /var16-20GiB, five-minute
+operator-reset trial. Full backup4e0b...a67b C var-after-v53 gzip verified against
+fresh physical device hash. Host repaircd1a...2fab changes ONLY5 header bytes;
+all file/persona/systembag data unchanged. No old snapshot/persona reset.
+
+After approval run a52q_update_var_header_v54.py install
+--approved-exact-var-write --approved-var-runtime; wait full var/root/protected
+readback VERIFIED. Then start_full_userland_trial_v54.py --operator-ready
+--approved-var-runtime. Both files privately reviewed pins/ranges4096 and full
+4GiB proofs, source0c7051b/current BOOT d637. Watcher wrapper
+watch_ios_ufs_v54_restore.py uses EXACT backup/a52q/ios-ufs-v54/receipt.json.
+Confirm live watcher/child and recovery departure; user needs five full minutes
+then TWRP reset. BOOT restores/hash verifies; cannot undo runtime var. Never
+restore stale header after runtime changes; full capture rollback separate approval.
+
+The screen is NOT fixed/verified yet. V54 observes blit success, source/dest
+strides/rect/hash/mismatch/nonuniform samples at12 attempts. No new pixel writes,
+DSI setup or CTL_START; existing mapping/logo/UFS/catalog/KeyStore remain intact.
+Decode only current nonce CRC-valid records. Matched samples don't prove whole
+frame correctness; mismatch may reflect concurrent producer mutation. Need actual
+trial evidence before deciding source compositor vs copy vs scanout fix.
+
+# Historical V54 preparation/build (completed above)
 
 Host post-V53 repair/recheck/compare finished: ONLY same5 header bytes changed,
 before4e0b...a67b -> cd1ad8136b057bdbd21aedfb5273a348fd272d96be169834bb97ca31151c2fab.
