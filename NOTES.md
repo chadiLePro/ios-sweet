@@ -1,4 +1,28 @@
-# V54 exact header/runtime/BOOT trial APPROVED; installer checking
+# V54 LIVE — ORIGINAL BOOT RESTORATION PENDING
+
+Approved V54 header4096B update VERIFIED full varcd1a...2fab; fullroot/protected
+unchanged. BOOTd637...f90e installed/read back; starter1581 finished exit0,
+recovery USB departure confirmed. Runtime /var writes gated16-20GiB only.
+User told FIVE full minutes then reset to TWRP, no System or formatting.
+Confirmed watcher8892 watch_ios_ufs_v54_restore.py and child14924
+watch_pending_boot_restore.py --receipt EXACT backup/a52q/ios-ufs-v54/receipt.json.
+Receipt requires_restore TRUE, reboot_disconnect_observed TRUE,
+original_boot_restored FALSE. On return collect CRC-valid blit records and confirm
+watcher original BOOTd6bf...b016 full restoration receipt + FRESH physical hash.
+Preserve new /var state; no old snapshot/persona reset. BOOT restore doesn't
+undo runtime /var. V54 is pixel-copy diagnostic, no claimed screen/lockscreen fix.
+Need actual source/dest hashes/mismatch counts before selecting rendering change.
+
+# Header verification and starter history
+
+Header helper18511 finished exit0:4096B written, full /var cd1a...2fab readback
+verified, full root/protected/GPT unchanged, original BOOT preserved. Exact receipt
+backup/a52q/ios-var-header-update-v54/receipt.json verified TRUE. Started
+start_full_userland_trial_v54.py --operator-ready --approved-var-runtime;
+research/v54-start.log and backup/a52q/ios-ufs-v54/install.log. Wait starter
+completion then confirm watcher EXPLICIT receipt and recovery USB departure.
+
+# V54 exact trial approval (header completed above)
 
 User answered "yes" to exact V54 4096B sda31 header update, temporary96MiB
 BOOT and bounded16-20GiB runtime /var five-minute trial plus operator readiness.
