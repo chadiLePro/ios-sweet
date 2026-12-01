@@ -1,4 +1,43 @@
-# V53 A52 HID service build ACTIVE; V52 BOOT restored, current var capturing
+# V53 packaged; HID discovery fix compiled; exact header-write/trial approval PENDING
+
+2026-12-01: source a628ffc, full HFS CI46675737364 SUCCESS. Kernel
+75351d623de3f7bd3430438d58548ba283386ad1d4841d3741528c0e33e9cef8;
+104 archived overlay sources checked. No QEMU or broad host test suite.
+BOOT shim/out/a52q-full-userland-v53/build/a52q-ios-ufs-UNTESTED.img,
+SHA30e21039a66c16954b667b2112b6ab6036dec43e6dcf6223b0abcd17732e5d3c,
+96MiB. New A52 HID discovery provider ONLY; no hardware touch events or GUI proof.
+Source files xnu/a52q/A52HIDDigitizer.inc and apply.py; UFS/display/KeyStore/catalog
+unchanged. See docs/A52Q-HID-DISCOVERY.md. NOT proven causal fix for NSURL crash.
+
+V52 original BOOT restored, fresh physical SHA d6bf...b016 verified. No V52 pstore
+survived. Full current /var captured/readback/decompressed verified as E37:
+e37ed8b3019d1a78c8c33203041632dac279958aa99311017a090e7fdc7f09f5,
+C:/Users/RyZe/A52-iOS16-var-after-v52/var.raw.gz (NEW capture on C only).
+Recovered logs show canonical persona1000 Type5 UID501 allocated; launchd says
+Successfully spawned SpringBoard[26] and backboardd[57]. No visible UI established.
+Preserve regenerated persona state; DO NOT rerun V52 persona reset.
+
+Native WSL fsck -fn found structural integrity OK but dirty clean-unmount flag.
+Host-only -fy then -fn succeeds. Full 4GiB comparison proves ONLY FIVE header
+bytes changed: [1030,1031),[1032,1036); all file data unchanged. Working image
+C:/Users/RyZe/A52-iOS16-storage-data-post-v52-native/var.hfs.img, SHA
+a68bf5033c6236814e7cfe9c76bc27b5476140f531b5d0b99e21f735c3efb9a6.
+No flag guard weakened. Review E:/A52-iOS16/hid-discovery-v53-review.md and
+var-header-v53-review.json. Proposed initial write ONLY sda31
+[17179869184,17179873280) = 4KiB; runtime /var writes16-20GiB, BOOT96MiB.
+No NEW phone writes this turn. User exact metadata-write/trial approval needed.
+
+Prepared private helpers research/a52q_update_var_header_v53.py (prepare PASSED;
+install --approved-exact-var-write --approved-var-runtime), then
+start_full_userland_trial_v53.py --operator-ready --approved-var-runtime.
+Header helper verifies full current E37, full after A68, root/protected/GPT/model,
+no userdata mounts, only dd4096B. Backend pins approved receipt/full var/BOOT.
+Watcher watch_ios_ufs_v53_restore.py EXACT backup/a52q/ios-ufs-v53/receipt.json;
+collect pstore and restore/hash original BOOT after manual five-minute TWRP reset.
+BOOT rollback does NOT undo runtime var. Header rollback only before runtime and
+only if full var is known E37/A68; later full-capture rollback needs separate approval.
+
+# Historical V53 build start (superseded by status above)
 
 User said fix it after readonly SWEET/A52 comparison. Source a628ffc adds A52-only
 A52HIDDigitizer.inc and apply.py include/IOResources registration. Existing HID
