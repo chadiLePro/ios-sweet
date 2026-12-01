@@ -1,4 +1,14 @@
-# V54 PACKAGED — exact header/runtime/BOOT approval and readiness PENDING
+# V54 exact header/runtime/BOOT trial APPROVED; installer checking
+
+User answered "yes" to exact V54 4096B sda31 header update, temporary96MiB
+BOOT and bounded16-20GiB runtime /var five-minute trial plus operator readiness.
+a52q_update_var_header_v54.py install --approved-exact-var-write
+--approved-var-runtime active session18511, research/v54-header-install.log.
+Wait full verified var/root/protected readback before BOOT starter. No V54
+BOOT flash yet. Then start_full_userland_trial_v54.py --operator-ready
+--approved-var-runtime; confirm watcher EXACT ios-ufs-v54 receipt and departure.
+
+# V54 packaged review (approved above)
 
 Full HFS46693604618 SUCCESS, source0c7051b. Kernel
 ff6a1e1bf121affd024a90d2ae6afd54160b083d106ea3d1ee2884139bab2c27.
