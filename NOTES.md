@@ -1,4 +1,25 @@
-# V53 audit COMPLETE; original BOOT restored; HID open works, UI still flashes
+# V54 bounded pixel-copy diagnostic BUILDING; no new phone-write approval
+
+User asked fix screen. V53 evidence cannot establish source pixels vs scanout
+failure, so no speculative format/stride or daemon changes. Source0c7051b pushed:
+ONLY xnu/a52q/software_ui.py, A52-only observer after existing copy. First/power2
+attempts1..2048 (12 reports),64 bounded source/destination samples per report,
+hashes/mismatch/nonuniform counts plus copy status/strides/rect. No writes added
+to pixels, MMIO or storage. A dsb before readback orders writes; a mismatch may
+also mean concurrent producer mutation, not automatically a bad blitter. Existing
+source4352/dest4320 row copy, VM_WIMG_IO/logo, UFS, KeyStore/catalog remain intact.
+Expected map104 files:103 unchanged, SweetFramebuffer.cpp changed. Full HFS
+Actions46693604618 active; finish_v54_build.py session39755, v54-build.log.
+Verifier downloads C:/Users/RyZe/A52-iOS16/builds/46693604618 (E too small),
+checks104 archived sources/kernel and new diagnostic string. No QEMU/suites.
+
+Host post-V53 working var copy native fsck repair/recheck/byte comparison active
+session63146, research/v53-header-byte-proof.log. Sourcegzip4e0b...a67b preserved.
+No device writes. This is only to prepare current-state safe trial layout; do
+not replace files/reset persona. If repair metadata-only, stage narrow header
+review; new exact storage/runtime/BOOT trial approval needed after packaging.
+
+# V53 audit complete (baseline retained)
 
 Native audit completed exit0. Full lossless capture4e0b...a67b verified, native
 7zip listing/extraction and readonly fsck -fn exit0; source image rehashed
