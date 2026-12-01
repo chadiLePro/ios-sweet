@@ -38,3 +38,22 @@ The target trial still requires its reviewed BOOT and bounded writable-/var
 approval and a manual return to TWRP for log collection and BOOT restoration.
 QEMU and broad host suites remain disabled; the full supported kernel build and
 its archived source hashes are the build verification.
+
+## V54 log-retention result
+
+The operator reported flashing colours and one reset straight to TWRP. The
+watcher restored original BOOT and a fresh physical hash matched its backup.
+However, `console-ramoops-0` was absent. The old collector saved the remote
+`cat: ... No such file or directory` error as console.txt. That file is not a
+boot log. Pstore was mounted with ramoops registered; its remaining pmsg file,
+Samsung last_kmsg and recovery logs contained no A52 observer records. No pixel
+comparison or rendering conclusion can be drawn from this trial.
+
+`tools/a52q_pstore_capture.py` now captures existing pstore records read-only,
+reports console availability explicitly, rejects remote cat-error text, preserves
+hashes and can filter observer records by trial nonce and CRC. It never removes
+pstore or writes device storage. The private restoration watcher now calls it
+immediately on recovery connection before BOOT hashing/staging. The private
+backend also rejects a missing-console error instead of labeling it console data.
+Restoration still runs even when collection fails. These host changes improve
+capture/reporting; they do not prove why the console record was lost.

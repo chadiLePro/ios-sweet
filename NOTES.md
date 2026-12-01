@@ -1,4 +1,41 @@
-# V54 LIVE — ORIGINAL BOOT RESTORATION PENDING
+# V54 returned — original BOOT restored/fresh hash verified; console MISSING
+
+Operator confirms ONE reset straight to TWRP; do not blame extra reboots.
+Fallback /proc/last_kmsg2097136B, /tmp/recovery.log41485B and cache last_log.gz
+archived/audited: no A52OBS strings/valid records. Collector cause not established.
+New host-only tools/a52q_pstore_capture.py reports genuine absence, preserves
+records/hashes, optional current-nonce CRC filter; actual current-device run
+backup/...v54/pstore-audit/capture.json console_available FALSE/errors{}.
+Private watch_pending_boot_restore.py now collects early-pstore BEFORE BOOT hash
+on recovery; a52q_xnu_device_test.py rejects cat-error/empty console data. Both
+prior private versions retained as *.before-v54-audit.py. Kernel untouched.
+
+Post-V54 snapshot finished and independent physical var hash matches:
+b5db371b84ac04e4d9580e1207348c5eccdd1db7dfb10369dee740b06796a1d1,
+C:/Users/RyZe/A52-iOS16-var-after-v54/var.raw.gz. Full root unchanged. No writes.
+Post-V53 host image LZX compression completed/logical SHAcd1a...2fab unchanged.
+C free then dropped from6.9GiB to1.1GiB; native audit STOPPED before image creation.
+Post-V52 host image LZX compression now session54089, expected logical SHAa68...fb9a6.
+After completion/hash verify free>4GiB+128MiB, retry audit_v54_native.py: empty
+output directory exists, script now accepts ONLY empty dir and creates standard
+NTFS-compressed working image. Maintains worst-case-space guard. No QEMU/suites.
+Do not delete backups/master, do not flash again until retained state audited.
+
+User saw flashing colours. Watcher restored BOOT/full readback; receipt
+requires_restore FALSE/original_boot_restored TRUE. Fresh physical BOOTd6bf...b016
+confirmed. NO V54 pixel records recovered: console.txt65B is cat missing-file
+error; kernel-ui-result empty. Do NOT infer copying worked/failed from this trial.
+TWRP pstore mounted, ramoops registered1MiB@b4600000, console absent; only pmsg
+file262132B remains, now archived pmsg-ramoops-0.bin. Zero A52OBS strings/valid
+records in pmsg. /dev/mem absent; do not create device or guess raw-memory reads.
+Asked operator async whether single reset or repeated reboot; answer optional.
+
+Preserve current /var via read-only capture next; low C space3GiB. Host-only NTFS
+LZX compression of C post-v53-native/var.hfs.img running session83878, then logical
+rehash MUST remain cd1a...2fab. Frees space without deleting backups/master.
+Then adapt capture_var_v53.py ->v54, new C var-after-v54 gzip. No phone writes.
+
+# Historical V54 live (now restored above)
 
 Approved V54 header4096B update VERIFIED full varcd1a...2fab; fullroot/protected
 unchanged. BOOTd637...f90e installed/read back; starter1581 finished exit0,
