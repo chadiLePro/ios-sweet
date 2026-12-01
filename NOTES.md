@@ -1,4 +1,53 @@
-# V54 returned — original BOOT restored/fresh hash verified; console MISSING
+# V54r2 READY — same kernel, early collector; new exact-write approval PENDING
+
+No new phone writes. Original BOOT restored/fresh SHA d6bf...b016. V54 user saw
+flashing colours and ONE reset straight to TWRP. No pixel records survived;
+console.txt is missing-file error, not genuine console. Host collector fix57540d8:
+tools/a52q_pstore_capture.py, early capture before BOOT hash/staging; private
+backend rejects cat-errors/empty data and preserves existing captures on retry.
+No kernel/pstore/display/source-map changes. Do not claim screen fix or cause.
+
+V54 full /var backup C:/Users/RyZe/A52-iOS16-var-after-v54/var.raw.gz raw SHA
+b5db371b84ac04e4d9580e1207348c5eccdd1db7dfb10369dee740b06796a1d1,
+lossless/decompressed hash + independent physical device hash match. Root0f4b
+unchanged. Native fsck found filecount4544->4545, freeblocks876051->876034;
+host repair/recheck PASS. FULL4GiB compare proves ONLY20 bytes in primary and
+alternate512B headers changed; all file/persona/systembag data unchanged.
+Repaired working image C:/Users/RyZe/A52-iOS16-storage-data-post-v54-native/var.hfs.img
+SHAc4da4f1125f3cba0bd4d01f718e4d882209c4d4b1b3a6603ebc550ead2c70aae.
+Working images post-v52/post-v53 LZX compressed/logical hashes a68/cd1 unchanged;
+new post-v54 classic NTFS compressed. Do NOT delete backups/master/source.
+
+User provided D: (NTFS,104GiB free) after C fell to250MiB. New artifacts on D.
+Redundant full D working-image copy was slow, STOPPED; partial explicitly renamed
+D:/A52-iOS16/storage-data-post-v54-native/var.hfs.img.INCOMPLETE, not used anywhere.
+Verified source remains C. D stores small catalog/extracted logs/plans/BOOT.
+Latest persistent launchd.log says Successfully spawned SpringBoard26/backboardd57,
+running states; persona1000 still loaded. Not proof healthy services/visible UI.
+
+REUSE exact kernelff6a1e1bf121affd024a90d2ae6afd54160b083d106ea3d1ee2884139bab2c27,
+source0c7051b/full HFS46693604618 passed104 archive hashes. No rebuild/QEMU/suites.
+BOOT D:/A52-iOS16/a52q-full-userland-v54r2/build/a52q-ios-ufs-UNTESTED.img,
+96MiB SHAdc240ecef33b8ce39b1ec4b0b4147d7c5006e4bbbf5086157133c3ddea2ff3ed.
+Payload/build/package/header host-prepare all PASS; private scripts ast parsed.
+Review D:/A52-iOS16/display-v54r2-review.md and var-header-v54r2-review.json.
+
+APPROVAL NEEDED: TWO4KiB sda31 blocks [17179869184,17179873280) and
+[21474832384,21474836480), total8192B; BOOTsda19 [0,100663296); bounded runtime
+/var16-20GiB for one FIVE-minute trial with operator ready. No formatting/rootwrite.
+After approval: a52q_update_var_header_v54r2.py install --approved-exact-var-write
+--approved-var-runtime; wait full varC4/root/protected VERIFIED. Then
+start_full_userland_trial_v54r2.py --operator-ready --approved-var-runtime.
+Header helper fixed positions(0,SIZE-4096), seek/read4096 each, bytes_written sum;
+backend checks plural exactranges/kind a52q-var-headers-v1/total8192/hashbinding.
+Preboot rollback allows4 full-volume hashes for old/new header combinations,
+otherwise recovery separately reviewed. Never stale-header rollback after runtime.
+Wrapper watch_ios_ufs_v54r2_restore.py EXACT backup/a52q/ios-ufs-v54r2/receipt.json;
+confirm watcher/child and recovery departure before reporting trial started.
+On return verify early-pstore/current nonce records + original BOOT restoration.
+BOOT restoration cannot undo /var changes. No V54r2 phone operation authorized yet.
+
+# Historical V54 return/audit (completed above)
 
 Operator confirms ONE reset straight to TWRP; do not blame extra reboots.
 Fallback /proc/last_kmsg2097136B, /tmp/recovery.log41485B and cache last_log.gz
