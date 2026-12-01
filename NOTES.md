@@ -1,4 +1,28 @@
-# V53 exact header/BOOT/runtime trial APPROVED; header helper running
+# V53 LIVE — ORIGINAL BOOT RESTORATION PENDING
+
+V53 approved trial installed/readback exit0, recovery USB departure confirmed.
+BOOT30e21039...2e5d3c, kernel75351d...e9cef8; full root unchanged. Header4KiB
+update VERIFIED previously, varA68 verified before BOOT install. Runtime writes
+gated16-20GiB only. User instructed FIVE full minutes then reset to TWRP, no System
+or formatting. No visible UI / HID-client success result yet.
+Confirmed watcher PID3424 watch_ios_ufs_v53_restore.py and child15728
+watch_pending_boot_restore.py --receipt EXACT backup/a52q/ios-ufs-v53/receipt.json.
+Receipt requires_restore TRUE, reboot_disconnect_observed TRUE,
+original_boot_restored FALSE. User must return to TWRP; watcher collects retained
+pstore and restores original BOOTd6bf...b016. On return confirm restoration receipt
+and fresh physical BOOT hash FIRST. Preserve new var/persona state; no old snapshot.
+BOOT rollback does NOT undo runtime var. Trial sourceHID discovery only, no touch.
+
+# V53 header update VERIFIED; starter completion recorded above
+
+Header helper finished exit0: exactly4096B sda31 offset17179869184 written,
+full4GiB afterSHA a68...fb9a6 verified; root/protected/GPT unchanged, original BOOT
+preserved. backup/a52q/ios-var-header-update-v53/receipt.json verified TRUE.
+start_full_userland_trial_v53.py --operator-ready --approved-var-runtime now
+session20182, research/v53-start.log, backup/a52q/ios-ufs-v53/install.log.
+Still final readback checks before flash; verify departure and watcher when done.
+
+# V53 exact header/BOOT/runtime trial APPROVED (header now completed above)
 
 User replied "boot it" to exact V53 4096-byte sda31 header update, temporary
 96MiB BOOT and bounded16-20GiB runtime /var trial review/readiness question.
