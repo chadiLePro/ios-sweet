@@ -1,4 +1,14 @@
-# V53 packaged; HID discovery fix compiled; exact header-write/trial approval PENDING
+# V53 exact header/BOOT/runtime trial APPROVED; header helper running
+
+User replied "boot it" to exact V53 4096-byte sda31 header update, temporary
+96MiB BOOT and bounded16-20GiB runtime /var trial review/readiness question.
+research/a52q_update_var_header_v53.py install --approved-exact-var-write
+--approved-var-runtime active session14410, log research/v53-header-install.log.
+TWRP connected. Wait VERIFIED full var/root/protected readbacks before starter.
+No V53 BOOT flash yet. Then start_full_userland_trial_v53.py --operator-ready
+--approved-var-runtime and confirm watcher explicit ios-ufs-v53 receipt.
+
+# V53 packaged review (approval now granted above)
 
 2026-12-01: source a628ffc, full HFS CI46675737364 SUCCESS. Kernel
 75351d623de3f7bd3430438d58548ba283386ad1d4841d3741528c0e33e9cef8;
