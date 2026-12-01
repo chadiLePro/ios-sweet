@@ -1,4 +1,46 @@
-# V53 LIVE — ORIGINAL BOOT RESTORATION PENDING
+# V53 audit COMPLETE; original BOOT restored; HID open works, UI still flashes
+
+Native audit completed exit0. Full lossless capture4e0b...a67b verified, native
+7zip listing/extraction and readonly fsck -fn exit0; source image rehashed
+unchanged. No host repair, phone write, QEMU or new trial. All new data on C only.
+Corrected Windows-backslash catalog filter via extract_v53_system_logs.py;
+27 selected log paths extracted. No new backboardd/SpringBoard crashreport
+in captured catalog. Latest launchd.log marks SpringBoard27/backboardd57 running
+(lines778/859), no later exit entry found for those services in this log. Spawn
+and job-state reports do NOT prove healthy services or UI rendering. Persona1000
+still in usermanagerd manifest load. Do not reset persona or reapply old var.
+
+Display outcome remains logo then flashing colours. 122 unique CRC-valid observer
+records,40 corrupt copies rejected. hid_open ret0 confirms new service client
+opened; owner2/frames2334 confirms accepted display updates, not a lockscreen.
+SourceBGRA4352 and destination4320 already correctly separated row by row;
+do not guess stride/pixel-format changes. Full source-pixel vs destination
+readback comparison is the next useful diagnostic, not more daemon stubs.
+No new candidate or hardware trial approved/prepared after V53. Preserve pstore
+and C post-v53 var backup. docs/A52Q-HID-DISCOVERY.md records actual result.
+
+# V53 returned; BOOT restored; capture details
+
+User observed crisp logo, then disappearance/flashing colours. No lock-screen
+success. Watcher collected console and restored BOOT; receipt requires_restore
+FALSE/original_boot_restored TRUE. Fresh adb physical SHA d6bf...b016 confirmed.
+Read-only post-trial full root hash0f4b unchanged. New4GiB var capture
+C:/Users/RyZe/A52-iOS16-var-after-v53/var.raw.gz, raw/decompressed verified SHA
+4e0b89286ce3742b1dd0ed74c45d0c539c3f0f77fac088688a9ba2382a00a67b.
+No additional phone writes. Keep TWRP open. Native readonly host audit running
+research/audit_v53_native.py session68573, research/v53-native-audit.log;
+working C:/Users/RyZe/A52-iOS16-storage-data-post-v53-native/var.hfs.img.
+
+research/analyze_v53_console.py saved observer-verified.json:122 unique CRC-valid
+records,40 corrupt candidate copies rejected. V53 HID client open succeeds
+type65737563/ret00000000/hardware_events0. Later owner2 and frames2334. These
+prove accepted update/flush operations, NOT rendered SpringBoard lockscreen.
+Pstore backboardd surface2/3 BGRA1080x2400 sourcebpr4352. Exact compiled
+SweetFramebuffer.cpp already calls a52q_ui_copy_rect with source stride4352
+and destination4320 independently, row by row. Do NOT guess 3-byte/stride fix.
+Latest persistent crash/service log review pending native extraction.
+
+# Historical V53 live trial (restored above)
 
 V53 approved trial installed/readback exit0, recovery USB departure confirmed.
 BOOT30e21039...2e5d3c, kernel75351d...e9cef8; full root unchanged. Header4KiB
