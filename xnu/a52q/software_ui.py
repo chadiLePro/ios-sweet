@@ -75,7 +75,33 @@ def transform(name, source):
             '\tfFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;\n#if defined(A52Q)\n\tfFlushTicks=1; /* software timer 16667us; physical panel Hz unproven */\n#endif')
         change('\t\t\tsweet_console_muted = 1;', '#if defined(SWEET)\n\t\t\tsweet_console_muted = 1;\n#endif')
         old='\t\t\t\tmemcpy((void *)(fPixels + (uint64_t)(dy + y) * fRowBytes + (uint64_t)dx * 4),\n\t\t\t\t    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),\n\t\t\t\t    (size_t)w * 4);'
-        a52copy='\t\t\t(void)a52q_ui_copy_rect((volatile uint32_t *)fPixels,(uint64_t)fRowBytes*fHeight,fWidth,fHeight,fRowBytes,\n\t\t\t    (const uint8_t *)src,s->memory->getLength(),s->width,s->height,s->bytesPerRow,s->offset,sx,sy,dx,dy,w,h);'
+        a52copy='''			int copied=a52q_ui_copy_rect((volatile uint32_t *)fPixels,(uint64_t)fRowBytes*fHeight,fWidth,fHeight,fRowBytes,
+			    (const uint8_t *)src,s->memory->getLength(),s->width,s->height,s->bytesPerRow,s->offset,sx,sy,dx,dy,w,h);
+			/* Bounded read-only evidence: preserve the copy, format, mapping and START.
+			 * Samples compare memory after copying; concurrent producer writes may
+			 * cause mismatches, so this is not a GPU fence or a rendering claim. */
+			static unsigned a52copy_attempt;
+			unsigned attempt=__atomic_add_fetch(&a52copy_attempt,1U,__ATOMIC_RELAXED);
+			if (attempt<=2048 && !(attempt&(attempt-1))) {
+				uint32_t shash=2166136261U,dhash=2166136261U,first=0;
+				unsigned different=0,varied=0;
+				if (copied) {
+					__asm__ volatile("dsb sy" ::: "memory");
+					for (unsigned sample=0;sample<64;sample++) {
+						uint64_t index=(uint64_t)sample*((uint64_t)w*h-1)/63;
+						uint32_t x=(uint32_t)(index%(uint32_t)w),y=(uint32_t)(index/(uint32_t)w);
+						uint32_t sv=*(const volatile uint32_t *)(src+s->offset+(uint64_t)(sy+y)*s->bytesPerRow+(uint64_t)(sx+x)*4);
+						uint32_t dv=*(const volatile uint32_t *)(fPixels+(uint64_t)(dy+y)*fRowBytes+(uint64_t)(dx+x)*4);
+						if (!sample) first=sv;
+						varied+=sv!=first;different+=sv!=dv;
+						shash=(shash^sv)*16777619U;dhash=(dhash^dv)*16777619U;
+					}
+				}
+				char body[168];
+				snprintf(body,sizeof(body),"blit n=%u sid=%u ok=%d sp=%u dp=%u off=%u r=%d,%d,%d,%d,%d,%d sh=%08x dh=%08x neq=%u vary=%u",
+				    attempt,id,copied,s->bytesPerRow,fRowBytes,s->offset,sx,sy,dx,dy,w,h,shash,dhash,different,varied);
+				a52q_ui_observe(5,body);
+			}'''
         oldloop='\t\t\tfor (int32_t y = 0; y < h; y++) {\n'+old+'\n\t\t\t}'
         new='#if defined(A52Q)\n'+a52copy+'\n#else\n'+oldloop+'\n#endif'
         old=oldloop
