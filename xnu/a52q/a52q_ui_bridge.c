@@ -69,8 +69,20 @@ static void a52q_ui_dump_pipe(void)
     }
 }
 
+static int a52ui_pipe_dumped;
+static void a52q_ui_dump_pipe(void)
+{
+    if (__atomic_exchange_n(&a52ui_pipe_dumped, 1, __ATOMIC_ACQ_REL)) return;
+    static const uint64_t addr[] = { 0xae05004ULL, 0xae05008ULL, 0xae0500cULL, 0xae05010ULL };
+    for (unsigned i = 0; i < 4; i++) {
+        volatile uint32_t *r = (volatile uint32_t *)ml_io_map(addr[i], 4);
+        if (r) printf("A52PIPE %llx=%08x\n", (unsigned long long)addr[i], *r);
+    }
+}
+
 void a52q_ui_heartbeat(unsigned poweroff)
 {
+    a52q_ui_dump_pipe();
     a52q_ui_dump_pipe();
     /* Called only by the framebuffer workloop, every5s. Reads only the same
      * mapped registers and64 bounded framebuffer samples; no device writes. */
