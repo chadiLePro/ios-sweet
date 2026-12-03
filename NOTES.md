@@ -22,7 +22,11 @@ clean cd1a restore).
   (prepare passed), a52q_full_userland_device_test_v61r2.py,
   start_full_userland_trial_v61r2.py, watch_ios_ufs_v61r2_restore.py,
   package_v61r2_build.py.
-- NEXT, phone write: install the 4 KiB primary header at
+- DONE 2026-12-03T18:50Z (user: "Yes, write it"): 4 KiB header installed.
+  Receipt backup/a52q/ios-var-header-update-v61r2/receipt.json verified:
+  full readback 98f78f1b…, root and protected partitions unchanged, stock BOOT
+  still in place, phone in TWRP.
+- (was NEXT) phone write: install the 4 KiB primary header at
   sda31[16GiB,16GiB+4KiB). This needs explicit user confirmation.
   - Precondition: the full /var range is 935ff26f.
   - Postcondition: full readback is 98f78f1b and root 0f4b… is unchanged.
