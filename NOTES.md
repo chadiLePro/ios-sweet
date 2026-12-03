@@ -1,3 +1,19 @@
+# V61r3 TRIAL RUNNING (started 2026-12-03, user: "Ready, start it")
+
+- BOOT b0fa3930… was installed and read back; the phone left recovery.
+- Watcher PID 296 restores stock BOOT d6bf…b016 when the phone is back in
+  TWRP. Receipt: backup/a52q/ios-ufs-v61r3/receipt.json.
+- /var at boot: c786fc9c… (post-V61r2 + DataMigration.plist skip).
+- What to watch for:
+  - the progress bar ending or disappearing;
+  - backboardd releasing the SpringBoard check-in, then lock screen or
+    home screen.
+- On return:
+  - verify the BOOT restore;
+  - read console.txt;
+  - capture /var;
+  - check launchd.log for datamigrator exiting early and SpringBoard spawning.
+
 # V61r3 READY: skip the rerunning data migration (2026-12-03)
 
 User chose "Skip migration in /var".
