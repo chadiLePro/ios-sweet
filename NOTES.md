@@ -1,4 +1,129 @@
-# V59 building (a74927e, CI 47152922209); V58 RESULT (2026-12-03)
+# V61 RESULT: FIRST STABLE iOS UI ON PANEL (2026-12-03)
+
+OBSERVED (operator photo): crisp white Apple logo and an iOS progress bar about
+1/3 full, no flashing; the bar advanced slowly over a run longer than 5 min.
+The logo and bar sit low on the screen (bar at ~82% of the height); the cause
+of the offset is unknown (geometry/scale question, not investigated).
+- V61 writes no CTL_FLUSH/CTL_START after the logo, so the panel refresh
+  happens without us (auto-refresh location still unknown: pingpong reads 0;
+  INTF_1 tear values lost with the console).
+- Kicks were the cause of the V57-V60 flashing (inference strongly supported).
+- Stock BOOT restored; fresh d6bf…b016.
+- NO kernel console was recovered (RAM console absent after the long run/hard
+  reset). Only pmsg-ramoops-0 (262132 B, sha 872ab848…) was archived to
+  backup/a52q/ios-ufs-v61/. No A52OBS records, so the intf1/push values are
+  unknown.
+- /var backup (the user asked to keep the progress): research/capture_var_v61.py,
+  read-only, writes D:/A52-iOS16-var-after-v61/var.raw.gz + capture.json.
+  NEXT: fsck-repair a host copy (as for V53/V54); then install the repaired
+  image instead of clean cd1a, so the next boot continues the migration
+  (needs user approval).
+- Keep V61 no-kick behaviour as the baseline for V62.
+
+# V61 LIVE log (completed)
+
+The operator reported (live, unverified by console yet): "i got the ios
+loading bar its progressing but slowly". V61 writes NO CTL_FLUSH/CTL_START
+after the logo, so updated frames reach the panel without manual kicks.
+STRONG evidence for hardware auto-refresh, and that the manual kicks
+(V57-V60) caused the flashing.
+- The operator is running past 5 minutes (allowed; watcher 13564/1996 waits
+  indefinitely).
+- Console ring is ~1MiB: setup records may roll off after ~20 min.
+- On return: verify the BOOT restore, decode intf1/push records, get a photo.
+
+# V61 packaged (BOOT 949758de…ffe7, kernel 2c2bd130…8d76); /var restore done
+
+ARCHIVE MOVE DONE:
+- 141 items were moved to D:\A52-iOS16-archive (MOVED.json, move.log), all with
+  robocopy rc<8 and no sources left behind.
+- Free space after the move: C 13.8 GB, D 27.6 GB, E 40.3 GB.
+- Kept and verified present: C post-v53-native var.hfs.img, E register-sources,
+  E full-userland-root-plan-v52.json, E storage-data-post-v53-v1,
+  backup/a52q stock backups, V58-V61 builds.
+
+# V61 build (be9a7a5, CI 47166470521); V60 RESULT (2026-12-03)
+
+V60 trial (18:40): still flashing. The watcher restored BOOT; fresh d6bf…b016.
+OBSERVED:
+- "pp0 te=0 vs=0 line=0>0 ar=0 pp1 … ar=0": every pingpong_0/1 register at
+  0xae71000/0xae71800 reads 0, so the auto-refresh path never ran.
+- Kicks n=2.. were the same as V59 (DSI stuck at 5, FIFO underflow).
+- The auto-refresh hypothesis is UNTESTED, not refuted.
+- Logo-phase DSI toggling without kicks was seen again in V59
+  (evidence of hardware refresh).
+
+V61 (xnu/a52q/a52q_ui_bridge.c):
+- After the logo kick: NO CTL_FLUSH/CTL_START, no display register writes.
+  Each flush only logs "push … iar= il=".
+- Logs INTF_1 tear registers (0xae6b800 + 0x280/0x284/0x2a8/0x2b4; offsets from
+  memory of sde_hw_intf INTF_TEAR_*) as "intf1 te= vs= line= ar=".
+- How to read the V61 trial:
+  - Gray, stable SpringBoard screen → hardware auto-refresh confirmed; the
+    manual kick was the bug.
+  - Logo frozen, no flashing → no auto-refresh; a proper kick needs the
+    auto-refresh disable/handshake. Find the real TE/auto-refresh registers
+    using "intf1" plus the DSI toggling.
+- /var dirty after V60: restore before the trial (needs user approval).
+- Scripts: generate v61 from v60 the same way, pin the post-V60 /var hash
+  (read it first).
+
+# V60 notes; V59 RESULT; archive move (2026-12-03)
+
+V59 operator: clean Apple logo from 18:05 to about 18:08, then flashing once
+SpringBoard took over. The watcher restored BOOT; fresh d6bf…b016. OBSERVED:
+- Clocks: dispcc MDP RCG CFG 0x107 = src1 (PLL0) div 4, CBCR 0x221 (on).
+  PLL0 L 0x47, alpha 0xe000 → 1380 MHz, so MDP = 345 MHz (ftbl rate).
+  byte0 CFG 0x101 and pclk0 CFG 0x100 come from the DSI PHY PLL.
+  MDP clock is NOT the cause.
+- DSI: CMD_CFG0 8 (RGB888); CMD_CFG1 0x13c2c (2c/3c, DCS insert);
+  STREAM0_CTRL 0x0ca90039 (WC 3241 = 1080*3+1, DT 0x39); TOTAL 09600438;
+  TRIG 4. Consistent.
+- During the logo (frames=1, no kicks from us) DSI_STATUS toggles 0/5 tick to
+  tick. The hardware refreshes on its own: bootloader pingpong AUTO-REFRESH
+  (inference).
+- Kick n=2 (first SpringBoard frame) found DSI idle (xfer idle=1 us=0). From
+  then on DSI stays 5 forever: each later kick runs 60 ms busy, lanes HS,
+  fifo after = 99991390 (MDP + lane FIFO underflow) even though the sticky
+  bits were cleared before the kick.
+CONCLUSION (inference): a manual CTL_START on an auto-refreshing pipe wedges
+the DSI stream.
+
+V60 (xnu/a52q/a52q_ui_bridge.c):
+- At setup, log "pp0 te= vs= line= ar= pp1 …"; pingpong_0 = 0xae71000 and
+  pingpong_1 = 0xae71800 (upstream SC7180 catalog + MDP 0xae01000). The PP
+  offsets (+0x30 AUTOREFRESH_CONFIG, +0x2c LINE_COUNT) are from memory of
+  sde_hw_pingpong.c and are NOT verified from a source file.
+- If PP0 AUTOREFRESH_CONFIG BIT31 is set: no CTL_FLUSH/CTL_START; the flush
+  just counts and logs "push n= ar= line= dsi= fifo=".
+- Otherwise the kick is the same as V59.
+- If "pp0 … ar=" shows BIT31 clear, the hypothesis is wrong; look at line
+  counts and DSI toggling.
+
+Disk: on user request, obsolete artifacts are being moved to
+D:\A52-iOS16-archive with robocopy /MOVE (manifest MOVED.json, move.log).
+- Moving: E builds/*, E var-after-v*, var-range-backup-v1, the pre-v53
+  storage-data-*, small E v50-v57 files; C post-v50/51/52/54-native,
+  C var-after-v5*, C builds 46693604618..46970183965,
+  shim/out/a52q-full-userland-v50..v57r2.
+- KEPT: C post-v53-native var.hfs.img, E full-userland-root-plan-v52.json and
+  storage-data-post-v53-v1 (packaging reads them), register-sources, v58/v59
+  files and builds, all backup/a52q stock backups.
+- The var receipts' backup_file C:/…/var-after-v53/var.raw.gz now lives under
+  D:\A52-iOS16-archive\C\.
+- /var after V59 is dirty again: restore before the V60 trial (user approval).
+
+# V59 trial (completed; result above)
+
+- Run 47152922209 verified hfs; kernel cceff6d2…9915; BOOT 5c771820…1b2b.
+- Clean /var restore verified cd1a (receipt
+  backup/a52q/ios-full-userland-var-restore-v59). The post-V58 /var was not kept.
+- The starter succeeded and watcher 3724 is running on
+  backup/a52q/ios-ufs-v59/receipt.json.
+- On return: verify the BOOT restore, then decode the dsicfg/dispcc/pll0/xfer
+  records.
+
+# V59 build notes; V58 RESULT (2026-12-03)
 
 V58: the operator still saw flashing colours. The watcher restored BOOT; fresh
 d6bf…b016. Upstream dsi.xml bit names, with the DSI 6G +4 register shift
