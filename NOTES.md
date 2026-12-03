@@ -1,3 +1,39 @@
+# V61r2 READY: continue post-V61 /var (2026-12-03)
+
+User approved: "Yes, repair and continue" (keep the migration progress; no
+clean cd1a restore).
+- Host repair (research/repair_var_v61.py, compare_v61_header_repair.py):
+  - Working copy: D:/A52-iOS16-storage-data-post-v61-native/var.hfs.img.
+  - Read-only fsck: "appears to be OK" (no structural damage).
+  - The kUnmounted bit was not set, so inspect_data refused the image.
+  - `fsck.hfsplus -fy` set it silently.
+  - Full byte diff: only 5 bytes changed, primary header [1030,1031)+[1032,1036).
+  - Repaired SHA 98f78f1b1b4be6a33bb96cdc1a0b7a5c99d899da956c64b59920d48b90a78741.
+- WSL gotcha: distro A52-HakiOS-Build-20261107 mounts only C:/E:, so every
+  call must mount D: first: `mount -t drvfs D: /mnt/d` (the mount is lost
+  when the distro stops).
+- Var plan: E:/A52-iOS16/storage-data-post-v61-v1/var-layout-post-v61.json
+  (sha d7d4fe77…). Persona 1000 present; systembag preserved.
+- V61r2 BOOT (V61 kernel 2c2bd130… unchanged; new var plan):
+  - Image: shim/out/a52q-full-userland-v61r2/build/a52q-ios-ufs-UNTESTED.img
+  - BOOT 54acb2bd0ff003697309f869fec9270c8fcf7a9cd09ed503e7a8a3857f8655ac.
+  - Candidate: E:/A52-iOS16/full-userland-v61r2-candidate.json.
+- Scripts (research/, gitignored): a52q_update_var_header_v61r2.py
+  (prepare passed), a52q_full_userland_device_test_v61r2.py,
+  start_full_userland_trial_v61r2.py, watch_ios_ufs_v61r2_restore.py,
+  package_v61r2_build.py.
+- NEXT, phone write: install the 4 KiB primary header at
+  sda31[16GiB,16GiB+4KiB). This needs explicit user confirmation.
+  - Precondition: the full /var range is 935ff26f.
+  - Postcondition: full readback is 98f78f1b and root 0f4b… is unchanged.
+  - Command: `research/a52q_update_var_header_v61r2.py install
+    --approved-exact-var-write --approved-var-runtime`
+- THEN, with the operator ready:
+  `start_full_userland_trial_v61r2.py --operator-ready --approved-var-runtime`
+- Rollback before boot: `a52q_update_var_header_v61r2.py rollback
+  --approved-exact-var-rollback` (restores the 935ff26f header). The full
+  capture stays on D:.
+
 # V61 RESULT: FIRST STABLE iOS UI ON PANEL (2026-12-03)
 
 OBSERVED (operator photo): crisp white Apple logo and an iOS progress bar about
