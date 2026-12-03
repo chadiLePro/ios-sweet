@@ -81,6 +81,26 @@ static const uint64_t a52ui_diag_address[A52D_COUNT] = {
 static volatile uint32_t *a52ui_flush_reg;
 static volatile uint32_t *a52ui_diag[A52D_COUNT];
 static unsigned a52ui_kicks;
+/* V59: V58 showed DSI_FIFO_STATUS CMD_MDP_FIFO_UNDERFLOW (0x80) plus HS FIFO
+ * underflow on all four lanes, and DSI_STATUS stuck at 5 (MDP stream busy).
+ * Before any kick, snapshot (read-only) the DSI command-mode configuration and
+ * the SC7180-family dispcc MDP/byte/pixel clock RCGs, branches and PLL0. Per
+ * kick: clear only the sticky FIFO error bits (write-1-to-clear, as the vendor
+ * dsi_ctrl_hw_cmn_clear_error_status does) and time the transfer. */
+#define A52Q_UI_DSI_FIFO_ERRORS 0xcccc4489U
+static const uint64_t a52ui_cfg_address[] = {
+    0xae94040ULL, 0xae94044ULL, 0xae94058ULL, 0xae9405cULL, /* CMD_CFG0/1, STREAM0 CTRL/TOTAL */
+    0xae94084ULL, 0xae94194ULL, 0xae941b8ULL,               /* TRIG_CTRL, MDP_IDLE_CTRL, MDP_CTRL2 */
+    0xaf020c8ULL, 0xaf020ccULL, 0xaf0200cULL,               /* MDP clk: CMD_RCGR, CFG, CBCR */
+    0xaf02110ULL, 0xaf02114ULL, 0xaf02028ULL,               /* byte0 clk: CMD_RCGR, CFG, CBCR */
+    0xaf02098ULL, 0xaf0209cULL, 0xaf020a0ULL, 0xaf020a4ULL, 0xaf020a8ULL, /* pclk0: CMD, CFG, M, N, D */
+    0xaf00000ULL, 0xaf00004ULL, 0xaf0000cULL, 0xaf00038ULL, /* PLL0 MODE, L, USER_CTL, FRAC */
+};
+#define A52Q_UI_CFG_COUNT (sizeof(a52ui_cfg_address)/sizeof(a52ui_cfg_address[0]))
+static int a52ui_cfg_dumped;
+static void a52ui_dump_config(void);
+static uint32_t a52ui_clear_fifo_errors(void);
+static void a52ui_transfer_report(uint32_t fifo_before,uint32_t fifo_after,int idle,uint64_t elapsed_us,unsigned stop_seen);
 static void a52ui_map_kick_registers(void);
 static uint32_t a52ui_diag_read(unsigned index);
 static void a52ui_kick_report(int flushed,uint32_t pre_flush,uint32_t post_flush,unsigned latched,
@@ -91,6 +111,43 @@ static void a52ui_map_kick_registers(void)
     a52ui_flush_reg=(volatile uint32_t *)ml_io_map(A52Q_UI_CTL_FLUSH_ADDR,4);
     for (unsigned i=0;i<A52D_COUNT;i++)
         a52ui_diag[i]=(volatile uint32_t *)ml_io_map(a52ui_diag_address[i],4);
+}
+static void a52ui_dump_config(void)
+{
+    if (__atomic_exchange_n(&a52ui_cfg_dumped,1,__ATOMIC_ACQ_REL)) return;
+    uint32_t v[A52Q_UI_CFG_COUNT];
+    for (unsigned i=0;i<A52Q_UI_CFG_COUNT;i++) {
+        volatile uint32_t *r=(volatile uint32_t *)ml_io_map(a52ui_cfg_address[i],4);
+        v[i]=r ? *r : 0xdeadbeefU;
+    }
+    char body[168];
+    snprintf(body,sizeof(body),"dsicfg c0=%08x c1=%08x s0c=%08x s0t=%08x trig=%08x idle=%08x c2=%08x fifo=%08x clk=%08x",
+        v[0],v[1],v[2],v[3],v[4],v[5],v[6],a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_CLK));
+    a52q_ui_observe(0,body);
+    snprintf(body,sizeof(body),"dispcc mdp=%08x/%08x/%08x byte=%08x/%08x/%08x pclk=%08x/%08x/%08x/%08x/%08x",
+        v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15],v[16],v[17]);
+    a52q_ui_observe(0,body);
+    snprintf(body,sizeof(body),"pll0 mode=%08x l=%08x uctl=%08x frac=%08x",v[18],v[19],v[20],v[21]);
+    a52q_ui_observe(0,body);
+}
+static uint32_t a52ui_clear_fifo_errors(void)
+{
+    if (!a52ui_diag[A52D_FIFO]) return 0xdeadbeefU;
+    uint32_t sticky=*a52ui_diag[A52D_FIFO]&A52Q_UI_DSI_FIFO_ERRORS;
+    if (sticky) {
+        *a52ui_diag[A52D_FIFO]=sticky;
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    return *a52ui_diag[A52D_FIFO];
+}
+static void a52ui_transfer_report(uint32_t fifo_before,uint32_t fifo_after,int idle,uint64_t elapsed_us,unsigned stop_seen)
+{
+    unsigned n=a52ui_kicks;
+    if (n>16 && (n&(n-1))) return;
+    char body[168];
+    snprintf(body,sizeof(body),"xfer n=%u idle=%d us=%llu fifo=%08x>%08x lanes_active=%u dsi=%08x lane=%08x",
+        n,idle,(unsigned long long)elapsed_us,fifo_before,fifo_after,stop_seen,*a52ui_regs[6],a52ui_diag_read(A52D_LANE));
+    a52q_ui_observe(0,body);
 }
 static uint32_t a52ui_diag_read(unsigned index)
 {
@@ -255,6 +312,7 @@ int a52q_ui_framebuffer(uint64_t *phys,uint32_t *w,uint32_t *h,uint32_t *stride)
         if (!a52ui_mapping_valid()) goto reject;
         /* Optional: an unmapped flush register falls back to V57 START-only. */
         a52ui_map_kick_registers();
+        a52ui_dump_config();
         __atomic_store_n(&a52ui_state,1,__ATOMIC_RELEASE);
         a52ui_report(0x10);
         a52q_fb_console_start();
@@ -309,6 +367,7 @@ static int a52ui_flush_internal(int report)
     /* Frame 0 (boot logo) keeps the proven START-only kick as a control. */
     uint32_t pre_flush=a52ui_flush_reg ? *a52ui_flush_reg : 0xffffffffU;
     uint32_t pre_intr=a52ui_diag_read(A52D_INTR),pre_intr2=a52ui_diag_read(A52D_INTR2),pre_dsi=*a52ui_regs[6];
+    uint32_t fifo_before=a52ui_clear_fifo_errors();
     int flushed=a52ui_flush_reg && a52ui_frames && pre_flush==0;
     if (flushed) {
         *a52ui_flush_reg=A52Q_UI_FLUSH_MASK_CTL;
@@ -327,8 +386,22 @@ static int a52ui_flush_internal(int report)
         while ((post_flush=*a52ui_flush_reg)&A52Q_UI_FLUSH_MASK_CTL) if (mach_absolute_time()>=deadline) break;
         latched=!(post_flush&A52Q_UI_FLUSH_MASK_CTL);
     }
+    /* Time the transfer: spin (no WFI) until CMD_MODE_MDP_BUSY clears or 60 ms;
+     * count samples where any lane left stop state (HS activity). */
+    uint64_t xfer_start=mach_absolute_time(),now=xfer_start;
+    nanoseconds_to_deadline(60*NSEC_PER_MSEC,&deadline);
+    int idle=0;unsigned lanes_active=0;
+    while (!(idle=!(*a52ui_regs[6]&4U))) {
+        if (a52ui_diag[A52D_LANE] && (*a52ui_diag[A52D_LANE]&0x1fU)!=0x1fU && lanes_active<0xffffU) ++lanes_active;
+        if ((now=mach_absolute_time())>=deadline) break;
+    }
+    uint64_t elapsed_ns=0;absolutetime_to_nanoseconds(now-xfer_start,&elapsed_ns);
+    uint32_t fifo_after=a52ui_diag_read(A52D_FIFO);
     ++a52ui_frames;
-    if (report) a52ui_kick_report(flushed,pre_flush,post_flush,latched,pre_intr,pre_intr2,pre_dsi);
+    if (report) {
+        a52ui_kick_report(flushed,pre_flush,post_flush,latched,pre_intr,pre_intr2,pre_dsi);
+        a52ui_transfer_report(fifo_before,fifo_after,idle,elapsed_ns/1000,lanes_active);
+    }
     if (report && a52ui_frames<=3) a52ui_report(0x30);
     __atomic_store_n(&a52ui_busy,0,__ATOMIC_RELEASE);return 1;
 fail:
