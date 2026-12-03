@@ -2,8 +2,8 @@
 
 OBSERVED (operator photo): crisp white Apple logo and an iOS progress bar about
 1/3 full, no flashing; the bar advanced slowly over a run longer than 5 min.
-The logo and bar sit low on the screen (bar at ~82% of the height); the cause
-of the offset is unknown (geometry/scale question, not investigated).
+The operator confirmed the logo and bar are fully centred on the panel (the
+photo was cropped); there is no geometry issue.
 - V61 writes no CTL_FLUSH/CTL_START after the logo, so the panel refresh
   happens without us (auto-refresh location still unknown: pingpong reads 0;
   INTF_1 tear values lost with the console).
