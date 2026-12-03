@@ -1,3 +1,94 @@
+# V61r2 RESULT: migration bar stuck at ~35% (2026-12-03)
+
+OBSERVED (operator):
+- The bar advanced smoothly to ~35% and then froze for over 22 min; the
+  operator reset to TWRP.
+- The watcher restored stock BOOT with a full readback (receipt phase
+  "original BOOT restored with full readback").
+
+Console (backup/a52q/ios-ufs-v61r2/console.txt, 256 KiB ring, wrapped):
+- The panel frame counter climbs to frames=57 by tick 0xb5, then stays at
+  57; the last tick seen, 0x2f3, shows frames=59 (only 2 frames in ~9 min).
+  This matches the frozen bar.
+- No panic and no crash loop.
+- boot-args still `cpus=1`.
+- The log repeats "hfs: set hardlink bit on vol=iOS16Pristine cnid=321234".
+  This is noise from the read-only root, not the cause.
+
+/var capture (read-only):
+- D:/A52-iOS16-var-after-v61r2/var.raw.gz, SHA 4 GiB a8ac83ab…183c.
+- Root 0f4b… is unchanged.
+- Logs extracted by research/extract_var_v61r2_logs.py to
+  D:/A52-iOS16-storage-data-post-v61r2-native/files.
+
+launchd.log (V61r2 boot, flushed up to boot+20 min):
+- datamigrator[124] (user/501) has been running since 16:01:46 and
+  migrationpluginwrapper[137] since 16:02:12. NEITHER exits through to the
+  end of the log.
+- No abnormal exits or crash loops: only DumpPanic and iomfb_fdr_loader
+  exit(1), both harmless.
+- The system is badly CPU-starved:
+  - spawn→running takes a median of 70 s at 4-8 min, with a maximum of
+    405 s;
+  - PowerUIAgent needed 112 s just to start;
+  - there are almost no spawns after 12 min, so one long task is
+    monopolising the CPU.
+
+DataMigrator CrashReporter (3 stackshots, one per boot: V61, V61r2 and an
+earlier one):
+- All three say "PRECAUTIONARY stackshot - migration might be hung" for the
+  plugin com.apple.-0LaunchServicesMigrator (user-agnostic, >2 min), with
+  migration type "erase".
+- The files are truncated at ~16 KB, so they contain no migrator thread
+  stacks.
+
+No com.apple.DataMigration.plist exists and /var/datamigrator is empty, so
+the migration has never completed and reruns from scratch every boot. The
+Redmi port saw the same thing: one run took 1+ h on cpus=1. It fixed this
+with v10, by writing /var/mobile/Library/Preferences/
+com.apple.DataMigration.plist {LastSystemVersion: 20H392} (501:501 0600).
+
+CONCLUSION:
+- Inference: nothing crashed. A migration plugin (unknown which; the ~35%
+  step stays unnamed because unified-log tracev3 was not decoded) is running
+  on a single A55 that is starved.
+- Two unblock paths, both needing approval:
+  1. Pre-write com.apple.DataMigration.plist into /var to skip the migration
+     (proven on Redmi). This is a file-data change, not header-only, so it
+     needs a full var install plus a new plan.
+  2. SMP, to make the migration finish.
+
+SMP assessment (code read only, nothing built):
+- Hardware: 8 cores. MPIDR 0x000-0x500 are A55 (0x805); 0x600/0x700 are A76
+  (0x804). PSCI 1.0 via SMC (live.dtb). This is the same layout as Redmi
+  sweet SM7150.
+- Redmi already booted SMP: patch 0065 (SweetCPU PSCI CPU_ON,
+  sweet_secondary_entry in start.s, PoC cache cleans in cpu.c, cpus= clamp
+  in machine_routines.c), then 0078 (8 cores).
+- a52q today:
+  - xnu/a52q/A52CPU.cpp accepts only num_cpus==1 and panics on
+    startCPU/secondaries;
+  - ml_set_max_cpus(1);
+  - the ADT in tools/a52q_payload.py make_adt emits one cpu0 node;
+  - the cmdline is hard-coded cpus=1;
+  - apply.py widens only the cpu.c observer and the sweet_early guards to
+    A52Q. The start.s secondary entry, the cpu.c PoC cleans and the
+    machine_routines cpus clamp stay SWEET-only.
+- Work for V62-SMP (overlay only):
+  1. make_adt: emit N cpu nodes (reg=MPIDR, cpu-id, cluster-id,
+     cluster-type E/P) from live.dtb.
+  2. A52CPU.cpp: port the SweetCPU multi-CPU start/startAll/initCPU/
+     signalCPU(target MPIDR)/startCPU(PSCI 0xC4000003 via smc).
+  3. apply.py: widen the guards for sweet_secondary_entry plus the start.s
+     dsb, the cpu.c PoC cleans and the cpus clamp; define the max CPU count
+     in A52Q.h.
+  4. cmdline cpus=N. Start with 6 A55s, then 8.
+  5. Audit the single-CPU assumptions in the overlay: RAM-console serial,
+     ui_bridge MMIO state, UFS polling/var write path,
+     A52DevelopmentPower, IOWatchdog stub.
+- Risk: Samsung EL2 (uh/RKP) and the SMC conduit are not verified on a52q.
+  The Redmi entry stub handles EL1 or EL2 return.
+
 # V61r2 TRIAL RUNNING (started 2026-12-03 ~18:55Z, user: "Ready, start it")
 
 - BOOT 54acb2bd… installed and read back; the phone left recovery.
