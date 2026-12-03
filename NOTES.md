@@ -1,3 +1,86 @@
+# V59 building (a74927e, CI 47152922209); V58 RESULT (2026-12-03)
+
+V58: the operator still saw flashing colours. The watcher restored BOOT; fresh
+d6bf…b016. Upstream dsi.xml bit names, with the DSI 6G +4 register shift
+(matches Samsung dsi_ctrl_reg.h), decode the records as follows. OBSERVED:
+- Logo kick: DSI_STATUS 0 before the kick; FIFO 11111310 (HS FIFOs empty,
+  no error bits).
+- Every later kick: CTL_FLUSH latched (lat=1, so TE/frame start work).
+  MDP INTR stays 0x100 (PP0 done, sticky) and INTR2 0x200 (CTL0 start); NO
+  INTF_1 underrun (bit 26). DSI_STATUS 5 = CMD_MODE_ENGINE_BUSY|MDP_BUSY.
+  It never goes idle, and is already 5 in the ticks after the logo kick.
+- DSI_FIFO_STATUS 0x88881390/0x99991390 = CMD_MDP_FIFO_UNDERFLOW (0x80) plus
+  DLN0-3 HS_FIFO_UNDERFLOW. LANE 1f1f/1f00 (sometimes HS-active).
+- CLK_STATUS 0x2343 → 0x8037c3: the dynamic byte/pclk/cmd-pclk clocks stay
+  active.
+CONCLUSION (inference): MDP does not feed pixels fast enough. The DSI MDP FIFO
+underflows, the frame never completes, and later kicks land on a half-sent
+frame, which gives the flashing. CTL_FLUSH was not the missing piece.
+
+V59 (xnu/a52q/a52q_ui_bridge.c):
+- At setup, one-shot "dsicfg", "dispcc" and "pll0" records (read-only: DSI
+  CMD_CFG/STREAM0/TRIG/IDLE/CTRL2; dispcc MDP 0xaf020c8, byte0 0xaf02110,
+  pclk0 0xaf02098 RCG/CFG/CBCR/MND; PLL0 0xaf00000). Offsets come from
+  upstream dispcc-sc7180.c, because upstream sm7125.dtsi includes sc7180.
+- Per kick: write-1-to-clear the sticky DSI FIFO error bits (mask 0xcccc4489).
+  After START, spin ≤60 ms for MDP_BUSY to clear. Record "xfer n= idle= us=
+  fifo=before>after lanes_active=".
+- How to read the clock records: MDP RCG CFG SRC_SEL/DIV gives the MDP clock.
+  If it is 19.2 MHz or a low GPLL0 divider while the byte clock is high,
+  underflow is expected.
+- Guard test updated; passes locally.
+- /var after V58 = 7cf97abca48936c72e5e0c9234996f46476f2265a2db3bd1b5c2c3edfd84ba66
+  (dirty). It needs a restore before the V59 trial; ask the user first.
+  Adapt a52q_restore_clean_var_v58.py: set BACKUP_SHA to 7cf9…, and point
+  CANDIDATE and its SHA at the V59 BOOT.
+
+# V58 LIVE (started ~17:25 local, 2026-12-03) — completed, see above
+
+- The clean /var restore VERIFIED: readback cd1a…2fab; root and protected
+  partitions unchanged.
+- V58 var receipt backup/a52q/ios-var-header-update-v58/receipt.json is the
+  v57r2 receipt rebound to BOOT 275f…9b60.
+- Starter exit OK: BOOT installed and read back, recovery departure confirmed.
+- Watcher 5008 is running, with child 9820 on receipt
+  backup/a52q/ios-ufs-v58/receipt.json.
+- Receipt: requires_restore TRUE, original_boot_restored FALSE.
+- Operator will reset to TWRP after 5 minutes.
+- On return: verify the stock BOOT restore (d6bf…b016). Then decode the
+  kick/kstat records in console.txt (see "How to read" below), together with
+  the operator's screen report.
+- Runtime /var writes are expected again: /var must be restored again before
+  the next trial.
+
+# V58 /var RESTORE (completed above)
+
+research/a52q_restore_clean_var_v58.py install --approved-exact-var-write
+--approved-var-runtime is running; log research/v58-var-restore.log.
+- Receipt: backup/a52q/ios-full-userland-var-restore-v58/receipt.json
+- The script writes only if the range still equals a920…57db.
+- It writes C post-v53-native var.hfs.img (cd1a…2fab) in 128MiB chunks, then
+  verifies /var, the root and the protected partitions.
+- The post-V57r2 /var was NOT preserved (user choice).
+- If the receipt phase is "WRITE FAILED": stay in TWRP and rerun install only
+  after checking the range hash (the precondition will then fail by design;
+  adapt it).
+
+# V58 PACKAGED; blocked on /var reset approval (2026-12-03)
+
+- CI run 47143860210 succeeded. verify_v58 PASS: hfs, 104 files, kernel
+  eb8b9eba…68fe. The kernel contains the "kick n=%u fl=%d" and "kstat" formats.
+- BOOT shim/out/a52q-full-userland-v58/build/a52q-ios-ufs-UNTESTED.img, 96MiB,
+  SHA 275f9bf687451aa7b8b50d9b1f0938f6b1d5454c31036614dd67d7be5c6c9b60.
+  Pinned in start_full_userland_trial_v58.py and in
+  E:/A52-iOS16/full-userland-v58-candidate.json.
+- Phone in TWRP, read-only check: BOOT is stock d6bf…b016, but /var
+  [16,20GiB) = a9202f2dc6a256cf0bfa89056f3d7adb0aabcf9e4c2f6c3a776dcba0ff3a57db.
+  This is NOT the clean cd1a. V57r2 runtime writes plus the hard reset changed it.
+- Need user approval to (optionally) capture this /var to D: and then write
+  the clean C:/Users/RyZe/A52-iOS16-storage-data-post-v53-native/var.hfs.img
+  (4GiB) back to sda31 bs=128MiB seek=128 count=32.
+- After that, create the v58 var rebind receipt and run the trial.
+- Free space: C 6.2GB, D 101GB, E 0.5GB. Put the capture on D.
+
 # V58 built in CI (514dddc); V57r2 result below (2026-12-03)
 
 V57r2 RESULT. Observed in the console:
