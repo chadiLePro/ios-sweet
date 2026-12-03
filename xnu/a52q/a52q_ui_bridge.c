@@ -97,6 +97,24 @@ static const uint64_t a52ui_cfg_address[] = {
     0xaf00000ULL, 0xaf00004ULL, 0xaf0000cULL, 0xaf00038ULL, /* PLL0 MODE, L, USER_CTL, FRAC */
 };
 #define A52Q_UI_CFG_COUNT (sizeof(a52ui_cfg_address)/sizeof(a52ui_cfg_address[0]))
+/* V60: V59 showed DSI_STATUS toggling 0/5 during the logo with no kick from
+ * us (bootloader pingpong auto-refresh keeps re-sending the splash buffer),
+ * and the first manual START after that wedged DSI at 5 with MDP/lane FIFO
+ * underflow. The vendor driver never manually kicks an auto-refreshing
+ * pipe. Pingpong (SC7180 catalog pingpong_0 = MDP 0xae01000 + 0x70000):
+ * TEAR_CHECK_EN +0x00, SYNC_CONFIG_VSYNC +0x04, LINE_COUNT +0x2c,
+ * AUTOREFRESH_CONFIG +0x30 (BIT31 enable, [15:0] frame interval). */
+#define A52Q_UI_PP_AUTOREFRESH_EN 0x80000000U
+enum { A52P_TE, A52P_VSYNC, A52P_LINE, A52P_AUTO, A52P_COUNT };
+static const uint64_t a52ui_pp_address[2][A52P_COUNT] = {
+    { 0xae71000ULL, 0xae71004ULL, 0xae7102cULL, 0xae71030ULL }, /* pingpong_0 */
+    { 0xae71800ULL, 0xae71804ULL, 0xae7182cULL, 0xae71830ULL }, /* pingpong_1 */
+};
+static volatile uint32_t *a52ui_pp[2][A52P_COUNT];
+static unsigned a52ui_pushes;
+static uint32_t a52ui_pp_read(unsigned pp,unsigned reg);
+static int a52ui_autorefresh_active(void);
+static void a52ui_push_report(uint32_t autorefresh,uint32_t line_before,uint32_t dsi_before);
 static int a52ui_cfg_dumped;
 static void a52ui_dump_config(void);
 static uint32_t a52ui_clear_fifo_errors(void);
@@ -112,9 +130,38 @@ static void a52ui_map_kick_registers(void)
     for (unsigned i=0;i<A52D_COUNT;i++)
         a52ui_diag[i]=(volatile uint32_t *)ml_io_map(a52ui_diag_address[i],4);
 }
+static uint32_t a52ui_pp_read(unsigned pp,unsigned reg)
+{
+    return pp<2 && reg<A52P_COUNT && a52ui_pp[pp][reg] ? *a52ui_pp[pp][reg] : 0xdeadbeefU;
+}
+static int a52ui_autorefresh_active(void)
+{
+    /* Unmapped (0xdeadbeef) must not count as enabled. */
+    return a52ui_pp[0][A52P_AUTO] && (*a52ui_pp[0][A52P_AUTO]&A52Q_UI_PP_AUTOREFRESH_EN);
+}
+static void a52ui_push_report(uint32_t autorefresh,uint32_t line_before,uint32_t dsi_before)
+{
+    unsigned n=++a52ui_pushes;
+    if (n>16 && (n&(n-1))) return;
+    char body[168];
+    snprintf(body,sizeof(body),"push n=%u ar=%08x line=%08x>%08x dsi=%08x>%08x fifo=%08x",
+        n,autorefresh,line_before,a52ui_pp_read(0,A52P_LINE),dsi_before,*a52ui_regs[6],a52ui_diag_read(A52D_FIFO));
+    a52q_ui_observe(0,body);
+}
 static void a52ui_dump_config(void)
 {
     if (__atomic_exchange_n(&a52ui_cfg_dumped,1,__ATOMIC_ACQ_REL)) return;
+    for (unsigned pp=0;pp<2;pp++)
+        for (unsigned reg=0;reg<A52P_COUNT;reg++)
+            a52ui_pp[pp][reg]=(volatile uint32_t *)ml_io_map(a52ui_pp_address[pp][reg],4);
+    {
+        char body[168];
+        uint32_t line0=a52ui_pp_read(0,A52P_LINE);
+        snprintf(body,sizeof(body),"pp0 te=%08x vs=%08x line=%08x>%08x ar=%08x pp1 te=%08x vs=%08x ar=%08x",
+            a52ui_pp_read(0,A52P_TE),a52ui_pp_read(0,A52P_VSYNC),line0,a52ui_pp_read(0,A52P_LINE),
+            a52ui_pp_read(0,A52P_AUTO),a52ui_pp_read(1,A52P_TE),a52ui_pp_read(1,A52P_VSYNC),a52ui_pp_read(1,A52P_AUTO));
+        a52q_ui_observe(0,body);
+    }
     uint32_t v[A52Q_UI_CFG_COUNT];
     for (unsigned i=0;i<A52Q_UI_CFG_COUNT;i++) {
         volatile uint32_t *r=(volatile uint32_t *)ml_io_map(a52ui_cfg_address[i],4);
@@ -364,6 +411,14 @@ static int a52ui_flush_internal(int report)
     }
     __asm__ volatile("dsb sy" ::: "memory");
     if (report && !a52ui_frames) a52ui_boot_readback();
+    if (a52ui_autorefresh_active()) {
+        /* Auto-refresh re-fetches this buffer by itself: the pixels written
+         * (and the barrier above) are the whole update. No register writes. */
+        uint32_t autorefresh=*a52ui_pp[0][A52P_AUTO],line_before=a52ui_pp_read(0,A52P_LINE),dsi_before=*a52ui_regs[6];
+        ++a52ui_frames;
+        if (report) a52ui_push_report(autorefresh,line_before,dsi_before);
+        __atomic_store_n(&a52ui_busy,0,__ATOMIC_RELEASE);return 1;
+    }
     /* Frame 0 (boot logo) keeps the proven START-only kick as a control. */
     uint32_t pre_flush=a52ui_flush_reg ? *a52ui_flush_reg : 0xffffffffU;
     uint32_t pre_intr=a52ui_diag_read(A52D_INTR),pre_intr2=a52ui_diag_read(A52D_INTR2),pre_dsi=*a52ui_regs[6];

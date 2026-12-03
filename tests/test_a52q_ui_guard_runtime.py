@@ -79,7 +79,8 @@ vm_offset_t ml_io_map(vm_offset_t address,vm_size_t bytes) {
   0xae94040ULL,0xae94044ULL,0xae94058ULL,0xae9405cULL,0xae94084ULL,0xae94194ULL,0xae941b8ULL,
   0xaf020c8ULL,0xaf020ccULL,0xaf0200cULL,0xaf02110ULL,0xaf02114ULL,0xaf02028ULL,
   0xaf02098ULL,0xaf0209cULL,0xaf020a0ULL,0xaf020a4ULL,0xaf020a8ULL,
-  0xaf00000ULL,0xaf00004ULL,0xaf0000cULL,0xaf00038ULL};
+  0xaf00000ULL,0xaf00004ULL,0xaf0000cULL,0xaf00038ULL,
+  0xae71000ULL,0xae71004ULL,0xae7102cULL,0xae71030ULL,0xae71800ULL,0xae71804ULL,0xae7182cULL,0xae71830ULL};
  for(unsigned i=0;i<sizeof(ro)/sizeof(ro[0]);i++)if(address==ro[i]){++diag_maps;return(uintptr_t)&diag_regs[i];}
  assert(!"unapproved MMIO map");return 0;
 }
@@ -139,6 +140,12 @@ int main(void){
  flush_reg=0;flush_counted=0;flush_latch=1;a52ui_frames=2;
  diag_regs[6]=0x88881390U;assert(a52q_ui_flush() && diag_regs[6]==(0x88881390U&0xcccc4489U)); /* W1C value written */
  diag_regs[6]=0;
+ { /* V60: pingpong_0 auto-refresh (diag index 39) => no FLUSH/START write at all */
+  unsigned before=a52ui_frames,writes=flush_writes;consume=0;regs[1]=0;diag_regs[39]=0x80000001U;diag_regs[38]=0x123;
+  assert(a52q_ui_flush() && regs[1]==0 && flush_reg==0 && flush_writes==writes && a52ui_frames==before+1 && a52ui_state==1);
+  assert(a52q_ui_flush_quiet() && regs[1]==0 && a52ui_frames==before+2);
+  diag_regs[39]=0;diag_regs[38]=0;consume=1;
+ }
  a52ui_heartbeat_deadline=0;
  memset(frame,0xff,A52Q_UI_BYTES);
  uint32_t *pixels=(uint32_t *)frame;pixels[0]=0xff123456U;
@@ -190,5 +197,8 @@ int main(void){
             self.assertTrue(any(row['payload'].startswith('dsicfg c0=') for row in late))
             self.assertTrue(any(row['payload'].startswith('dispcc mdp=') for row in late))
             self.assertTrue(any(row['payload'].startswith('pll0 mode=') for row in late))
+            self.assertTrue(any(row['payload'].startswith('pp0 te=') for row in late))
+            self.assertTrue(any(row['payload'].startswith('push n=1 ar=80000001 line=00000123>00000123') for row in late))
+            self.assertFalse(any(row['payload'].startswith('push n=2 ') for row in late)) # quiet path silent
 
 if __name__=='__main__':unittest.main()
