@@ -13,8 +13,12 @@ photo was cropped); there is no geometry issue.
   reset). Only pmsg-ramoops-0 (262132 B, sha 872ab848…) was archived to
   backup/a52q/ios-ufs-v61/. No A52OBS records, so the intf1/push values are
   unknown.
-- /var backup (the user asked to keep the progress): research/capture_var_v61.py,
-  read-only, writes D:/A52-iOS16-var-after-v61/var.raw.gz + capture.json.
+- /var backup DONE (the user asked to keep the progress):
+  D:/A52-iOS16-var-after-v61/var.raw.gz (394 MB gzip). Raw 4 GiB SHA
+  935ff26f9fde25d02ffa49c29c5f17cd9681f48358eeb307a25c06c5b44239b8, which
+  matches both the decompressed hash and an independent phone hash.
+  Root 0f4b… is unchanged; /var on the phone still equals this capture
+  (dirty HFS, fsck pending).
   NEXT: fsck-repair a host copy (as for V53/V54); then install the repaired
   image instead of clean cd1a, so the next boot continues the migration
   (needs user approval).
