@@ -80,7 +80,8 @@ vm_offset_t ml_io_map(vm_offset_t address,vm_size_t bytes) {
   0xaf020c8ULL,0xaf020ccULL,0xaf0200cULL,0xaf02110ULL,0xaf02114ULL,0xaf02028ULL,
   0xaf02098ULL,0xaf0209cULL,0xaf020a0ULL,0xaf020a4ULL,0xaf020a8ULL,
   0xaf00000ULL,0xaf00004ULL,0xaf0000cULL,0xaf00038ULL,
-  0xae71000ULL,0xae71004ULL,0xae7102cULL,0xae71030ULL,0xae71800ULL,0xae71804ULL,0xae7182cULL,0xae71830ULL};
+  0xae71000ULL,0xae71004ULL,0xae7102cULL,0xae71030ULL,0xae71800ULL,0xae71804ULL,0xae7182cULL,0xae71830ULL,
+  0xae6ba80ULL,0xae6ba84ULL,0xae6baa8ULL,0xae6bab4ULL};
  for(unsigned i=0;i<sizeof(ro)/sizeof(ro[0]);i++)if(address==ro[i]){++diag_maps;return(uintptr_t)&diag_regs[i];}
  assert(!"unapproved MMIO map");return 0;
 }
@@ -111,7 +112,7 @@ static void reset(void) {
  geometry[0]=1080;geometry[1]=2400;geometry[2]=4320;
  start_address=guards[1].address;flag=1;other=0;reg_maps=frame_maps=0;ticks=0;consume=1;busy_clears=1;
  a52ui_state=0;a52ui_busy=0;a52ui_frame=NULL;a52ui_frames=0;
- console_starts=0;flush_reg=0;flush_writes=0;flush_latch=1;a52ui_kicks=0;
+ console_starts=0;flush_reg=0;flush_writes=0;flush_latch=1;a52ui_kicks=0;a52ui_kick_after_logo=1;
 }
 int main(void){
  unsigned char *allocation=malloc(A52Q_UI_BYTES+16384);frame=(unsigned char *)(((uintptr_t)allocation+16383)&~16383ULL);assert(frame);memset(frame,0xa5,A52Q_UI_BYTES);
@@ -140,6 +141,16 @@ int main(void){
  flush_reg=0;flush_counted=0;flush_latch=1;a52ui_frames=2;
  diag_regs[6]=0x88881390U;assert(a52q_ui_flush() && diag_regs[6]==(0x88881390U&0xcccc4489U)); /* W1C value written */
  diag_regs[6]=0;
+ { /* V61 default policy: after the logo kick, no FLUSH/START at all */
+  a52ui_kick_after_logo=0;unsigned before=a52ui_frames,writes=flush_writes;consume=0;regs[1]=0;
+  assert(before>=1 && a52q_ui_flush() && regs[1]==0 && flush_reg==0 && flush_writes==writes && a52ui_frames==before+1 && a52ui_state==1);
+  a52ui_kick_after_logo=1;consume=1;
+ }
+ { /* INTF_1 tear auto-refresh (diag index 47) also selects the push path */
+  unsigned before=a52ui_frames,writes=flush_writes;consume=0;regs[1]=0;diag_regs[47]=0x80000002U;
+  assert(a52q_ui_flush() && regs[1]==0 && flush_writes==writes && a52ui_frames==before+1);
+  diag_regs[47]=0;consume=1;
+ }
  { /* V60: pingpong_0 auto-refresh (diag index 39) => no FLUSH/START write at all */
   unsigned before=a52ui_frames,writes=flush_writes;consume=0;regs[1]=0;diag_regs[39]=0x80000001U;diag_regs[38]=0x123;
   assert(a52q_ui_flush() && regs[1]==0 && flush_reg==0 && flush_writes==writes && a52ui_frames==before+1 && a52ui_state==1);
@@ -198,7 +209,10 @@ int main(void){
             self.assertTrue(any(row['payload'].startswith('dispcc mdp=') for row in late))
             self.assertTrue(any(row['payload'].startswith('pll0 mode=') for row in late))
             self.assertTrue(any(row['payload'].startswith('pp0 te=') for row in late))
-            self.assertTrue(any(row['payload'].startswith('push n=1 ar=80000001 line=00000123>00000123') for row in late))
-            self.assertFalse(any(row['payload'].startswith('push n=2 ') for row in late)) # quiet path silent
+            self.assertTrue(any(row['payload'].startswith('intf1 te=') for row in late))
+            self.assertTrue(any(row['payload'].startswith('push n=1 ar=00000000 ') for row in late))
+            self.assertTrue(any(' iar=80000002 ' in row['payload'] for row in late))
+            self.assertTrue(any(row['payload'].startswith('push n=3 ar=80000001 line=00000123>00000123') for row in late))
+            self.assertFalse(any(row['payload'].startswith('push n=4 ') for row in late)) # quiet path silent
 
 if __name__=='__main__':unittest.main()

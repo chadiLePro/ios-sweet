@@ -112,6 +112,20 @@ static const uint64_t a52ui_pp_address[2][A52P_COUNT] = {
 };
 static volatile uint32_t *a52ui_pp[2][A52P_COUNT];
 static unsigned a52ui_pushes;
+/* V61: V60 read every pingpong_0/1 register as 0, so the auto-refresh path
+ * never ran. On this DPU generation tear check / auto-refresh may live in
+ * INTF_1 (catalog intf_1 = MDP 0xae01000 + 0x6a800): INTF_TEAR_TEAR_CHECK_EN
+ * +0x280, SYNC_CONFIG_VSYNC +0x284, LINE_COUNT +0x2a8, AUTOREFRESH_CONFIG
+ * +0x2b4 (read-only here). Policy: after the logo kick, never write
+ * CTL_FLUSH/CTL_START; the logo phase proves the panel is refreshed without
+ * our kicks (DSI_STATUS toggles 0/5). Set a52ui_kick_after_logo=1 to
+ * restore the V59 kick (host harness only). */
+static const uint64_t a52ui_intf_tear_address[A52P_COUNT] = {
+    0xae6ba80ULL, 0xae6ba84ULL, 0xae6baa8ULL, 0xae6bab4ULL,
+};
+static volatile uint32_t *a52ui_intf_tear[A52P_COUNT];
+static int a52ui_kick_after_logo;
+static uint32_t a52ui_intf_read(unsigned reg);
 static uint32_t a52ui_pp_read(unsigned pp,unsigned reg);
 static int a52ui_autorefresh_active(void);
 static void a52ui_push_report(uint32_t autorefresh,uint32_t line_before,uint32_t dsi_before);
@@ -134,18 +148,25 @@ static uint32_t a52ui_pp_read(unsigned pp,unsigned reg)
 {
     return pp<2 && reg<A52P_COUNT && a52ui_pp[pp][reg] ? *a52ui_pp[pp][reg] : 0xdeadbeefU;
 }
+static uint32_t a52ui_intf_read(unsigned reg)
+{
+    return reg<A52P_COUNT && a52ui_intf_tear[reg] ? *a52ui_intf_tear[reg] : 0xdeadbeefU;
+}
 static int a52ui_autorefresh_active(void)
 {
     /* Unmapped (0xdeadbeef) must not count as enabled. */
-    return a52ui_pp[0][A52P_AUTO] && (*a52ui_pp[0][A52P_AUTO]&A52Q_UI_PP_AUTOREFRESH_EN);
+    if (a52ui_pp[0][A52P_AUTO] && (*a52ui_pp[0][A52P_AUTO]&A52Q_UI_PP_AUTOREFRESH_EN)) return 1;
+    if (a52ui_intf_tear[A52P_AUTO] && (*a52ui_intf_tear[A52P_AUTO]&A52Q_UI_PP_AUTOREFRESH_EN)) return 1;
+    return a52ui_frames && !a52ui_kick_after_logo;
 }
 static void a52ui_push_report(uint32_t autorefresh,uint32_t line_before,uint32_t dsi_before)
 {
     unsigned n=++a52ui_pushes;
     if (n>16 && (n&(n-1))) return;
     char body[168];
-    snprintf(body,sizeof(body),"push n=%u ar=%08x line=%08x>%08x dsi=%08x>%08x fifo=%08x",
-        n,autorefresh,line_before,a52ui_pp_read(0,A52P_LINE),dsi_before,*a52ui_regs[6],a52ui_diag_read(A52D_FIFO));
+    snprintf(body,sizeof(body),"push n=%u ar=%08x line=%08x>%08x dsi=%08x>%08x fifo=%08x iar=%08x il=%08x",
+        n,autorefresh,line_before,a52ui_pp_read(0,A52P_LINE),dsi_before,*a52ui_regs[6],a52ui_diag_read(A52D_FIFO),
+        a52ui_intf_read(A52P_AUTO),a52ui_intf_read(A52P_LINE));
     a52q_ui_observe(0,body);
 }
 static void a52ui_dump_config(void)
@@ -160,6 +181,12 @@ static void a52ui_dump_config(void)
         snprintf(body,sizeof(body),"pp0 te=%08x vs=%08x line=%08x>%08x ar=%08x pp1 te=%08x vs=%08x ar=%08x",
             a52ui_pp_read(0,A52P_TE),a52ui_pp_read(0,A52P_VSYNC),line0,a52ui_pp_read(0,A52P_LINE),
             a52ui_pp_read(0,A52P_AUTO),a52ui_pp_read(1,A52P_TE),a52ui_pp_read(1,A52P_VSYNC),a52ui_pp_read(1,A52P_AUTO));
+        a52q_ui_observe(0,body);
+        for (unsigned reg=0;reg<A52P_COUNT;reg++)
+            a52ui_intf_tear[reg]=(volatile uint32_t *)ml_io_map(a52ui_intf_tear_address[reg],4);
+        uint32_t il0=a52ui_intf_read(A52P_LINE);
+        snprintf(body,sizeof(body),"intf1 te=%08x vs=%08x line=%08x>%08x ar=%08x",
+            a52ui_intf_read(A52P_TE),a52ui_intf_read(A52P_VSYNC),il0,a52ui_intf_read(A52P_LINE),a52ui_intf_read(A52P_AUTO));
         a52q_ui_observe(0,body);
     }
     uint32_t v[A52Q_UI_CFG_COUNT];
@@ -414,7 +441,7 @@ static int a52ui_flush_internal(int report)
     if (a52ui_autorefresh_active()) {
         /* Auto-refresh re-fetches this buffer by itself: the pixels written
          * (and the barrier above) are the whole update. No register writes. */
-        uint32_t autorefresh=*a52ui_pp[0][A52P_AUTO],line_before=a52ui_pp_read(0,A52P_LINE),dsi_before=*a52ui_regs[6];
+        uint32_t autorefresh=a52ui_pp_read(0,A52P_AUTO),line_before=a52ui_pp_read(0,A52P_LINE),dsi_before=*a52ui_regs[6];
         ++a52ui_frames;
         if (report) a52ui_push_report(autorefresh,line_before,dsi_before);
         __atomic_store_n(&a52ui_busy,0,__ATOMIC_RELEASE);return 1;
