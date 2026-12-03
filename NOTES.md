@@ -1,3 +1,14 @@
+# V61r2 TRIAL RUNNING (started 2026-12-03 ~18:55Z, user: "Ready, start it")
+
+- BOOT 54acb2bd… installed and read back; the phone left recovery.
+- Watcher PID 7376 restores stock BOOT d6bf…b016 on return to TWRP.
+- Receipt: backup/a52q/ios-ufs-v61r2/receipt.json.
+- /var starts from the repaired post-V61 image 98f78f1b… (migration continues).
+- On return:
+  - verify the BOOT restore;
+  - collect the console (and pmsg);
+  - capture /var again if progress should be kept.
+
 # V61r2 READY: continue post-V61 /var (2026-12-03)
 
 User approved: "Yes, repair and continue" (keep the migration progress; no
