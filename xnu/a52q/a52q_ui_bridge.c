@@ -58,6 +58,61 @@ void a52q_ui_observe(unsigned slot,const char *payload)
         for (unsigned i=0;i<(slot ? 3U : 1U);i++) printf("%s",line);
 }
 
+/* V58 command-mode kick, ordered like sde_encoder_phys_cmd: require no
+ * pending CTL_FLUSH, flush only the CTL bit (CTL_FLUSH_MASK_CTL, BIT17), then
+ * CTL_START, then wait for the flush to latch at the next TE-gated frame.
+ * Every other new register access is a read-only status snapshot. */
+#define A52Q_UI_CTL_FLUSH_ADDR 0xae02018ULL
+#define A52Q_UI_FLUSH_MASK_CTL 0x20000U
+enum { A52D_INTR, A52D_INTR2, A52D_FIFO, A52D_ACK, A52D_TIMEOUT, A52D_LANE,
+    A52D_CLK, A52D_SWSTAT, A52D_UBWC, A52D_FETCH, A52D_COUNT };
+static const uint64_t a52ui_diag_address[A52D_COUNT] = {
+    0xae01014ULL, /* MDP top INTR_STATUS: BIT26 INTF_1 underrun, BIT8 PP0 done */
+    0xae0100cULL, /* MDP top INTR2_STATUS */
+    0xae9400cULL, /* DSI_FIFO_STATUS */
+    0xae94068ULL, /* DSI_ACK_ERR_STATUS */
+    0xae940c0ULL, /* DSI_TIMEOUT_STATUS */
+    0xae940a8ULL, /* DSI_LANE_STATUS */
+    0xae94120ULL, /* DSI_CLK_STATUS */
+    0xae05070ULL, /* SSPP VIG0 SRC_ADDR_SW_STATUS */
+    0xae05138ULL, /* SSPP VIG0 UBWC_ERROR_STATUS */
+    0xae05048ULL, /* SSPP VIG0 FETCH_CONFIG */
+};
+static volatile uint32_t *a52ui_flush_reg;
+static volatile uint32_t *a52ui_diag[A52D_COUNT];
+static unsigned a52ui_kicks;
+static void a52ui_map_kick_registers(void);
+static uint32_t a52ui_diag_read(unsigned index);
+static void a52ui_kick_report(int flushed,uint32_t pre_flush,uint32_t post_flush,unsigned latched,
+    uint32_t pre_intr,uint32_t pre_intr2,uint32_t pre_dsi);
+
+static void a52ui_map_kick_registers(void)
+{
+    a52ui_flush_reg=(volatile uint32_t *)ml_io_map(A52Q_UI_CTL_FLUSH_ADDR,4);
+    for (unsigned i=0;i<A52D_COUNT;i++)
+        a52ui_diag[i]=(volatile uint32_t *)ml_io_map(a52ui_diag_address[i],4);
+}
+static uint32_t a52ui_diag_read(unsigned index)
+{
+    return index<A52D_COUNT && a52ui_diag[index] ? *a52ui_diag[index] : 0xdeadbeefU;
+}
+static void a52ui_kick_report(int flushed,uint32_t pre_flush,uint32_t post_flush,unsigned latched,
+    uint32_t pre_intr,uint32_t pre_intr2,uint32_t pre_dsi)
+{
+    unsigned n=++a52ui_kicks;
+    if (n>16 && (n&(n-1))) return;
+    char body[168];
+    snprintf(body,sizeof(body),"kick n=%u fl=%d pre=%08x post=%08x lat=%u i=%08x>%08x i2=%08x>%08x d=%08x>%08x",
+        n,flushed,pre_flush,post_flush,latched,pre_intr,a52ui_diag_read(A52D_INTR),
+        pre_intr2,a52ui_diag_read(A52D_INTR2),pre_dsi,*a52ui_regs[6]);
+    a52q_ui_observe(0,body);
+    snprintf(body,sizeof(body),"kstat n=%u fifo=%08x ack=%08x to=%08x lane=%08x clk=%08x sw=%08x ub=%08x fc=%08x",
+        n,a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_ACK),a52ui_diag_read(A52D_TIMEOUT),
+        a52ui_diag_read(A52D_LANE),a52ui_diag_read(A52D_CLK),a52ui_diag_read(A52D_SWSTAT),
+        a52ui_diag_read(A52D_UBWC),a52ui_diag_read(A52D_FETCH));
+    a52q_ui_observe(0,body);
+}
+
 static int a52ui_pipe_dumped;
 static void a52q_ui_dump_pipe(void)
 {
@@ -198,6 +253,8 @@ int a52q_ui_framebuffer(uint64_t *phys,uint32_t *w,uint32_t *h,uint32_t *stride)
         if (!a52ui_frame) goto reject;
         reason=7;
         if (!a52ui_mapping_valid()) goto reject;
+        /* Optional: an unmapped flush register falls back to V57 START-only. */
+        a52ui_map_kick_registers();
         __atomic_store_n(&a52ui_state,1,__ATOMIC_RELEASE);
         a52ui_report(0x10);
         a52q_fb_console_start();
@@ -240,7 +297,8 @@ static int a52ui_flush_internal(int report)
     int expected=0;
     unsigned reason=3,index=0xff;uint32_t observed=0;
     if (!a52q_ui_pixels() || !__atomic_compare_exchange_n(&a52ui_busy,&expected,1,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return 0;
-    /* The only write is the exact START consumed by the previous RGB test. */
+    /* Writes: CTL_FLUSH (CTL bit only, never with a flush already pending)
+     * and the exact START consumed by the previous RGB test. */
     for (unsigned i=0;i<13;i++) {
         index=i;
         int sampled=a52ui_guard_read(i,&observed);
@@ -248,12 +306,29 @@ static int a52ui_flush_internal(int report)
     }
     __asm__ volatile("dsb sy" ::: "memory");
     if (report && !a52ui_frames) a52ui_boot_readback();
+    /* Frame 0 (boot logo) keeps the proven START-only kick as a control. */
+    uint32_t pre_flush=a52ui_flush_reg ? *a52ui_flush_reg : 0xffffffffU;
+    uint32_t pre_intr=a52ui_diag_read(A52D_INTR),pre_intr2=a52ui_diag_read(A52D_INTR2),pre_dsi=*a52ui_regs[6];
+    int flushed=a52ui_flush_reg && a52ui_frames && pre_flush==0;
+    if (flushed) {
+        *a52ui_flush_reg=A52Q_UI_FLUSH_MASK_CTL;
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
     *a52ui_regs[1]=1;
     __asm__ volatile("dsb sy" ::: "memory");
     uint64_t deadline;nanoseconds_to_deadline(100*NSEC_PER_MSEC,&deadline);
     reason=6;index=1;
     while ((observed=*a52ui_regs[1])&1) if (mach_absolute_time()>=deadline) goto fail;
+    /* Flush bits clear when the CTL latches at the next frame start; a
+     * missing latch is evidence (no TE / stalled pipe), not a guard failure. */
+    unsigned latched=0;uint32_t post_flush=pre_flush;
+    if (flushed) {
+        nanoseconds_to_deadline(50*NSEC_PER_MSEC,&deadline);
+        while ((post_flush=*a52ui_flush_reg)&A52Q_UI_FLUSH_MASK_CTL) if (mach_absolute_time()>=deadline) break;
+        latched=!(post_flush&A52Q_UI_FLUSH_MASK_CTL);
+    }
     ++a52ui_frames;
+    if (report) a52ui_kick_report(flushed,pre_flush,post_flush,latched,pre_intr,pre_intr2,pre_dsi);
     if (report && a52ui_frames<=3) a52ui_report(0x30);
     __atomic_store_n(&a52ui_busy,0,__ATOMIC_RELEASE);return 1;
 fail:

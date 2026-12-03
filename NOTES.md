@@ -1,3 +1,49 @@
+# V57r2 LIVE (started 2026-12-03 16:35 local)
+
+The user said "Ready, start it". The starter exited cleanly with recovery departure
+confirmed and BOOT installed and read back. Watcher 16340
+(watch_ios_ufs_v57r2_restore.py) is running with child 8280
+watch_pending_boot_restore.py --receipt backup/a52q/ios-ufs-v57r2/receipt.json.
+Receipt: requires_restore TRUE, reboot_disconnect_observed TRUE,
+original_boot_restored FALSE. The operator will reset to TWRP after 5 minutes.
+On return: confirm original_boot_restored TRUE and a fresh BOOT hash of d6bf…b016,
+then analyse console.txt. BOOT restore does not undo runtime /var writes.
+
+# V57r2 packaged, phone in TWRP (superseded by LIVE above)
+
+OBSERVED: the V57 trial (2026-12-02 21:51, backup/a52q/ios-ufs-v57) booted push
+run 46949453763, built with A52Q_FILESYSTEM=mockfs. Its console only shows the boot
+logo (owner=1 frames=1) and "cannot mount root, errno = 19", and the UI record is
+phase16 frames0. That trial says NOTHING about the 1 Hz hash-gated CTL_START.
+
+V57r2 = same source 2f8223a, dispatch run 46970183965 (log proves
+A52Q_FILESYSTEM: hfs). Its expected overlay is E:/A52-iOS16/v57r2-expected-overlay.json:
+it differs from the v57 map only in filesystem=hfs and MASTER.arm64.a52q
+6f334c58…1218, which is the same MASTER hash as the HFS runs 46935559060,
+46883884860 and 46693604618. Verify PASS 104 files. Kernel
+2033d6b28450b41408c964fce37b2451097ed5ab1f901b8808213982f25151e0.
+BOOT shim/out/a52q-full-userland-v57r2/build/a52q-ios-ufs-UNTESTED.img,
+96MiB, SHA c468153fa98fa312f4357126bbdc7db608c10ec7cf57d2044c931d149df21f6b.
+Candidate record: E:/A52-iOS16/full-userland-v57r2-candidate.json.
+Private scripts research/*v57r2*.py (gitignored). verify_v57r2 now
+rejects runs whose log lacks "A52Q_FILESYSTEM: hfs".
+
+Pre-trial read-only checks in TWRP, 2026-12-03:
+- /var sda31 bs=128MiB skip=128 count=32 = cd1a…2fab (clean)
+- BOOT sda19 = stock d6bf…b016
+
+Runtime receipt backup/a52q/ios-var-header-update-v57r2/receipt.json is the V57
+receipt re-bound to the V57r2 BOOT SHA. No new /var write.
+
+NOTE: the device_test backends compute value_on_phone for /var but never compare it
+(line ~171 "pass"). Check /var manually before each trial, as was done above.
+
+NEXT: once the operator is ready, run
+start_full_userland_trial_v57r2.py --operator-ready --approved-var-runtime.
+Then confirm the watcher and recovery departure, and analyse
+backup/a52q/ios-ufs-v57r2/console.txt (A52OBS1 tick/blit, root/var mount,
+SpringBoard) together with what the operator saw on screen.
+
 # V54r2 exact two-header/runtime/BOOT trial APPROVED; installer checking
 
 User replied "fix it and boot" to concrete V54r2 exact two-header/BOOT/runtime

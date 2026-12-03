@@ -9,7 +9,7 @@ class UIGuardRuntimeTests(unittest.TestCase):
         source=(R/'xnu/a52q/a52q_ui_bridge.c').read_text()
         source='\n'.join(l for l in source.splitlines() if not l.startswith('#include'))
         source=source.replace('__asm__ volatile("dsb sy" ::: "memory");','harness_barrier();')
-        self.assertEqual(source.count('harness_barrier();'),2)
+        self.assertEqual(source.count('harness_barrier();'),3)
         source=source.replace('__asm__ volatile("mrs %0, mair_el1" : "=r"(mair));','mair=0x44ff;')
         prefix=r"""
 #include <assert.h>
@@ -34,6 +34,8 @@ static uint64_t start_address;
 static struct a52q_ui_guard guards[13];
 static unsigned char *frame;
 static uint64_t ticks;
+static uint32_t flush_reg,diag_regs[16],flush_writes,flush_latch=1;
+static unsigned diag_maps,flush_counted;
 void a52q_fb_console_start(void){assert(frame_maps==1);++console_starts;}
 static unsigned mapping_fault;
 static uint64_t ml_vtophys(uintptr_t va){if(mapping_fault)return 0;return A52Q_UI_PHYS+va-(uintptr_t)frame;}
@@ -71,6 +73,10 @@ static int SecureDTGetProperty(DTEntry node,const char *name,const void **p,unsi
 vm_offset_t ml_io_map(vm_offset_t address,vm_size_t bytes) {
  assert(bytes==4);
  for(unsigned i=0;i<13;i++)if(address==a52q_ui_expected[i].address){++reg_maps;return(uintptr_t)&regs[i];}
+ if(address==0xae02018ULL)return(uintptr_t)&flush_reg;
+ static const uint64_t ro[]={0xae05004ULL,0xae05008ULL,0xae0500cULL,0xae05010ULL,0xae01014ULL,0xae0100cULL,0xae9400cULL,
+  0xae94068ULL,0xae940c0ULL,0xae940a8ULL,0xae94120ULL,0xae05070ULL,0xae05138ULL,0xae05048ULL};
+ for(unsigned i=0;i<sizeof(ro)/sizeof(ro[0]);i++)if(address==ro[i]){++diag_maps;return(uintptr_t)&diag_regs[i];}
  assert(!"unapproved MMIO map");return 0;
 }
 vm_offset_t ml_io_map_unmappable(vm_offset_t address,vm_size_t bytes,unsigned flags) {
@@ -78,12 +84,15 @@ vm_offset_t ml_io_map_unmappable(vm_offset_t address,vm_size_t bytes,unsigned fl
  ++frame_maps;return(uintptr_t)frame;
 }
 static void harness_barrier(void) {
+ assert(flush_reg==0 || flush_reg==0x20000U || flush_reg==0x40U);
+ if(flush_reg==0x20000U && !flush_counted){++flush_writes;flush_counted=1;}
  for(unsigned i=0;i<13;i++)if(i!=1)assert(i==6 ? (regs[i]==0 || regs[i]==5) : regs[i]==a52q_ui_expected[i].value);
 }
 static void nanoseconds_to_deadline(uint64_t span,uint64_t *out){*out=ticks+span;}
 static uint64_t mach_absolute_time(void){
  ticks+=consume ? 1 : 101000000;
  if(consume)regs[1]=0;
+ if(flush_latch){flush_reg=0;flush_counted=0;}
  if(busy_clears)regs[6]=0;
  return ticks;
 }
@@ -96,7 +105,7 @@ static void reset(void) {
  geometry[0]=1080;geometry[1]=2400;geometry[2]=4320;
  start_address=guards[1].address;flag=1;other=0;reg_maps=frame_maps=0;ticks=0;consume=1;busy_clears=1;
  a52ui_state=0;a52ui_busy=0;a52ui_frame=NULL;a52ui_frames=0;
- console_starts=0;
+ console_starts=0;flush_reg=0;flush_writes=0;flush_latch=1;a52ui_kicks=0;
 }
 int main(void){
  unsigned char *allocation=malloc(A52Q_UI_BYTES+16384);frame=(unsigned char *)(((uintptr_t)allocation+16383)&~16383ULL);assert(frame);memset(frame,0xa5,A52Q_UI_BYTES);
@@ -117,8 +126,12 @@ int main(void){
  assert(frame[0]==0xa5 && frame[A52Q_UI_BYTES-1]==0xa5);
  assert(a52q_ui_physical_allowed(physical,width,height,stride));
  assert(!a52q_ui_physical_allowed(physical+4096,width,height,stride));
- assert(a52q_ui_flush() && a52ui_frames==1 && regs[1]==0);
- assert(a52q_ui_flush_quiet() && a52ui_frames==2 && regs[1]==0);
+ assert(a52q_ui_flush() && a52ui_frames==1 && regs[1]==0 && flush_writes==0); /* logo: START only */
+ assert(a52q_ui_flush_quiet() && a52ui_frames==2 && regs[1]==0 && flush_writes==1 && flush_reg==0);
+ assert(a52ui_kicks==1); /* quiet path never reports */
+ flush_reg=0x40U;flush_latch=0;assert(a52q_ui_flush() && flush_writes==1 && flush_reg==0x40U); /* pending: no extra flush */
+ flush_reg=0;flush_counted=0;flush_latch=0;assert(a52q_ui_flush() && flush_writes==2 && flush_reg==0x20000U && a52ui_kicks==3);
+ flush_reg=0;flush_counted=0;flush_latch=1;a52ui_frames=2;
  a52ui_heartbeat_deadline=0;
  memset(frame,0xff,A52Q_UI_BYTES);
  uint32_t *pixels=(uint32_t *)frame;pixels[0]=0xff123456U;
@@ -161,6 +174,10 @@ int main(void){
             from a52q_ui_late_trace import decode
             late=decode(v.stdout)['records']
             self.assertTrue(any('colour=1 first=ff123456' in row['payload'] for row in late))
-            self.assertTrue(any('owner=1 off=0 frames=2' in row['payload'] for row in late))
+            self.assertTrue(any('owner=1 off=0 frames=' in row['payload'] for row in late))
+            self.assertTrue(any('kick n=1 fl=0 ' in row['payload'] for row in late))
+            self.assertTrue(any('kick n=2 fl=0 pre=00000040 ' in row['payload'] for row in late))
+            self.assertTrue(any('kick n=3 fl=1 pre=00000000 post=00020000 lat=0' in row['payload'] for row in late))
+            self.assertTrue(any(row['payload'].startswith('kstat n=3 ') for row in late))
 
 if __name__=='__main__':unittest.main()
