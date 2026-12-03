@@ -41,8 +41,13 @@ Plan and BOOT:
   - research/a52q_full_userland_device_test_v61r3.py
   - start_full_userland_trial_v61r3.py and watch_ios_ufs_v61r3_restore.py
 
+- DONE (user: "Yes, write it"): 9 blocks written; receipt
+  backup/a52q/ios-var-header-update-v61r3/receipt.json verified; full
+  readback c786fc9c…, root and protected partitions unchanged, stock BOOT,
+  phone in TWRP.
+
 NEXT (needs user confirmation):
-- Write the blocks:
+- (done) Write the blocks:
   `research/a52q_update_var_blocks_v61r3.py install
   --approved-exact-var-write --approved-var-runtime`
 - Then the trial:
