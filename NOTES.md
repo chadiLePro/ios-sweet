@@ -1,4 +1,47 @@
-# V57r2 LIVE (started 2026-12-03 16:35 local)
+# V58 built in CI (514dddc); V57r2 result below (2026-12-03)
+
+V57r2 RESULT. Observed in the console:
+- HFS root and A52IOSVar both mounted; SpringBoard drew.
+- Blits are clean (sh==dh, neq=0); from about tick 0x3d the frame holds
+  first=ff4d4d4d, vary=1.
+- frames went 1→2→3→65. Every CTL_START completed (START bit cleared), and DSI
+  status was 5 throughout, including before the first kick.
+- Watcher restored stock BOOT; fresh hash d6bf…b016; requires_restore FALSE.
+The operator's photos show saturated blue with a horizontal line grid, plus
+tiled/hatched bands at the top (~12%) and bottom.
+Frame 1 (logo, START only, black/white only) was crisp.
+
+GUESS, not proven: full blue is a fetch-underrun fill, not byte-shifted gray.
+No byte order of 4d4d4dff gives R=G=0, B=ff. The logo cannot reveal
+channel/format faults. Pacing was already ≤1 Hz, so kicks colliding is unlikely.
+
+V58 (xnu/a52q/a52q_ui_bridge.c):
+- After the logo, the kick runs: CTL_FLUSH pending must be 0 → write CTL_FLUSH
+  BIT17 (CTL only) → CTL_START → wait ≤50 ms for the flush to latch.
+- Frame 0 stays START-only as a control.
+- New read-only records "kick" (flush pre/post/latched; MDP INTR 0xae01014 and
+  INTR2 0xae0100c before→after; DSI status before→after) and "kstat" (DSI FIFO,
+  ACK, timeout, lane and clock status; SSPP SW status, UBWC error, fetch config).
+  Logged for kicks 1-16, then powers of two.
+- The MDP top base 0xae01000 is inferred from sde-off 0x1000 (CTL0 0xae02000,
+  VIG0 0xae05000). It is not confirmed from a dtsi.
+- tests/test_a52q_ui_guard_runtime.py now passes locally. It failed before:
+  A52PIPE mapped addresses the harness did not allow.
+- Expected overlay map: E:/A52-iOS16/v58-expected-overlay.json (v57r2 map plus
+  the bridge hash 04f4b5aa…).
+- Dispatch run 47143860210 (-f filesystem=hfs). Never use push run 47143850416.
+- Scripts research/*v58*.py are prepared. After packaging, the starter's BOOT
+  SHA must be pinned, and E:/A52-iOS16/full-userland-v58-candidate.json plus
+  backup/a52q/ios-var-header-update-v58/receipt.json must be created (rebind,
+  after a fresh /var readback).
+
+How to read the V58 trial:
+- INTR BIT26 set after a kick → underrun; look at bandwidth/clock votes and the
+  SMMU next.
+- lat=0 repeatedly → no TE/frame start.
+- Blue persists with lat=1 and no underrun → fetch address/format/SMMU.
+
+# V57r2 trial (completed; result above)
 
 The user said "Ready, start it". The starter exited cleanly with recovery departure
 confirmed and BOOT installed and read back. Watcher 16340
