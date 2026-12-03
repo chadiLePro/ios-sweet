@@ -58,6 +58,9 @@ def validate_runtime_snapshot(snapshot, root_sha256):
     reset = snapshot.get('development_persona_reset') if isinstance(snapshot, dict) else None
     if reset is not None:
         keys.add('development_persona_reset')
+    skip = snapshot.get('development_migration_skip') if isinstance(snapshot, dict) else None
+    if skip is not None:
+        keys.add('development_migration_skip')
     if (not isinstance(snapshot,dict) or set(snapshot)!=keys or
         snapshot['format']!='a52q-runtime-var-v1' or snapshot['target']!='/dev/block/sda31' or
         type(snapshot['offset_bytes']) is not int or snapshot['offset_bytes']!=ROOT_BYTES or
@@ -82,6 +85,19 @@ def validate_runtime_snapshot(snapshot, root_sha256):
                 changes.get('keybags/persona.kb') != expected):
             raise ValueError('unrecognized development persona reset')
         allowed.add('keybags/persona.kb')
+    if skip is not None:
+        # Explicit development step: one ADDED file marks the 20H392 data
+        # migration complete (DataMigrator otherwise reruns it every boot).
+        # before_sha256 is SHA-256 of b'' = file absent; content is pinned.
+        path = 'mobile/Library/Preferences/com.apple.DataMigration.plist'
+        expected = {
+            'before_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+            'after_sha256': '5cc25472401d43b874aaef8d8f41814347d92d28497ba5baac252be11a165889',
+        }
+        if (skip != 'a52q-datamigration-skip-v1' or not isinstance(changes, dict) or
+                changes.get(path) != expected):
+            raise ValueError('unrecognized development migration skip')
+        allowed.add(path)
     if not isinstance(changes,dict) or not set(changes)<=allowed:
         raise ValueError('unreviewed repaired var file data')
     for change in changes.values():

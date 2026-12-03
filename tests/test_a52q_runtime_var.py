@@ -50,3 +50,19 @@ class RuntimeVarTests(unittest.TestCase):
                       {'log/com.apple.xpc.launchd/launchd.log':dict(change,after_sha256='1'*64)}):
             with self.assertRaises(ValueError):
                 data.validate_runtime_snapshot(dict(snap,repair_changed_files=value),'a'*64)
+
+    def test_migration_skip_requires_marker_and_exact_added_file(self):
+        path='mobile/Library/Preferences/com.apple.DataMigration.plist'
+        change=dict(before_sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+                    after_sha256='5cc25472401d43b874aaef8d8f41814347d92d28497ba5baac252be11a165889')
+        snap=dict(self.snapshot,development_migration_skip='a52q-datamigration-skip-v1',
+                  repair_changed_files={path:change})
+        data.validate_runtime_snapshot(snap,'a'*64)
+        with self.assertRaises(ValueError):  # unmarked addition stays unreviewed
+            data.validate_runtime_snapshot(dict(self.snapshot,repair_changed_files={path:change}),'a'*64)
+        for marker,files in (('other',{path:change}),
+                             ('a52q-datamigration-skip-v1',{path:dict(change,after_sha256='2'*64)}),
+                             ('a52q-datamigration-skip-v1',{path:change,'keybags/systembag.kb':change}),
+                             ('a52q-datamigration-skip-v1',{})):
+            with self.subTest(marker=marker,files=list(files)),self.assertRaises(ValueError):
+                data.validate_runtime_snapshot(dict(snap,development_migration_skip=marker,repair_changed_files=files),'a'*64)

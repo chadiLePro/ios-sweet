@@ -1,3 +1,55 @@
+# V61r3 READY: skip the rerunning data migration (2026-12-03)
+
+User chose "Skip migration in /var".
+
+Host steps (D:/A52-iOS16-storage-data-post-v61r2-native):
+- Start from the post-V61r2 capture a8ac83ab…. `fsck -fy` touched only the
+  clean-unmount header (5 bytes), giving 16f644c0….
+- Add /var/mobile/Library/Preferences/com.apple.DataMigration.plist with
+  research/add_datamigration_plist_v61r3.py:
+  - content: binary plist {LastSystemVersion: 20H392}, 73 B, sha 5cc25472…
+  - owner and mode: 501:501 0600, matching the sibling prefs
+  - catalog: new cnid 16259, a file record plus a file thread record (no
+    node split), parent valence+1, B-tree leafRecords+2
+  - volume: one data block 136363; primary header updated
+    (files+1, free-1, nextCNID+1, writeCount+1)
+  - the alternate header is left as it was (it already lagged the primary,
+    which fsck accepts)
+- Result c786fc9c50ba35f2afc6f9a06b36e6a6197329caa26bf33a8d689685aae8028b:
+  - native `fsck -fn`: "appears to be OK"
+  - catalog parser and 7-Zip both read the plist back correctly
+  - only 9 changed 4 KiB blocks: [0,5,23585,24565,24566,24578,24613,24614,
+    136363]
+- Failed tries (no harm done):
+  - hpmount (libhfsp) spins forever on this HFSX volume; never use it.
+  - A first insert wrote the name length in bytes instead of UTF-16 units;
+    fsck caught it and the baseline was rebuilt exactly from the gz.
+
+Validator change (tools/a52q_persistent_data.py): explicit marker
+development_migration_skip='a52q-datamigration-skip-v1'. It allows only this
+one added path, pinned to before sha256('') and after 5cc25472…. A test was
+added in tests/test_a52q_runtime_var.py.
+
+Plan and BOOT:
+- Var plan: E:/A52-iOS16/storage-data-post-v61r3-v1/var-layout-post-v61r3.json
+  (sha 43079140…).
+- V61r3 BOOT b0fa3930ca98f95587b2ce30e9b5758e11773eac6893db32d176f474a0652216,
+  same V61 kernel 2c2bd130….
+- Scripts:
+  - research/a52q_update_var_blocks_v61r3.py (writes 9 blocks; full-range
+    precondition a8ac…, postcondition c786…; prepare passed)
+  - research/a52q_full_userland_device_test_v61r3.py
+  - start_full_userland_trial_v61r3.py and watch_ios_ufs_v61r3_restore.py
+
+NEXT (needs user confirmation):
+- Write the blocks:
+  `research/a52q_update_var_blocks_v61r3.py install
+  --approved-exact-var-write --approved-var-runtime`
+- Then the trial:
+  `start_full_userland_trial_v61r3.py --operator-ready --approved-var-runtime`
+- Expect DataMigrator to skip, the progress bar to end, and
+  SpringBoard/lock screen to appear. Inference based on the Redmi v10 result.
+
 # V61r2 RESULT: migration bar stuck at ~35% (2026-12-03)
 
 OBSERVED (operator):
