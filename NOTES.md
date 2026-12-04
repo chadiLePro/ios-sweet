@@ -1,3 +1,25 @@
+# V62c RESULT: 1 core passes 1%, so the stall is SMP-specific. V63 packaged (2026-12-04)
+
+- V62c (V62 kernel, cpus=1; user: "Yes, write and start"): header readback
+  ab4141…, BOOT 71c10c20…, watcher restored d6bf…. User saw about 15%.
+  Console: "requested=1 selected=1", frames=50, blit n=2048, push n=16.
+  In V62 (8 cores, same kernel) backboardd stopped after frame 2. So the
+  1% stall is caused by SMP (observed). Root cause still unknown.
+- Post-V62c /var: raw 4a99acdd…cb86; header-only repair 9785faf0…4797;
+  plan E:/A52-iOS16/storage-data-post-v63-v1 (layout d80c2b3b…).
+- V63: run 47361816053 at f009d29. The first V63 run, 47358826117, failed
+  because a "
+" became a literal line break. Verified kernel 48398332….
+  BOOT e5489cec…5a65, cpus=8. Candidate file:
+  E:/A52-iOS16/full-userland-v63-candidate.json. Header `prepare` passed.
+- Next: with approval, a52q_update_var_header_v63.py install, then
+  start_full_userland_trial_v63.py. Read the "A52Q CPU: cpu=N skew lo hi
+  frq" lines.
+  - lo or hi negative, or large: per-core counter offset. Fix by making
+    userland and the kernel use one consistent counter.
+  - Both small and >= 0: look elsewhere (IPI/idle wakeups, user TLB or
+    memory ordering, the display or IOSurface paths under SMP).
+
 # NEXT: V62c 1-core control ready; V63 skew kernel building (2026-12-04)
 
 User chose "Both: skew + 1-core".
