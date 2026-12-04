@@ -1,7 +1,9 @@
 /* A52Q SMP (V62): Kryo 465 = six Cortex-A55 (MPIDR 0x000-0x500) and two
  * Cortex-A76 (0x600/0x700), PSCI 1.0 CPU_ON via SMC, as on the Redmi SM7150.
  * Port of the booted Redmi SweetCPU (patches 0065/0078): legacy IOCPU,
- * one homogeneous cluster, no CPU_OFF/suspend. cpus=N selects a prefix. */
+ * one homogeneous cluster, no CPU_OFF/suspend. cpus=N selects a prefix.
+ * V63: each secondary publishes CNTVCT_EL0/CNTFRQ_EL0 in initCPU; CPU0
+ * brackets it with its own CNTVCT reads to log cross-core counter skew. */
 #include <IOKit/IOCPU.h>
 #include <IOKit/IOLib.h>
 #include <libkern/c++/OSData.h>
@@ -39,6 +41,8 @@ class A52CPU : public IOCPU {
     OSDeclareDefaultStructors(A52CPU);
     const OSSymbol *cpuName = NULL;
     uint32_t initialized = 0; /* release/acquire publication after initCPU sends SGI */
+    uint64_t startCount = 0;  /* this CPU's CNTVCT_EL0 just before initialized=1 */
+    uint64_t startFreq = 0;   /* this CPU's CNTFRQ_EL0 */
 public:
     static void startAll(void *arg, wait_result_t result);
     bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -142,7 +146,33 @@ void A52CPU::startAll(void *arg __unused, wait_result_t result __unused)
         if (kr != KERN_SUCCESS) {
             panic("A52Q CPU: cpu=%u processor_start failed: %d", i, kr);
         }
-        /* processor_start() is asynchronous for secondaries in this XNU. */
+        /* processor_start() is asynchronous for secondaries in this XNU.
+         * Spin at most 50 ms bracketing the publication with CPU0 counter
+         * reads (diagnostic only), then fall back to the sleeping wait. */
+        uint64_t before = 0, after = 0, spin_end;
+        nanoseconds_to_deadline(50 * NSEC_PER_MSEC, &spin_end);
+        for (;;) {
+            __builtin_arm_isb(ISB_SY);
+            uint64_t now = __builtin_arm_rsr64("CNTVCT_EL0");
+            if (__atomic_load_n(&cpu->initialized, __ATOMIC_ACQUIRE) != 0) {
+                after = now;
+                break;
+            }
+            before = now;
+            if (now > spin_end) {
+                break;
+            }
+        }
+        if (i != 0 && after != 0 && before != 0) {
+            uint64_t theirs = __atomic_load_n(&cpu->startCount, __ATOMIC_RELAXED);
+            IOLog("A52Q CPU: cpu=%u skew lo=%lld hi=%lld ticks (in sync if both >=0) frq=%llu cpu0frq=%llu
+",
+                i, (long long)(theirs - before), (long long)(after - theirs),
+                cpu->startFreq, __builtin_arm_rsr64("CNTFRQ_EL0"));
+        } else if (i != 0) {
+            IOLog("A52Q CPU: cpu=%u skew not measured (not published within 50ms)
+", i);
+        }
         nanoseconds_to_deadline(5 * NSEC_PER_SEC, &deadline);
         while (__atomic_load_n(&cpu->initialized, __ATOMIC_ACQUIRE) == 0 ||
             !sweet_cpu_signal_is_enabled(i)) {
@@ -181,6 +211,9 @@ void A52CPU::initCPU(bool boot)
     kprintf("A52Q CPU: cpu=%u entered initCPU mpidr=0x%llx EL%llu IRQs=%u\n",
         getCPUNumber(), __builtin_arm_rsr64("MPIDR_EL1") & 0xffffULL,
         __builtin_arm_rsr64("CurrentEL") >> 2, ml_get_interrupts_enabled());
+    startFreq = __builtin_arm_rsr64("CNTFRQ_EL0");
+    __builtin_arm_isb(ISB_SY);
+    startCount = __builtin_arm_rsr64("CNTVCT_EL0");
     __atomic_store_n(&initialized, 1, __ATOMIC_RELEASE);
 }
 
