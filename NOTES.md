@@ -1,4 +1,10 @@
-# V62 (8-core SMP) PACKAGED; awaiting approval of the /var header write, then trial (2026-12-04)
+# V62 (8-core SMP) READY TO BOOT: /var header installed and verified (2026-12-04)
+
+- 06:49 UTC, user: "Yes, write it". a52q_update_var_header_v62.py install wrote
+  4096 bytes at userdata+16GiB. Full /var readback 6cc7b312…bd94; root and
+  protected partitions verified. Receipt:
+  backup/a52q/ios-var-header-update-v62/receipt.json.
+- Next: trial (step 2 below) when the user is ready.
 
 Kernel and SMP (observed: built and verified; NOT yet booted):
 - Commit 2df8ef1 adds 8-core SMP.
