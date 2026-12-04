@@ -1,7 +1,25 @@
-# V65 BUILDING: VM and blocked-thread sampler to /var (2026-12-04)
+# V65 BUILDING: VM and blocked-thread sampler to /var, plus migration skip switch (2026-12-04)
 
-- Commit ce15c8c, hfs CI run 47390698866 (in progress when this was
-  written).
+- Kernel = commit e094383, hfs CI run 47391988757. Run 47390698866
+  (ce15c8c, sampler only) was CANCELLED and superseded.
+- e094383 adds boot-arg a52qnomigrate=<comma list> (default empty = off).
+  process_signature() in kern_exec.c (via apply.py) calls
+  a52q_exec_denied(p_name) right before the launch-constraints hook, so a
+  listed image fails exec with EPERM / EXEC_EXIT_REASON_SECURITY_POLICY.
+  The console logs "A52Q nomigrate: denied exec of X (#n)" (capped at 32
+  lines).
+- tools/a52q_payload.py --no-migrate NAMES sets the boot-arg.
+- Why: the DataMigration.plist skip (V61r3) did not stop the IPC-started
+  datamigrator, and every stackshot shows the 00LaunchServicesMigrator
+  plugin (run inside migrationpluginwrapper) hung.
+- Two images from the same kernel, sharing the post-V64 /var plan. Run
+  only ONE per /var state:
+  - v65: sampler only (research/*_v65.py).
+  - v65m: sampler plus a52qnomigrate=migrationpluginwrapper
+    (research/*_v65m.py, backup/a52q/ios-ufs-v65m,
+    D:/A52-iOS16-var-after-v65m).
+- Expected map is now 106 entries; kern_exec.c is a new entry.
+- The rest of this section describes the sampler and still applies.
 - What it does: the V64 sync thread now samples before syncing, at rounds
   4,10,16,20,24,30,40,60 and then every 40 (about 2, 5, 8, 10, 12, 15, 20
   and 30 min).
