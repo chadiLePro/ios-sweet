@@ -1,3 +1,11 @@
+# V64 TRIAL RUNNING (2026-12-04, user: "Yes, write and start")
+
+- /var header readback 2811854f…; BOOT a9df5f4e… installed and read back;
+  the phone left recovery. Watcher PID 11476; receipt
+  backup/a52q/ios-ufs-v64/receipt.json.
+- On return: verify the restore; check console.txt for "A52Q var sync:"
+  lines; capture /var (research/capture_var_v63.py pattern -> v64).
+
 # V64 PACKAGED: periodic /var sync; awaiting approval (2026-12-04, user: "Yes, add sync")
 
 - Run 47376489881 succeeded and is verified: kernel da936030…. BOOT a9df5f4e…516f
