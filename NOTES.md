@@ -1,4 +1,12 @@
-# V62 (8-core SMP) READY TO BOOT: /var header installed and verified (2026-12-04)
+# V62 (8-core SMP) TRIAL RUNNING (2026-12-04, user: "Ready, start it")
+
+- BOOT 00c6a1b1… was installed and read back; the phone left recovery.
+- Watcher PID 6428 restores stock BOOT d6bf…b016 when the phone is back in
+  TWRP. Receipt: backup/a52q/ios-ufs-v62/receipt.json.
+- On return: verify the restore; read console.txt for "A52Q CPU:" (did
+  cores 1-7 start?), migration progress and SpringBoard.
+
+## V62 preparation
 
 - 06:49 UTC, user: "Yes, write it". a52q_update_var_header_v62.py install wrote
   4096 bytes at userdata+16GiB. Full /var readback 6cc7b312…bd94; root and
