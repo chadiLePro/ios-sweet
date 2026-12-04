@@ -1,3 +1,25 @@
+# NEXT: V62c 1-core control ready; V63 skew kernel building (2026-12-04)
+
+User chose "Both: skew + 1-core".
+- Post-V62 /var capture D:/A52-iOS16-var-after-v62: raw 25d83055…c2b6,
+  root preserved. Native fsck -fy changes 5 header bytes only, result
+  ab4141a1…a0a5. Plan: E:/A52-iOS16/storage-data-post-v62c-v1 (layout
+  ba5ce5a1…).
+- V62c = V62 kernel (run 47281069037, a20cd8da…) packaged with --smp-cpus 1:
+  BOOT 71c10c20…f803, boot_args cpus=1. Candidate file:
+  E:/A52-iOS16/full-userland-v62c-candidate.json. Header `prepare` passed.
+  Scripts: research/*v62c*.py.
+  - If V62c passes 1%, the stall is SMP-specific.
+  - If V62c also stalls at 1%, it comes from the /var state.
+- V63 (commit cf3507a): A52CPU logs "A52Q CPU: cpu=N skew lo=… hi=… frq=…".
+  CPU0 brackets each secondary's CNTVCT publication; in sync means lo and hi
+  are both >= 0 and small. Dispatch run 47358826117 (hfs). Expected map
+  E:/A52-iOS16/v63-expected-overlay.json (V62 + A52CPU.cpp cc696971…);
+  verifier research/verify_v63_build.py. It is not packaged yet, and its
+  /var must come after V62c.
+- To do: approval, then a52q_update_var_header_v62c.py install, then
+  start_full_userland_trial_v62c.py.
+
 # V62 RESULT: 8/8 CPUs up; UI froze at 1% after frame 2 (2026-12-04)
 
 Observed (backup/a52q/ios-ufs-v62/console.txt; watcher restored BOOT d6bf…, receipt verified):
