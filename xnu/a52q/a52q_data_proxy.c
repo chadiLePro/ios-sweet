@@ -141,15 +141,16 @@ extern size_t a52q_sample_task(const char *name,int pid,task_t task,char *out,si
 #define A52V_SAMPLE_BYTES (64U*1024U)
 struct a52v_sample_ctx { char *buf; size_t n; };
 static char a52v_sample_names[160]="launchd,backboardd,datamigrator,migrationpluginwrapper,lsd,SpringBoard,installcoordinationd";
-static int a52v_sample_wanted(const char *name);
+static int a52v_name_listed(const char *list,const char *name);
 static int a52v_sample_proc(proc_t p,void *arg);
 static int a52v_sample_round(uint32_t round);
 static void a52v_sample(uint32_t round);
 
-static int a52v_sample_wanted(const char *name)
+/* Exact match of name in a comma list. */
+static int a52v_name_listed(const char *list,const char *name)
 {
     size_t n=strlen(name);
-    for (const char *t=a52v_sample_names;*t;) {
+    for (const char *t=list;*t;) {
         const char *end=strchr(t,',');
         size_t tl=end ? (size_t)(end-t) : strlen(t);
         if (tl==n && n>0 && strncmp(t,name,n)==0) return 1;
@@ -164,7 +165,7 @@ static int a52v_sample_proc(proc_t p,void *arg)
     struct a52v_sample_ctx *c=(struct a52v_sample_ctx *)arg;
     char name[MAXCOMLEN+1];
     proc_name(proc_pid(p),name,sizeof(name));
-    if (c->n+512<A52V_SAMPLE_BYTES && a52v_sample_wanted(name)) {
+    if (c->n+512<A52V_SAMPLE_BYTES && a52v_name_listed(a52v_sample_names,name)) {
         task_t task=proc_task(p);
         if (task!=TASK_NULL)
             c->n+=a52q_sample_task(name,proc_pid(p),task,c->buf+c->n,A52V_SAMPLE_BYTES-c->n);
@@ -206,6 +207,25 @@ static void a52v_sample(uint32_t round)
     }
     printf("A52Q sample: round=%u bytes=%lu error=%d resid=%d\n",round,(unsigned long)c.n,error,resid);
     kfree_data(buf,A52V_SAMPLE_BYTES);
+}
+
+/* V65 migration skip: boot-arg a52qnomigrate=<comma list of process names>
+ * (default empty = off) makes check_for_signature() in kern_exec.c refuse
+ * those images, so e.g. migrationpluginwrapper dies before running a plugin.
+ * Log capped at 32 lines because launchd may respawn the job. */
+int a52q_exec_denied(const char *name);
+static char a52v_nomigrate[96];
+static uint32_t a52v_nomigrate_loaded,a52v_nomigrate_logged;
+int a52q_exec_denied(const char *name)
+{
+    if (!a52v_nomigrate_loaded) {
+        PE_parse_boot_arg_str("a52qnomigrate",a52v_nomigrate,sizeof(a52v_nomigrate));
+        a52v_nomigrate_loaded=1;
+    }
+    if (!name || !a52v_nomigrate[0] || !a52v_name_listed(a52v_nomigrate,name)) return 0;
+    uint32_t k=a52v_nomigrate_logged++;
+    if (k<32) printf("A52Q nomigrate: denied exec of %s (#%u)\n",name,k+1);
+    return 1;
 }
 
 static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)

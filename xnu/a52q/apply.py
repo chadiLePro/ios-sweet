@@ -109,6 +109,19 @@ def apply(root, filesystem='mockfs'):
     changes['osfmk/kern/a52q_sample.inc']=(HERE/'a52q_sample.inc').read_text()
     replace('osfmk/kern/exception.c', '#endif /* ARM64_BOARD_CONFIG_SWEET */\n',
             '#endif /* ARM64_BOARD_CONFIG_SWEET */\n#if defined(ARM64_BOARD_CONFIG_A52Q)\n#include "a52q_sample.inc"\n#endif\n')
+    # V65 migration skip: boot-arg a52qnomigrate (default off), see a52q_data_proxy.c.
+    replace('bsd/kern/kern_exec.c', '\t/* call the launch constraints hook */\n',
+            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'
+            '\t{\n'
+            '\t\textern int a52q_exec_denied(const char *);\n'
+            '\t\tif (a52q_exec_denied(p->p_name)) {\n'
+            '\t\t\tsignature_failure_reason = os_reason_create(OS_REASON_EXEC, EXEC_EXIT_REASON_SECURITY_POLICY);\n'
+            '\t\t\terror = EPERM;\n'
+            '\t\t\tgoto done;\n'
+            '\t\t}\n'
+            '\t}\n'
+            '#endif\n'
+            '\t/* call the launch constraints hook */\n')
     for name in ('a52q_ufs_var_write.c','a52q_var_write_protocol.h','a52q_var_write_plan.h'):
         changes['bsd/dev/'+name]=(HERE/name).read_text()
     replace('bsd/conf/files', 'bsd/dev/sweet_ufs.c\t\t\tstandard\n',

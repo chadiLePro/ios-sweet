@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import struct
 
@@ -501,6 +502,7 @@ def main():
     p.add_argument('--development-var-plan',type=Path,help='planned separate RO var extent; installation needs new explicit approval')
     p.add_argument('--text-console',action='store_true',help='opt-in bitmap mirror of the existing console; requires guarded hardware UI profile')
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
+    p.add_argument('--no-migrate',default='',help='V65: a52qnomigrate=<comma list>; kernel refuses to exec these images (e.g. migrationpluginwrapper)')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
     p.add_argument('--qemu-dtb', type=Path, help='QEMU-generated virt DTB; makes a payload that phone packaging rejects')
@@ -657,6 +659,8 @@ def main():
             ui_profile['var_write_development']=True
         tree_path = a.out.with_suffix('.adt')
         smp_mpidrs = None
+        if a.no_migrate and (len(a.no_migrate) > 95 or not re.fullmatch(r'[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*', a.no_migrate)):
+            raise ValueError('--no-migrate takes a comma list of process names (max 95 chars)')
         if a.smp_cpus > 1:
             if a.qemu_dtb:
                 raise ValueError('SMP is hardware-only; QEMU keeps the single-CPU tree')
@@ -672,7 +676,8 @@ def main():
                                        (' a52q_dev_keybag=1 a52q_ui=1' if ui_profile else '')+
                                        (' a52q_text_console=1' if a.text_console else '')+
                                        (' a52qscan=backboardd' if a.abort_reason else '')+
-                                       (' a52qvarwrite=1' if a.writable_var_development else ''))
+                                       (' a52qvarwrite=1' if a.writable_var_development else '')+
+                                       (f' a52qnomigrate={a.no_migrate}' if a.no_migrate else ''))
         payload, info = mkpayload.build(str(a.kernel), str(tree_path), boot_args,
                                        ramdisk_path=str(root_path) if root_path else None)
         report = {'target': 'A52Q', 'smp_cpus': a.smp_cpus, 'boot_args': boot_args, 'status': 'bootstrap payload; physical RAM access not yet verified',
