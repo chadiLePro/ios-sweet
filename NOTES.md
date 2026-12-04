@@ -1,4 +1,54 @@
-# V66 TRIAL RUNNING (2026-12-04, about 18:59 UTC)
+# V67 TRIAL RUNNING: V66 plus the /chosen identity fix (2026-12-04 20:15 UTC)
+
+V66 RESULT (2 GiB RAM):
+- The bar reached about 80%, then 95%, then stuck at 99% (user report).
+  The watcher restored BOOT at 20:04 UTC.
+- Memory is fixed: vm_page_bootstrap shows 128367 free pages. Samples
+  over 1 h show compressed=0, free about 2000-3000, active about 57k.
+- The 99% stall is a hang chain, from the stackshots in
+  /var/mobile/Library/Logs/CrashReporter
+  (stacks+com.apple.datamigrator-…164352: LaunchServicesMigrator still
+  running at 42 min), resolved with the cache index plus kernel symbols:
+  1. migrationpluginwrapper (00LaunchServicesMigrator) and lsd both wait
+     in CoreServices → ManagedConfiguration → NSXPC sync, on profiled.
+  2. profiled waits in NEConfigurationManager (NetworkExtension) sync
+     XPC, on nehelper.
+  3. nehelper waits in SystemConfiguration sync, on configd.
+  4. configd's main thread is TH_WAIT|TH_UNINT in the kernel:
+     gethostuuid → IOBSDGetPlatformUUID →
+     IOService::waitForService(resourceMatching IOPlatformUUID),
+     forever.
+- Root cause: generatePlatformUUID (IOPlatformExpert.cpp) needs /chosen
+  unique-chip-id (8 bytes) plus chip-id (4 bytes). A52 make_adt never had
+  them; the Redmi mkadt did.
+- Also: cryptexd aborts "failed to get crypto algorithm" (missing
+  crypto-hash-method).
+- The console filled with "hfs: set hardlink bit on vol=iOS16Pristine"
+  spam (cnid 321234 / 321320). Harmless, but it fills the RAM console.
+- The sampler misses datamigrator/migrationpluginwrapper because p_name
+  is truncated to 16 chars. Fix later (prefix match).
+- /var: capture E:/A52-iOS16-var-after-v66 raw 7f152262…5e70; repair is
+  header-only, 72f05af1…fa8d.
+
+V67:
+- Commit c3e3f79 adds to tools/a52q_payload.py make_adt /chosen:
+  - system-firmware-version;
+  - crypto-hash-method sha2-384;
+  - unique-chip-id = A52Q_ECID 0x4135325100000001 (synthetic);
+  - chip-id 0x8015;
+  - certificate-production-status 0, effective-production-status-ap 0,
+    certificate-security-mode 1, effective-security-mode-sep 1.
+- Same kernel 870066cc…, 2 GiB, no nomigrate.
+  BOOT 4d638648b003d662de334197eb0fa9e45b27e450fac13acb999e99a1e44f09f6.
+  Var plan layout b50e5156….
+- With user approval ("i confirm u can do it"), the header was written at
+  20:15:30 UTC; readback 72f05af1… verified.
+- Trial started; watcher PID 10068.
+- Next: on return to TWRP, run capture_var_v67.py (E:), repair, fsck,
+  compare. Check for no configd gethostuuid hang, cryptexd not crashing,
+  and migration completing (LastSystemVersion in ByHost prefs).
+
+# V66 TRIAL RECORD (2026-12-04, about 18:59 UTC)
 
 - With user approval, the header was written at 18:58:34 UTC (4096
   bytes); readback 699b36bb… verified.
