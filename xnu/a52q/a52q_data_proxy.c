@@ -1,6 +1,9 @@
 /* Separate /var proxy over the existing /dev/ra52ufs0 reader.
  * Read-only unless the additional development-write capability/probe passes.
  * Raw/root devices remain read-only. No reset, clock or new DMA mapping.
+ * V64: a writable proxy starts one kernel thread that VFS_SYNCs only the
+ * /dev/a52var0 mount every a52qvarsync seconds (default 30, 0 = off) and then
+ * flushes the UFS cache, so a forced reset keeps logs and migration state.
  */
 #if defined(ARM64_BOARD_CONFIG_A52Q)
 #include <sys/param.h>
@@ -15,8 +18,12 @@
 #include <sys/sysctl.h>
 #include <kern/locks.h>
 #include <kern/kalloc.h>
+#include <kern/thread.h>
+#include <kern/sched_prim.h>
+#include <sys/mount.h>
 #include <miscfs/devfs/devfs.h>
 #include <sys/proc_internal.h>
+#include <pexpert/pexpert.h>
 #include <pexpert/device_tree.h>
 #include "a52q_ufs_bounds.h"
 #include "a52q_var_bounds.h"
@@ -106,6 +113,54 @@ int a52q_var_atomic_context(dev_t device,uint64_t *nonce)
     *nonce=a52v_nonce;return 1;
 }
 
+static int a52v_sync_mount(mount_t mp,void *arg);
+static void a52v_sync_thread(void *arg,wait_result_t result);
+static void a52v_sync_start(void);
+static uint32_t a52v_sync_seconds=30,a52v_sync_started;
+
+/* vfs_iterate callout: sync the writable proxy mount only, never root. */
+static int a52v_sync_mount(mount_t mp,void *arg)
+{
+    struct vfsstatfs *sf=vfs_statfs(mp);
+    if (!sf || strncmp(sf->f_mntfromname,"/dev/a52var0",sizeof(sf->f_mntfromname)) ||
+        !vfs_isrdwr(mp)) return VFS_RETURNED;
+    int *state=(int *)arg;
+    state[0]=1;state[1]=VFS_SYNC(mp,MNT_WAIT,vfs_context_kernel());
+    return VFS_RETURNED_DONE;
+}
+
+static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)
+{
+    for (uint32_t round=1;;round++) {
+        assert_wait_timeout((event_t)&a52v_sync_started,THREAD_UNINT,a52v_sync_seconds,NSEC_PER_SEC);
+        thread_block(THREAD_CONTINUE_NULL);
+        int state[2]={0,0};
+        vfs_iterate(0,a52v_sync_mount,state);
+        int cache=state[0] ? a52q_ufs_var_sync() : 0;
+        /* Bounded log: first 4 rounds, then every 20th (~10 min at 30 s). */
+        if (round<=4 || round%20==0)
+            printf("A52Q var sync: round=%u mounted=%d vfs_sync=%d cache=%d\n",
+                round,state[0],state[1],cache);
+    }
+}
+
+static void a52v_sync_start(void)
+{
+    uint32_t seconds=30;
+    PE_parse_boot_argn("a52qvarsync",&seconds,sizeof(seconds));
+    if (!seconds || !a52v_writable || a52v_sync_started) {
+        printf("A52Q var sync: periodic sync off (seconds=%u writable=%d)\n",seconds,a52v_writable);
+        return;
+    }
+    a52v_sync_seconds=seconds;a52v_sync_started=1;
+    thread_t thread;
+    if (kernel_thread_start(a52v_sync_thread,NULL,&thread)!=KERN_SUCCESS) {
+        a52v_sync_started=0;printf("A52Q var sync: thread start failed\n");return;
+    }
+    thread_deallocate(thread);
+    printf("A52Q var sync: every %u s on /dev/a52var0\n",seconds);
+}
+
 static int a52v_init(DTEntry node)
 {
     DTEntry root;uint64_t window[4],rw[4],nonce,root_nonce;uint32_t crc;
@@ -148,6 +203,7 @@ static int a52v_init(DTEntry node)
         a52v_ready=0;bdevsw_remove(major_number,&a52v_bdevsw);error=ENXIO;goto fail;
     }
     vnode_put(source);
+    a52v_sync_start();
     printf("A52Q var proxy: verified separate 4GiB UFS %s extent; root unchanged\n",
         a52v_writable ? "development-writable" : "read-only");return 0;
 fail:
