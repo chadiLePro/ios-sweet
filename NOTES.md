@@ -1,4 +1,32 @@
-# V64 TRIAL RUNNING (2026-12-04, user: "Yes, write and start")
+# V64 RESULT: sync works; userland goes quiet about 10 min after boot (2026-12-04)
+
+Observed:
+- The watcher restored BOOT d6bf…. Skew lo/hi in {-1,0,1} ticks (in sync).
+  8/8 CPUs up.
+- Bar stuck at 2% (user). frames=5 pushes, swaps >= 16, blit n=128: the
+  early SMP freeze again (V62 had 1%, frames 2; V63 had no early freeze).
+  Intermittent.
+- Periodic sync works: "every 30 s", rounds 1..60 all mounted=1 vfs_sync=0
+  cache=0 (30+ min).
+- Even with the sync, launchd.log ends at boot+10m51s (16:11:43). The
+  earlier lost-writes guess was WRONG. The kernel console shows the last
+  "Allowing spawn" (pfd) between sync rounds 4 and 20; after about 10 min
+  there are no spawns, exits or jetsam idle-exits. Every run since V61r2 has
+  launchd logs ending 8-14 min in. Strong lead: userland as a whole goes
+  quiet or freezes about 10 min after boot, regardless of CPU count. This
+  probably also explains the 30-35% plateau.
+- Note: console tick lines are capped at 256 prints per slot, so sparse late
+  ticks are expected; the kernel stayed alive (sync rounds continued).
+- No new stackshots (the same 4 old files).
+- Post-V64 /var: raw e30be767…e921; header-only repair bb299621…89c3
+  (D:/A52-iOS16-storage-data-post-v64-native).
+
+Proposed next step (V65): a kernel "userland health" sampler every 60 s
+logging free, compressor and wired page counts, plus per-thread state and
+wait channel/event for launchd(1), backboardd, datamigrator,
+migrationpluginwrapper and lsd. This would show where userland blocks at
+about 10 min.
+
 
 - /var header readback 2811854f…; BOOT a9df5f4e… installed and read back;
   the phone left recovery. Watcher PID 11476; receipt
