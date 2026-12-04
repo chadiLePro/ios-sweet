@@ -1,4 +1,44 @@
-# V67 TRIAL RUNNING: V66 plus the /chosen identity fix (2026-12-04 20:15 UTC)
+# V68 READY: V67 + a52qnomigrate=locationd; awaiting approval for the header write and trial (2026-12-04)
+
+V67 RESULT:
+- Stuck at 99% again (user). The watcher restored BOOT with full readback.
+- No crashes in the console: cryptexd is fixed.
+- The LaunchServices migrator now FINISHES, so the configd/UUID fix
+  worked.
+- The new hang is the CoreLocationMigrator plugin, per stackshots
+  …160509.0002/161309.0003/164509.0004 (2, 10 and 42 min), traced with
+  the new research/trace_migration_stackshot.py. It is a circular wait,
+  with no kernel-side block:
+  1. migrationpluginwrapper waits in a CoreLocation NSXPC sync call on
+     locationd.
+  2. locationd's main thread does a dispatch_sync on a silo; silo
+     CLBacklightStateNotifierSilo waits in BacklightServices →
+     BoardServices sync XPC on backboardd.
+  3. backboardd's com.apple.backboardd.migration thread waits on
+     DataMigration completion (it draws the bar).
+  4. SpringBoard's main thread waits in BackBoardServices on backboardd.
+- /var: raw 6f2a3b81…6eca (E:/A52-iOS16-var-after-v67); header-only
+  repair 59e71fa9…b8d8.
+
+V68:
+- Same kernel 870066cc… (it has a52qnomigrate), 2 GiB, the V67 ADT, and
+  boot-arg a52qnomigrate=locationd. The exec of locationd is refused, so
+  CoreLocationMigrator's XPC fails fast and migration can complete.
+  Location services are not needed for boot.
+- BOOT 9ef870880026d521f4d015b375a28214db8380eced0651541fc7150030563eeb.
+  Var plan layout 85e4862b…. Header prepare passed.
+  Candidate: E:/A52-iOS16/full-userland-v68-candidate.json.
+- Next, with approval and the phone in TWRP:
+  1. a52q_update_var_header_v68.py install --approved-exact-var-write
+     --approved-var-runtime
+  2. start_full_userland_trial_v68.py --operator-ready
+     --approved-var-runtime
+- If another plugin hangs, trace with:
+  python research/trace_migration_stackshot.py <ips>
+  C:/Users/RyZe/A52-iOS16/builds/47391988757/artifact/kernel.development.a52q
+  [procs]
+
+# V67 TRIAL RECORD: V66 plus the /chosen identity fix (2026-12-04 20:15 UTC)
 
 V66 RESULT (2 GiB RAM):
 - The bar reached about 80%, then 95%, then stuck at 99% (user report).
