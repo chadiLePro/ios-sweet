@@ -1,4 +1,29 @@
-# V63 TRIAL RUNNING (2026-12-04, user: "Yes, write and start")
+# V63 RESULT: clocks in sync; 8 cores passed 1% but stuck at 30-35% (2026-12-04)
+
+Observed:
+- The watcher restored BOOT d6bf…; receipt verified.
+- Counter skew: cpu1..7 skew lo=0..1 hi=0 ticks at 19.2 MHz; CNTFRQ is
+  19200000 on every core. Hypothesis A (per-core counter offset) is RULED OUT.
+- All 8 CPUs up again. The UI got past 1% (frames=42, blit n>=2048,
+  push n=32) and stalled at 30-35% (user report), the same plateau as V61r2
+  on 1 CPU. So 8 cores do not unblock it, and CPU starvation is unlikely.
+- Status of the V62 1% stall: not reproduced in V63, whose only change is
+  logging plus a <=50 ms CPU0 spin per core. Probably an intermittent SMP or
+  timing race. Unresolved; watch for it.
+- Post-V63 /var: raw 426210b4…7810; header-only repair 2811854f…1a61
+  (D:/A52-iOS16-storage-data-post-v63-native).
+- Every boot's launchd.log ends 8-14 min after boot, although the phone ran
+  about 30 min. Guess: buffered /var writes are never flushed before the
+  forced reset, which would also lose migration progress.
+- CrashReporter only holds 4 OLD datamigrator stackshots, byte-identical
+  since at least V61r3. Every one says "PRECAUTIONARY stackshot - migration
+  might be hung or deadlocked. Plugin: 00LaunchServicesMigrator (2 minutes)
+  (erase)". The JSON is truncated after kernel_task. No new stackshots: the
+  clock resets every boot, so file names collide (guess).
+- In V63, lsd spawned at +12 s, datamigrator at +34 s,
+  migrationpluginwrapper at +75 s and installcoordinationd at +3 min 18 s;
+  no exits are logged for them.
+
 
 - /var header written, readback 9785faf0…; BOOT e5489cec… installed and
   read back; the phone left recovery. Watcher PID 3348; receipt
