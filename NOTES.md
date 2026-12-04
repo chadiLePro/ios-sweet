@@ -1,3 +1,10 @@
+# V63 TRIAL RUNNING (2026-12-04, user: "Yes, write and start")
+
+- /var header written, readback 9785faf0…; BOOT e5489cec… installed and
+  read back; the phone left recovery. Watcher PID 3348; receipt
+  backup/a52q/ios-ufs-v63/receipt.json.
+- On return: verify the restore, then grep console.txt for "skew lo=".
+
 # V62c RESULT: 1 core passes 1%, so the stall is SMP-specific. V63 packaged (2026-12-04)
 
 - V62c (V62 kernel, cpus=1; user: "Yes, write and start"): header readback
