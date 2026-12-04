@@ -1,3 +1,21 @@
+# V64 IN PROGRESS: periodic /var sync (2026-12-04, user: "Yes, add sync")
+
+- Commit 4e9a7dc, a52q_data_proxy.c: once the writable proxy is ready, a
+  kernel thread VFS_SYNCs only the /dev/a52var0 mount (MNT_WAIT) and calls
+  a52q_ufs_var_sync, every a52qvarsync s (default 30, 0 = off). It logs
+  "A52Q var sync: round=… mounted=… vfs_sync=… cache=…" for rounds 1-4, then
+  every 20th.
+- Dispatch run 47376489881 (hfs). Expected map
+  E:/A52-iOS16/v64-expected-overlay.json (V63 + a52q_data_proxy.c
+  84a8ab26…); verifier research/verify_v64_build.py.
+- /var: post-V63 + header-only repair 2811854f…; plan
+  E:/A52-iOS16/storage-data-post-v64-v1 (layout e199a9a0…).
+- The old stackshots are deliberately kept (deleting them offline is an HFS
+  catalog delete). Guess: new ones were lost unsynced; check after V64.
+- Scripts: research/*v64*.py; the BOOT pin is set after packaging.
+- After the trial, check: launchd.log covers the whole run; new
+  .stacks+datamigrator reports; whether the migration finishes.
+
 # V63 RESULT: clocks in sync; 8 cores passed 1% but stuck at 30-35% (2026-12-04)
 
 Observed:
