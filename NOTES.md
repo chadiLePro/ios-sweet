@@ -1,4 +1,10 @@
-# V64 IN PROGRESS: periodic /var sync (2026-12-04, user: "Yes, add sync")
+# V64 PACKAGED: periodic /var sync; awaiting approval (2026-12-04, user: "Yes, add sync")
+
+- Run 47376489881 succeeded and is verified: kernel da936030…. BOOT a9df5f4e…516f
+  (cpus=8). Candidate file: E:/A52-iOS16/full-userland-v64-candidate.json.
+  Header `prepare` passed.
+- Next: with approval, a52q_update_var_header_v64.py install, then
+  start_full_userland_trial_v64.py.
 
 - Commit 4e9a7dc, a52q_data_proxy.c: once the writable proxy is ready, a
   kernel thread VFS_SYNCs only the /dev/a52var0 mount (MNT_WAIT) and calls
