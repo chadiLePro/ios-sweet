@@ -1,4 +1,26 @@
-# V65 BUILDING: VM and blocked-thread sampler to /var, plus migration skip switch (2026-12-04)
+# V65 READY: v65m candidate packaged; awaiting user approval for the header write and trial (2026-12-04)
+
+- Run 47391988757 succeeded. verify_v65_build.py checks 106/106 overlay
+  hashes, filesystem=hfs and the markers.
+- Kernel sha 870066cc…702a.
+- Packaged BOOT images:
+  - v65 (sampler only) 34299a95…c3f4.
+  - v65m (sampler + a52qnomigrate=migrationpluginwrapper) d3ca3845…dd9e.
+- Candidate records: E:/A52-iOS16/full-userland-v65{,m}-candidate.json.
+- The v65m header prepare passed (E:/A52-iOS16/var-header-v65m-review.json):
+  a 4 KiB write at userdata+16GiB, data bb299621…, rollback e30be767….
+- Next, with the phone in TWRP and user approval:
+  1. python research/a52q_update_var_header_v65m.py install
+     --approved-exact-var-write --approved-var-runtime
+  2. python research/start_full_userland_trial_v65m.py --operator-ready
+     --approved-var-runtime
+- What to look for:
+  - On the console: "A52Q nomigrate: denied exec of migrationpluginwrapper".
+  - Whether the bar ends and SpringBoard spawns.
+  - The "A52Q sample:" VM lines.
+  - After capture: /private/var/a52q-sample.log.
+
+## V65 build notes
 
 - Kernel = commit e094383, hfs CI run 47391988757. Run 47390698866
   (ce15c8c, sampler only) was CANCELLED and superseded.
