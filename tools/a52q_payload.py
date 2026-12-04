@@ -20,6 +20,7 @@ from fdt_evidence import Fdt, physical_regs
 from mkadt import node, u32, u64, cstr
 
 BLOCK, PAGE, PANIC = 0x2000000, 0x4000, 0x100000
+A52Q_ECID = 0x4135325100000001  # 'A52Q' + 1, synthetic (never the phone's ECID)
 
 
 def qemu_placement(banks, total, excluded):
@@ -111,7 +112,23 @@ def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None
     chosen = node('chosen', [('dram-base', u64(base)), ('dram-size', u64(memory)),
         ('random-seed', seed if seed is not None else os.urandom(64)),
         ('debug-enabled', u32(1)), ('embedded-panic-log-size', u32(PANIC)),
-        ('firmware-version', cstr('a52q-xnu-bootstrap'))], [node('memory-map')])
+        ('firmware-version', cstr('a52q-xnu-bootstrap')),
+        # V67: identity/security /chosen properties proven on the Redmi port
+        # (tools/mkadt.py); V66 showed cryptexd aborting without them.
+        ('system-firmware-version', cstr('a52q-xnu-bootstrap')),
+        # libimg4 (cryptexd) aborts "failed to get crypto algorithm" without it.
+        ('crypto-hash-method', cstr('sha2-384')),
+        # IOPlatformUUID (gethostuuid) source: without it CFPreferences has no
+        # ByHost domain and DataMigration never records LastSystemVersion, so it
+        # migrates on every boot. Synthetic ECID (not the phone's); A11 chip-id.
+        ('unique-chip-id', struct.pack('<Q', A52Q_ECID)),
+        ('chip-id', u32(0x8015)),
+        # Dev-fused, undemoted security status (0,0,1,1): MobileGestalt reads
+        # these; mobileactivationd then takes its native activated branch.
+        ('certificate-production-status', u32(0)),
+        ('effective-production-status-ap', u32(0)),
+        ('certificate-security-mode', u32(1)),
+        ('effective-security-mode-sep', u32(1))], [node('memory-map')])
     if local_boot_manifest is not None:
         if not ufs_root or ufs_root.get('layout_kind') != 2:
             raise ValueError('local boot manifest needs the separate full UFS root')
