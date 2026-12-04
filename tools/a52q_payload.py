@@ -664,8 +664,7 @@ def main():
         tree_path.write_bytes(adt.serialize(make_adt(base, total, gic, hz, intid, mpidr,
             ufs_test=ufs_test, display_test=display_test, ufs_root=ufs_root, local_boot_manifest=local_manifest, development_ui_profile=ui_profile,
             smp_mpidrs=smp_mpidrs)))
-        payload, info = mkpayload.build(str(a.kernel), str(tree_path),
-                                       f'debug=0xc serial=3 cpus={a.smp_cpus} keepsyms=1 -v -noprogress rd=' +
+        boot_args = (f'debug=0xc serial=3 cpus={a.smp_cpus} keepsyms=1 -v -noprogress rd=' +
                                        ('a52ios0' if a.ufs_ios_root_plan else 'a52root0' if ufs_root else 'md0') +
                                        (' unentitled_ios_sim_launch=1' if a.ios_exec_development else '') +
                                        (' ignition_level=1' if a.ios_ignition_level is not None else '') +
@@ -673,9 +672,10 @@ def main():
                                        (' a52q_dev_keybag=1 a52q_ui=1' if ui_profile else '')+
                                        (' a52q_text_console=1' if a.text_console else '')+
                                        (' a52qscan=backboardd' if a.abort_reason else '')+
-                                       (' a52qvarwrite=1' if a.writable_var_development else ''),
+                                       (' a52qvarwrite=1' if a.writable_var_development else ''))
+        payload, info = mkpayload.build(str(a.kernel), str(tree_path), boot_args,
                                        ramdisk_path=str(root_path) if root_path else None)
-        report = {'target': 'A52Q', 'smp_cpus': a.smp_cpus, 'status': 'bootstrap payload; physical RAM access not yet verified',
+        report = {'target': 'A52Q', 'smp_cpus': a.smp_cpus, 'boot_args': boot_args, 'status': 'bootstrap payload; physical RAM access not yet verified',
                   'environment': environment,
                   'phys_base': hex(base), 'mem_size': hex(total - PANIC), 'panic_log_size': hex(PANIC),
                   'live_dtb_sha256': dt_hash, 'kernel_sha256': hashlib.sha256(kernel).hexdigest(),
