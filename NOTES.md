@@ -1,3 +1,51 @@
+# V62 (8-core SMP) PACKAGED; awaiting approval of the /var header write, then trial (2026-12-04)
+
+Kernel and SMP (observed: built and verified; NOT yet booted):
+- Commit 2df8ef1 adds 8-core SMP.
+  - A52CPU.cpp is a port of SweetCPU: PSCI CPU_ON 0xC4000003 via SMC, entry
+    sweet_secondary_entry, self-SGI wait, gIOAllCPUInitializedKey.
+  - apply.py sets MAX_CPUS 8 and widens the Redmi 0065/0078 guards to A52Q
+    (cpu.c PoC cleans, start.s Aff1:Aff0 reset match, physical entry stub,
+    cpus= clamp, Aff1 topology).
+  - a52q_early.c: the RAM console putc takes a bounded atomic lock.
+- Commit 16be7db: payload `--smp-cpus N` adds cpu1..7 ADT nodes from live.dtb.
+  /cpus reg is two cells; MPIDRs are 0x000..0x700 (0x600/0x700 are A76).
+  boot_args are recorded in the payload report.
+- CI dispatch run 47281069037 (hfs) succeeded. Ignore push run 47281020862
+  (cancelled).
+- research/verify_v62_build.py passed: 104 overlay hashes, expected map
+  E:/A52-iOS16/v62-expected-overlay.json (V61 + 7 files, from
+  research/prepare_v62_expected.py). Kernel a20cd8da….
+- research/package_v62_build.py: BOOT candidate 00c6a1b1…004a, boot_args
+  include `cpus=8`. Candidate file: E:/A52-iOS16/full-userland-v62-candidate.json.
+- Risks (guesses): CPU_ON may fail under Samsung firmware (startCPU panics if
+  rc != 0); a secondary may never answer the self-SGI (startAll waits 5 s and
+  then logs). Read "A52Q CPU:" lines in console.txt.
+
+V61r3 result (observed from the post-trial /var):
+- The capture was retried: the first run left a partial gz, kept as
+  D:/A52-iOS16-var-after-v61r3.partial1.
+- Capture D:/A52-iOS16-var-after-v61r3: raw 382980…5a15, root preserved.
+  fsck -fn is OK but the volume is not marked cleanly unmounted.
+- Native fsck -fy (D:/A52-iOS16-storage-data-post-v61r3-native) changes
+  header bytes 1030 and 1032..1035 only; result 6cc7b312…bd94.
+- DataMigration.plist survived (5cc25472…, LastSystemVersion 20H392), but
+  launchd still started com.apple.datamigrator once via ipc (mach) at
+  boot+27 s, and it never exited during the trial. So the skip plist alone
+  does not stop the IPC-triggered migrator. The user has not reported the
+  screen result.
+- V62 /var plan: E:/A52-iOS16/storage-data-post-v62-v1 (layout 6e58373e…;
+  research/prepare_post_v62_var_plan.py).
+
+Next:
+1. With user approval and the phone in TWRP, run:
+   `research/a52q_update_var_header_v62.py install --approved-exact-var-write --approved-var-runtime`
+   (4 KiB primary header only; `prepare` already passed host-side).
+2. Run `research/start_full_userland_trial_v62.py --operator-ready
+   --approved-var-runtime`; the watcher is watch_ios_ufs_v62_restore.py.
+3. Check console.txt for the "A52Q CPU:" start of cores 1-7, then for
+   migration speed and the SpringBoard state.
+
 # V61r3 TRIAL RUNNING (started 2026-12-03, user: "Ready, start it")
 
 - BOOT b0fa3930… was installed and read back; the phone left recovery.
