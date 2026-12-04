@@ -1,3 +1,32 @@
+# V66 READY: same V65 kernel with 2 GiB XNU RAM; awaiting approval for the header write and trial (2026-12-04)
+
+- The user chose 2 GB. No kernel rebuild: kernel 870066cc… (run
+  47391988757, e094383), packaged with --memory-mib 2048 (tool commit
+  688b3de).
+- Payload: phys_base 0x106000000, mem_size 0x7ff00000 (2047 MiB, ends
+  0x186000000, inside the free 0x105900000-0x200000000 block).
+- Boot args are the same as v65, so a52qnomigrate is unset. The sampler
+  is on.
+- BOOT 07dcdc101b8aca17b926854b3c239616adeaa780a9f8bfeddb39b0ab42d8bced.
+  Candidate: E:/A52-iOS16/full-userland-v66-candidate.json.
+- /var input is post-V65m: header data 699b36bb…, phone raw/rollback
+  8599ea69…. Var plan: E:/A52-iOS16/storage-data-post-v66-v1 (layout
+  24835383…). Header prepare passed.
+- All v66 post-trial outputs go to E: (D: is full): capture to
+  E:/A52-iOS16-var-after-v66, repair to
+  E:/A52-iOS16-storage-data-post-v66-native.
+- Possible new failure: if the bootloader placed anything in the larger
+  region, the shim loader returns 5 (overlap) and XNU never starts. The
+  console would show no XNU output.
+- Next, with approval and the phone in TWRP:
+  1. research/a52q_update_var_header_v66.py install
+     --approved-exact-var-write --approved-var-runtime
+  2. research/start_full_userland_trial_v66.py --operator-ready
+     --approved-var-runtime
+- Compare to V65m: vm_page_bootstrap free pages (expect about 120k), the
+  VM sample lines, waits on _a52u_disk_lock (0xfffffe0007c6e5d8), and how
+  far the bar gets.
+
 # V65m RESULT: the kernel had only 255 MB RAM; global UFS disk lock contended (2026-12-04)
 
 Observed:
