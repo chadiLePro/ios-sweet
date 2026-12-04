@@ -1,4 +1,35 @@
-# V62 (8-core SMP) TRIAL RUNNING (2026-12-04, user: "Ready, start it")
+# V62 RESULT: 8/8 CPUs up; UI froze at 1% after frame 2 (2026-12-04)
+
+Observed (backup/a52q/ios-ufs-v62/console.txt; watcher restored BOOT d6bf…, receipt verified):
+- SMP works at the kernel level. "A52Q CPU: requested=8 selected=8"; for
+  cpu1..7, PSCI CPU_ON rc=0 and "came alive; SGI1 OK"; "8/8 CPUs
+  initialized, SGI1 verified". No panic. boot-args show cpus=8.
+- User report: progress bar stuck at 1% for a long time.
+- backboardd created surface 2 and swapped twice (blit n=1,2, sh=1d433d58),
+  then never created surface 3 or swapped again. Every later heartbeat tick
+  shows frames=2 first=ff4d4d4d. In V61r3 (cpus=1) the same sequence
+  continued: surface 3 after push 2, swaps 3..15+, 57 frames.
+- The AppleCLCD vsync timer is alive: a52q_ui_heartbeat runs from the FB
+  workloop every 5 s and kept logging, so vsync notifications are still sent.
+  Other daemons kept spawning. backboardd is blocked on something else.
+
+Hypotheses (unverified):
+- A. The counter or timebase differs across cores (per-core CNTVOFF set by
+  Samsung EL2 or firmware). Userland reads CNTVCT directly, so display-link
+  or frame timing on another core may wait "forever".
+- B. Another SMP-only userland or kernel race (IPI wakeups to idle cores,
+  memory ordering).
+- C. Not SMP at all: the post-V61r3 /var state (the migration restarted at
+  1%).
+
+Proposed next steps:
+- Control: repackage the same kernel with --smp-cpus 1 (host only), separating
+  C from A/B.
+- Diagnostic kernel: in A52CPU initCPU, publish the secondary's CNTVCT_EL0
+  with a handshake against CPU0 and log the skew per core.
+- Post-V62 /var capture: research/capture_var_v62.py (started).
+
+## V62 trial record
 
 - BOOT 00c6a1b1… was installed and read back; the phone left recovery.
 - Watcher PID 6428 restores stock BOOT d6bf…b016 when the phone is back in
