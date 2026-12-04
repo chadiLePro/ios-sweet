@@ -1,3 +1,38 @@
+# V65 BUILDING: VM and blocked-thread sampler to /var (2026-12-04)
+
+- Commit ce15c8c, hfs CI run 47390698866 (in progress when this was
+  written).
+- What it does: the V64 sync thread now samples before syncing, at rounds
+  4,10,16,20,24,30,40,60 and then every 40 (about 2, 5, 8, 10, 12, 15, 20
+  and 30 min).
+- Console lines: "A52Q sample: VM free=.. active=.. inactive=.. wired=..
+  compressed=.. segs=.." and "A52Q sample: round=N bytes=.. error=..
+  resid=..".
+- /private/var/a52q-sample.log (appended each sample): for each thread of
+  launchd, backboardd, datamigrator, migrationpluginwrapper, lsd,
+  SpringBoard and installcoordinationd it records state, block_hint, pri,
+  wait event, pc/lr/sp and a 16-frame user fp backtrace, plus the
+  shared-region slide and mach header.
+- Boot-arg a52qsample=<comma list> overrides the process list; "-" turns
+  sampling off.
+- Code: xnu/a52q/a52q_sample.inc (osfmk half, included after the SWEET
+  block of exception.c through apply.py) and a52q_data_proxy.c (BSD half).
+- Host prep done (research/, gitignored):
+  - prepare_v65_expected.py gives a 105-entry map; changed files are
+    data_proxy.c, a52q_sample.inc and exception.c.
+  - The *_v65.py scripts are derived from v64 with the post-V64 /var:
+    phone raw e30be767…, header bb299621….
+  - The var plan is at E:/A52-iOS16/storage-data-post-v65-v1
+    (var_layout 0695fe9c…).
+- Next: verify_v65_build.py, then package_v65_build.py. Then set BOOT sha
+  in a52q_update_var_header_v65.py and start_full_userland_trial_v65.py
+  (they still hold the V64 a9df5f4e placeholder), write the candidate json,
+  run header prepare, and get user approval before the header write and
+  trial.
+- After the trial: capture, repair and compare, then extract
+  a52q-sample.log from the /var image. Look at block hints around 10 min
+  (0x01 mutex, 0x02 port, 0x06 sem, 0x0e condvar, 0x14 compressor).
+
 # V64 RESULT: sync works; userland goes quiet about 10 min after boot (2026-12-04)
 
 Observed:
