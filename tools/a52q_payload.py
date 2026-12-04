@@ -473,7 +473,8 @@ def main():
     p.add_argument('--evidence', required=True, type=Path)
     p.add_argument('--cpu-log', required=True, type=Path)
     p.add_argument('--out', required=True, type=Path)
-    p.add_argument('--memory-mib', type=int, default=256)
+    p.add_argument('--memory-mib', type=int, default=256,
+                   help='kernel RAM; 256 is the early bring-up default. V66: iOS userland needs GBs (V65m starved at 255 MB)')
     p.add_argument('--bootstrap-init', type=Path,
                    help='static diagnostic PID1 from mkinit.py, served by mockfs; not Apple launchd')
     p.add_argument('--hfs-test-root', type=Path,
@@ -511,8 +512,8 @@ def main():
                    help='allocate within emulated low RAM instead of testing the phone high-RAM placement')
     a = p.parse_args()
     try:
-        if a.out.exists() or a.memory_mib < 128 or a.memory_mib > 1024 or a.memory_mib % 32:
-            raise ValueError('output exists or invalid memory budget (128..1024 MiB, multiple of 32)')
+        if a.out.exists() or a.memory_mib < 128 or a.memory_mib > 3072 or a.memory_mib % 32:
+            raise ValueError('output exists or invalid memory budget (128..3072 MiB, multiple of 32)')
         kernel = a.kernel.read_bytes()
         validate_kernel(kernel)
         if a.ios_exec_development and (not a.ufs_ios_root_plan or

@@ -1,4 +1,47 @@
-# V65m TRIAL RUNNING (2026-12-04 18:22 UTC)
+# V65m RESULT: the kernel had only 255 MB RAM; global UFS disk lock contended (2026-12-04)
+
+Observed:
+- The user reported the bar stuck at 0%. Trial ran 18:22 to 18:41 UTC; the
+  watcher restored stock BOOT d6bf… with full readback. 8/8 CPUs up, skew
+  0-1 ticks.
+- ROOT CAUSE CANDIDATE: the payload gives XNU only mem_size 0xff00000
+  (255 MB). tools/a52q_payload.py had --memory-mib default 256, an early
+  bring-up value never raised. The console shows vm_page_bootstrap: 14121
+  free pages (16 KiB pages).
+- The phone has one contiguous free block, 0x105900000-0x200000000
+  (4007 MiB, from tools/a52q_memory.py on the evidence DT). The kernel
+  uses only its first 256 MiB.
+- Sample log (/private/var/a52q-sample.log, 40132 bytes, rounds 4-30, up
+  to 956 s uptime):
+  - free about 1000 pages throughout;
+  - active+inactive falls from 3639 to 629 pages;
+  - wired 8209 to 8788;
+  - compressor-held pages 5842 to 9204, segments 1620 to 3925.
+  - That is memory starvation with constant compression and paging.
+- Every sample shows 2-5 threads (lsd, backboardd, launchd) in
+  uninterruptible KernelMutex waits (hint 0x1, state 0x9) on
+  0xfffffe0007c6e5d8 = _a52u_disk_lock+8. That is the single global lock
+  of our UFS block driver (xnu/a52q/a52q_ufs_disk.c); kernel symbols
+  checked, the kernel is unslid. Paging from the UFS root is serialised
+  through that one lock.
+- Many other threads are parked in port receive (0x2), user lock (0xa)
+  or workqueue (0xf). Normal idle.
+- a52qnomigrate never fired: migrationpluginwrapper never spawned (V63:
+  +75 s). datamigrator did start. The skip remains untested.
+- No "A52Q sample" round 40, because the trial ended at about 19 min.
+- /var: D: had only 1.3 GB free, so the v65m post-trial scripts now use E:.
+  - Capture E:/A52-iOS16-var-after-v65m: raw 8599ea69…dc7c, root preserved.
+  - Repair E:/A52-iOS16-storage-data-post-v65m-native: header only (1030,
+    1032..1035); result 699b36bb…6ca0; fsck -fn OK.
+- tools/a52q_payload.py: --memory-mib cap raised from 1024 to 3072 MiB.
+  The default stays 256 so old packaging is reproducible. The loader
+  already rejects (code 5) a region that overlaps the shim or ramoops.
+
+Next (V66): repackage the SAME verified kernel 870066cc… (no rebuild) with
+--memory-mib 2048, from the post-V65m /var (699b36bb…). Later, if paging
+is still slow, make the UFS driver lock finer or async.
+
+# V65m TRIAL RECORD (2026-12-04 18:22 UTC)
 
 - With user approval, the header was written at 18:20:57 UTC (4096 bytes).
   The full /var readback is bb299621…89c3, verified.
