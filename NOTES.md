@@ -1,4 +1,19 @@
-# V66 READY: same V65 kernel with 2 GiB XNU RAM; awaiting approval for the header write and trial (2026-12-04)
+# V66 TRIAL RUNNING (2026-12-04, about 18:59 UTC)
+
+- With user approval, the header was written at 18:58:34 UTC (4096
+  bytes); readback 699b36bb… verified.
+- BOOT 07dcdc10… was installed and read back; the phone left recovery.
+  Watcher PID 6584 restores stock BOOT d6bf….
+- Next:
+  1. The user returns to TWRP.
+  2. Run capture_var_v66.py (E:), then repair_var_v66.py.
+  3. Run the manual WSL fsck -fy/-fn on
+     /mnt/e/A52-iOS16-storage-data-post-v66-native, then
+     compare_v66_header_repair.py.
+  4. 7z e var.hfs.img A52IOSVar/a52q-sample.log, then compare it with
+     V65m.
+
+# V66 READY (2 GiB XNU RAM) (2026-12-04)
 
 - The user chose 2 GB. No kernel rebuild: kernel 870066cc… (run
   47391988757, e094383), packaged with --memory-mib 2048 (tool commit
