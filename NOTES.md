@@ -1,4 +1,14 @@
-# V68 READY: V67 + a52qnomigrate=locationd; awaiting approval for the header write and trial (2026-12-04)
+# V68 TRIAL RUNNING (2026-12-04 21:27 UTC): V67 + a52qnomigrate=locationd
+
+- With user approval, the header was written at 21:26:38 UTC; readback
+  59e71fa9… verified. BOOT 9ef87088… installed and read back; the phone
+  left recovery. Watcher PID 11692.
+- Next: on return to TWRP, run capture_var_v68.py (E:), repair, fsck,
+  compare. Check for "A52Q nomigrate: denied exec of locationd", the
+  migration completing (no new datamigrator stackshots), and SpringBoard
+  past BackBoardServices.
+
+## V68 preparation
 
 V67 RESULT:
 - Stuck at 99% again (user). The watcher restored BOOT with full readback.
