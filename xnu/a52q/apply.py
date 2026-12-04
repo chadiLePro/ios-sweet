@@ -2,7 +2,8 @@
 """Apply the A52 bootstrap overlay AFTER the existing 81 patches.
 
 Only reviewed software-provider guards are shared. SWEET remains undefined on
-A52, so its UFS/persistent-log/USB/SPMI/RPMh/display/touch/key/SMP drivers stay out.
+A52, so its UFS/persistent-log/USB/SPMI/RPMh/display/touch/key drivers stay out;
+only the Redmi PSCI SMP path (0065/0078) is shared, driven by A52CPU.cpp.
 The original patch set and Redmi target remain usable without this overlay.
 """
 from pathlib import Path
@@ -216,7 +217,7 @@ def apply(root, filesystem='mockfs'):
     # is disabled by the reviewed kext compatibility header; use plain test data.
     replace('pexpert/pexpert/arm64/board_config.h', '#ifdef ARM64_BOARD_CONFIG_SWEET',
             '#ifdef ARM64_BOARD_CONFIG_A52Q\n#include <pexpert/arm64/A52Q.h>\n'
-            '#define MAX_L2_CLINE 6\n#define MAX_CPUS 1\n#define MAX_CPU_CLUSTERS 1\n'
+            '#define MAX_L2_CLINE 6\n#define MAX_CPUS 8\n#define MAX_CPU_CLUSTERS 1\n'
             '#define CORE_NCTRS 8\n#endif\n\n#ifdef ARM64_BOARD_CONFIG_SWEET')
     replace('pexpert/pexpert/arm64/Makefile', '\tSWEET.h', '\tSWEET.h \\\n\tA52Q.h')
     changes['pexpert/pexpert/arm64/A52Q.h'] = (HERE / 'A52Q.h').read_text()
@@ -247,9 +248,23 @@ def apply(root, filesystem='mockfs'):
             '    " { \'IOClass\' = A52HIDDigitizer; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = A52HIDDigitizer; },"\n'
             '    " { \'IOClass\' = IOWatchdog; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = IOWatchdog; },"\n'
             '#endif\n#if defined(ARM64_BOARD_CONFIG_SWEET)')
-    # Read-only software observation of CPU signal state, not SMP startup.
+    # Read-only software observation of CPU signal state (SGI1 delivery check).
     replace('osfmk/arm64/cpu.c', '#if defined(SWEET)\n/* Bring-up observer:',
             '#if defined(SWEET) || defined(A52Q)\n/* Bring-up observer:')
+    # V62 SMP: the same Kryo core layout and PSCI conduit as the Redmi, so
+    # reuse its booted 0065/0078 secondary path (A52CPU.cpp drives it):
+    # PoC cleans of reset data, MPIDR Aff1:Aff0 in the reset vector, the
+    # physical PSCI entry stub, cpus=N clamp and per-core topology fields.
+    replace('osfmk/arm64/cpu.c', '#if defined(SWEET)\n\t\t/* The reset stub loads these',
+            '#if defined(SWEET) || defined(A52Q)\n\t\t/* The reset stub loads these')
+    replace('osfmk/arm64/start.s', '#if HAS_CLUSTER || defined(SWEET)\n',
+            '#if HAS_CLUSTER || defined(SWEET) || defined(A52Q)\n')
+    replace('osfmk/arm64/start.s', '#if defined(SWEET)\n/* PSCI CPU_ON entry (physical)',
+            '#if defined(SWEET) || defined(A52Q)\n/* PSCI CPU_ON entry (physical)')
+    replace('osfmk/arm64/machine_routines.c', '#if defined(SWEET)\n\t/* Opt in to SMP:',
+            '#if defined(SWEET) || defined(A52Q)\n\t/* Opt in to SMP:')
+    replace('osfmk/arm64/machine_routines.c', '#if defined(SWEET)\n\t\t/* Aff1 encodes the core',
+            '#if defined(SWEET) || defined(A52Q)\n\t\t/* Aff1 encodes the core')
     changes['pexpert/arm/a52q_serial.inc'] = (HERE / 'a52q_serial.inc').read_text()
     replace('pexpert/arm/pe_serial.c', 'int\nserial_init(void)',
             '#if defined(A52Q)\n#include "a52q_serial.inc"\n#endif\n\nint\nserial_init(void)')

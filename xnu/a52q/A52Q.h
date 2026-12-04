@@ -1,5 +1,8 @@
-/* SM-A525F/DS single-core XNU bootstrap. Values supported by r4 CPU evidence.
- * This is not the Redmi board config: no SWEET macro, SMP, display or storage.
+/* SM-A525F/DS XNU bootstrap. Values supported by r4 CPU evidence.
+ * This is not the Redmi board config: no SWEET macro, display or storage.
+ * SMP (V62): SM7125 has the same Kryo 465 layout as SM7150 (live.dtb:
+ * cpu@0..@500 Cortex-A55, cpu@600/@700 Cortex-A76, PSCI 1.0 via SMC),
+ * started with the Redmi PSCI CPU_ON path; cpus=N is clamped here.
  */
 #ifndef _PEXPERT_ARM64_A52Q_H
 #define _PEXPERT_ARM64_A52Q_H
@@ -23,6 +26,8 @@
 /* DT virtual timer: PPI 3 -> INTID 19. These names are shared timer code ABI. */
 #define SWEET_VTIMER_INTID 19
 #define SWEET_IPI_SGI 1
+/* Shared name with the Redmi cpus=N clamp in ml_parse_cpu_topology. */
+#define SWEET_SMP_MAX_CPUS 8
 #define GIC_SPURIOUS_IRQ 1023
 #define GICR_PE_SIZE 0x20000
 #define GICD_CTLR 0x0

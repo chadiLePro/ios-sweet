@@ -83,7 +83,7 @@ def validate_bootstrap_init(data):
 
 
 def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None, display_test=None, ufs_root=None,
-             local_boot_manifest=None, development_ui_profile=None):
+             local_boot_manifest=None, development_ui_profile=None, smp_mpidrs=None):
     if base % BLOCK or total < 4 * BLOCK or total % BLOCK or not 16 <= intid < 32:
         raise ValueError('unsupported bootstrap memory/timer geometry')
     memory = total - PANIC
@@ -94,6 +94,19 @@ def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None
         ('cluster-type', u32(0)), ('die-cluster-id', u32(0)), ('cluster-core-id', u32(0)),
         ('state', cstr('running')), ('timebase-frequency', u32(frequency)),
         ('fixed-frequency', u32(frequency))])
+    cpu_nodes = [cpu]
+    if smp_mpidrs:
+        # V62 SMP: every core of the live FDT in MPIDR order (0-5 A55, 6-7
+        # A76), one homogeneous cluster like the booted Redmi 0078 ADT. The
+        # boot CPU node stays byte-identical; secondaries start 'stopped'.
+        if smp_mpidrs[0] != mpidr & 0xffff:
+            raise ValueError('boot CPU must be the first SMP node')
+        cpu_nodes = [cpu] + [node(f'cpu{core}', [('device_type', cstr('cpu')),
+            ('compatible', cstr('ARM,v8')), ('reg', u32(phys)), ('cpu-id', u32(core)),
+            ('cluster-id', u32(0)), ('cluster-type', u32(0)), ('die-cluster-id', u32(0)),
+            ('cluster-core-id', u32(core)), ('l2-cache-id', u32(core)), ('l3-cache-id', u32(0)),
+            ('state', cstr('stopped')), ('timebase-frequency', u32(frequency)),
+            ('fixed-frequency', u32(frequency))]) for core, phys in enumerate(smp_mpidrs) if core]
     chosen = node('chosen', [('dram-base', u64(base)), ('dram-size', u64(memory)),
         ('random-seed', seed if seed is not None else os.urandom(64)),
         ('debug-enabled', u32(1)), ('embedded-panic-log-size', u32(PANIC)),
@@ -110,7 +123,7 @@ def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None
         ('model', cstr('Samsung SM-A525F/DS XNU bootstrap')),
         ('#address-cells', u32(2)), ('#size-cells', u32(2))],
         [chosen, node('defaults'), node('cpus', [('#address-cells', u32(1)),
-            ('#size-cells', u32(0))], [cpu]),
+            ('#size-cells', u32(0))], cpu_nodes),
          node('arm-io', [('device_type', cstr('a52q-io')), ('#address-cells', u32(2)),
              ('#size-cells', u32(2)), ('ranges', u64(0, soc, extent))], [gic_node]),
          node('pram', [('reg', u64(base + memory, PANIC))])])
@@ -399,6 +412,27 @@ def validate_payload(data, manifest):
         raise ValueError('bootstrap init/root manifest has no RAMDisk')
 
 
+def smp_topology(evidence, count):
+    """First `count` cores of the live FDT: PSCI CPU_ON via SMC, MPIDR Aff1 = core."""
+    tree = Fdt((evidence / 'live.dtb').read_bytes())
+    psci = [n for n in tree.nodes.values() if n.enabled() and
+            {'arm,psci-1.0', 'arm,psci-0.2'} & set(n.strings('compatible'))]
+    if len(psci) != 1 or psci[0].strings('method') != ['smc']:
+        raise ValueError('SMP needs exactly one PSCI node using the SMC conduit')
+    nodes = [n for n in tree.nodes.values()
+             if n.parent is not None and n.parent.path == '/cpus' and n.strings('device_type') == ['cpu']
+             and n.strings('enable-method') == ['psci']]
+    if any(len(n.props.get('reg', b'')) not in (4, 8) for n in nodes):
+        raise ValueError('CPU reg must be one or two cells')
+    # /cpus uses #address-cells = 2 on a52q: reg is the full 64-bit MPIDR value.
+    cores = sorted(int.from_bytes(n.props['reg'], 'big') for n in nodes)
+    if cores != [core << 8 for core in range(8)]:
+        raise ValueError(f'unexpected SM7125 core layout {[hex(c) for c in cores]}')
+    if not 1 <= count <= len(cores):
+        raise ValueError('unsupported CPU count')
+    return cores[:count]
+
+
 def hardware(evidence, console, total):
     data = (evidence / 'live.dtb').read_bytes()
     tree = Fdt(data)
@@ -467,6 +501,7 @@ def main():
     p.add_argument('--development-var-plan',type=Path,help='planned separate RO var extent; installation needs new explicit approval')
     p.add_argument('--text-console',action='store_true',help='opt-in bitmap mirror of the existing console; requires guarded hardware UI profile')
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
+    p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
     p.add_argument('--qemu-dtb', type=Path, help='QEMU-generated virt DTB; makes a payload that phone packaging rejects')
     p.add_argument('--qemu-diagnostic', type=Path, help='matching QEMU loader diagnostic result with measured CNTFRQ')
@@ -621,10 +656,16 @@ def main():
                 raise ValueError('var writes need the guarded full-root profile, var extent and compiled bounded writer')
             ui_profile['var_write_development']=True
         tree_path = a.out.with_suffix('.adt')
+        smp_mpidrs = None
+        if a.smp_cpus > 1:
+            if a.qemu_dtb:
+                raise ValueError('SMP is hardware-only; QEMU keeps the single-CPU tree')
+            smp_mpidrs = smp_topology(a.evidence, a.smp_cpus)
         tree_path.write_bytes(adt.serialize(make_adt(base, total, gic, hz, intid, mpidr,
-            ufs_test=ufs_test, display_test=display_test, ufs_root=ufs_root, local_boot_manifest=local_manifest, development_ui_profile=ui_profile)))
+            ufs_test=ufs_test, display_test=display_test, ufs_root=ufs_root, local_boot_manifest=local_manifest, development_ui_profile=ui_profile,
+            smp_mpidrs=smp_mpidrs)))
         payload, info = mkpayload.build(str(a.kernel), str(tree_path),
-                                       'debug=0xc serial=3 cpus=1 keepsyms=1 -v -noprogress rd=' +
+                                       f'debug=0xc serial=3 cpus={a.smp_cpus} keepsyms=1 -v -noprogress rd=' +
                                        ('a52ios0' if a.ufs_ios_root_plan else 'a52root0' if ufs_root else 'md0') +
                                        (' unentitled_ios_sim_launch=1' if a.ios_exec_development else '') +
                                        (' ignition_level=1' if a.ios_ignition_level is not None else '') +
@@ -634,7 +675,7 @@ def main():
                                        (' a52qscan=backboardd' if a.abort_reason else '')+
                                        (' a52qvarwrite=1' if a.writable_var_development else ''),
                                        ramdisk_path=str(root_path) if root_path else None)
-        report = {'target': 'A52Q', 'status': 'bootstrap payload; physical RAM access not yet verified',
+        report = {'target': 'A52Q', 'smp_cpus': a.smp_cpus, 'status': 'bootstrap payload; physical RAM access not yet verified',
                   'environment': environment,
                   'phys_base': hex(base), 'mem_size': hex(total - PANIC), 'panic_log_size': hex(PANIC),
                   'live_dtb_sha256': dt_hash, 'kernel_sha256': hashlib.sha256(kernel).hexdigest(),

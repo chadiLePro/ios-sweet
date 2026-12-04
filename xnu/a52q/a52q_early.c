@@ -43,9 +43,16 @@ static void byte(char c)
 
 void sweet_early_putc(char c)
 {
-    if (busy)
-        return;
-    busy = 1;
+    /* SMP: another CPU holding the console is waited for briefly; a same-CPU
+     * reentry (interrupt/panic) still drops the byte after the bounded spin.
+     * byte() ends with dsb sy, which orders the plain release store below. */
+    int expected = 0;
+    for (unsigned spin = 0; !__atomic_compare_exchange_n(&busy, &expected, 1, 0,
+        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED); spin++) {
+        if (spin >= 4096)
+            return;
+        expected = 0;
+    }
     byte(c);
     busy = 0;
 }
