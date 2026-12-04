@@ -165,13 +165,11 @@ void A52CPU::startAll(void *arg __unused, wait_result_t result __unused)
         }
         if (i != 0 && after != 0 && before != 0) {
             uint64_t theirs = __atomic_load_n(&cpu->startCount, __ATOMIC_RELAXED);
-            IOLog("A52Q CPU: cpu=%u skew lo=%lld hi=%lld ticks (in sync if both >=0) frq=%llu cpu0frq=%llu
-",
+            IOLog("A52Q CPU: cpu=%u skew lo=%lld hi=%lld ticks (in sync if both >=0) frq=%llu cpu0frq=%llu\n",
                 i, (long long)(theirs - before), (long long)(after - theirs),
                 cpu->startFreq, __builtin_arm_rsr64("CNTFRQ_EL0"));
         } else if (i != 0) {
-            IOLog("A52Q CPU: cpu=%u skew not measured (not published within 50ms)
-", i);
+            IOLog("A52Q CPU: cpu=%u skew not measured (not published within 50ms)\n", i);
         }
         nanoseconds_to_deadline(5 * NSEC_PER_SEC, &deadline);
         while (__atomic_load_n(&cpu->initialized, __ATOMIC_ACQUIRE) == 0 ||
