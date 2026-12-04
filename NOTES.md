@@ -1,4 +1,18 @@
-# V65 READY: v65m candidate packaged; awaiting user approval for the header write and trial (2026-12-04)
+# V65m TRIAL RUNNING (2026-12-04 18:22 UTC)
+
+- With user approval, the header was written at 18:20:57 UTC (4096 bytes).
+  The full /var readback is bb299621…89c3, verified.
+- v65m BOOT d3ca3845… was installed and read back; the phone left
+  recovery. Watcher PID 11340 restores stock BOOT d6bf… once the phone
+  returns to TWRP. Receipt: backup/a52q/ios-ufs-v65m/receipt.json.
+- Next:
+  1. The user returns to TWRP.
+  2. Check that the watcher restored BOOT.
+  3. Run capture_var_v65m.py, repair_var_v65m.py, the manual WSL
+     fsck -fy and -fn recheck, and compare_v65m_header_repair.py.
+  4. Extract a52q-sample.log and the console.
+
+# V65 READY: v65m candidate packaged (2026-12-04)
 
 - Run 47391988757 succeeded. verify_v65_build.py checks 106/106 overlay
   hashes, filesystem=hfs and the markers.
