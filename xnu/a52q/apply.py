@@ -105,6 +105,10 @@ def apply(root, filesystem='mockfs'):
     changes['bsd/dev/a52q_ufs.c'] = (HERE / 'a52q_ufs.c').read_text()
     changes['bsd/dev/a52q_data_proxy.c']=(HERE/'a52q_data_proxy.c').read_text()
     changes['bsd/dev/a52q_var_bounds.h']=(HERE/'a52q_var_bounds.h').read_text()
+    # V65 sampler, osfmk half: appended after the SWEET block of exception.c.
+    changes['osfmk/kern/a52q_sample.inc']=(HERE/'a52q_sample.inc').read_text()
+    replace('osfmk/kern/exception.c', '#endif /* ARM64_BOARD_CONFIG_SWEET */\n',
+            '#endif /* ARM64_BOARD_CONFIG_SWEET */\n#if defined(ARM64_BOARD_CONFIG_A52Q)\n#include "a52q_sample.inc"\n#endif\n')
     for name in ('a52q_ufs_var_write.c','a52q_var_write_protocol.h','a52q_var_write_plan.h'):
         changes['bsd/dev/'+name]=(HERE/name).read_text()
     replace('bsd/conf/files', 'bsd/dev/sweet_ufs.c\t\t\tstandard\n',

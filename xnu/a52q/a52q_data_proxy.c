@@ -21,6 +21,8 @@
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
 #include <sys/mount.h>
+#include <sys/fcntl.h>
+#include <kern/clock.h>
 #include <miscfs/devfs/devfs.h>
 #include <sys/proc_internal.h>
 #include <pexpert/pexpert.h>
@@ -129,11 +131,89 @@ static int a52v_sync_mount(mount_t mp,void *arg)
     return VFS_RETURNED_DONE;
 }
 
+/* V65 process sampler: at selected sync rounds append VM counters and the
+ * per-thread state/block hint/user backtrace of a few named processes to
+ * /private/var/a52q-sample.log (the RAM console is nearly full by then).
+ * Names come from boot-arg a52qsample (comma list, "-" = off). */
+extern task_t proc_task(proc_t);
+extern size_t a52q_sample_vm(char *out,size_t cap);            /* osfmk/kern/a52q_sample.inc */
+extern size_t a52q_sample_task(const char *name,int pid,task_t task,char *out,size_t cap);
+#define A52V_SAMPLE_BYTES (64U*1024U)
+struct a52v_sample_ctx { char *buf; size_t n; };
+static char a52v_sample_names[160]="launchd,backboardd,datamigrator,migrationpluginwrapper,lsd,SpringBoard,installcoordinationd";
+static int a52v_sample_wanted(const char *name);
+static int a52v_sample_proc(proc_t p,void *arg);
+static int a52v_sample_round(uint32_t round);
+static void a52v_sample(uint32_t round);
+
+static int a52v_sample_wanted(const char *name)
+{
+    size_t n=strlen(name);
+    for (const char *t=a52v_sample_names;*t;) {
+        const char *end=strchr(t,',');
+        size_t tl=end ? (size_t)(end-t) : strlen(t);
+        if (tl==n && n>0 && strncmp(t,name,n)==0) return 1;
+        if (!end) break;
+        t=end+1;
+    }
+    return 0;
+}
+
+static int a52v_sample_proc(proc_t p,void *arg)
+{
+    struct a52v_sample_ctx *c=(struct a52v_sample_ctx *)arg;
+    char name[MAXCOMLEN+1];
+    proc_name(proc_pid(p),name,sizeof(name));
+    if (c->n+512<A52V_SAMPLE_BYTES && a52v_sample_wanted(name)) {
+        task_t task=proc_task(p);
+        if (task!=TASK_NULL)
+            c->n+=a52q_sample_task(name,proc_pid(p),task,c->buf+c->n,A52V_SAMPLE_BYTES-c->n);
+    }
+    return PROC_RETURNED;
+}
+
+/* Rounds 4,10,16,20,24,30,40,60 then every 40 (~2, 5, 8, 10, 12, 15, 20, 30 min at 30 s). */
+static int a52v_sample_round(uint32_t round)
+{
+    switch (round) {
+    case 4: case 10: case 16: case 20: case 24: case 30: case 40: case 60: return 1;
+    default: return round>60 && round%40==0;
+    }
+}
+
+static void a52v_sample(uint32_t round)
+{
+    if (a52v_sample_names[0]=='-' || !a52v_sample_round(round)) return;
+    char *buf=kalloc_data(A52V_SAMPLE_BYTES,Z_WAITOK|Z_ZERO);
+    if (!buf) {printf("A52Q sample: round=%u alloc failed\n",round);return;}
+    struct a52v_sample_ctx c={buf,0};
+    uint64_t up_ns=0;
+    absolutetime_to_nanoseconds(mach_absolute_time(),&up_ns);
+    c.n=(size_t)snprintf(buf,A52V_SAMPLE_BYTES,"=== A52Q sample round=%u uptime_s=%llu\n",
+        round,(unsigned long long)(up_ns/NSEC_PER_SEC));
+    size_t vm=c.n;
+    c.n+=a52q_sample_vm(buf+c.n,A52V_SAMPLE_BYTES-c.n);
+    /* VM line also to the console: short, survives a lost /var write. */
+    printf("A52Q sample: %.*s",(int)(c.n-vm),buf+vm);
+    proc_iterate(PROC_ALLPROCLIST,a52v_sample_proc,&c,NULL,NULL);
+    vfs_context_t ctx=vfs_context_kernel();
+    vnode_t vp=NULLVP;int resid=0;
+    int error=vnode_open("/private/var/a52q-sample.log",O_CREAT|O_APPEND|FWRITE,0644,0,&vp,ctx);
+    if (!error) {
+        error=vn_rdwr(UIO_WRITE,vp,(caddr_t)buf,(int)c.n,0,UIO_SYSSPACE,IO_APPEND|IO_UNIT,
+            vfs_context_ucred(ctx),&resid,vfs_context_proc(ctx));
+        vnode_close(vp,FWRITE,ctx);
+    }
+    printf("A52Q sample: round=%u bytes=%lu error=%d resid=%d\n",round,(unsigned long)c.n,error,resid);
+    kfree_data(buf,A52V_SAMPLE_BYTES);
+}
+
 static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)
 {
     for (uint32_t round=1;;round++) {
         assert_wait_timeout((event_t)&a52v_sync_started,THREAD_UNINT,a52v_sync_seconds,NSEC_PER_SEC);
         thread_block(THREAD_CONTINUE_NULL);
+        a52v_sample(round);
         int state[2]={0,0};
         vfs_iterate(0,a52v_sync_mount,state);
         int cache=state[0] ? a52q_ufs_var_sync() : 0;
@@ -148,6 +228,7 @@ static void a52v_sync_start(void)
 {
     uint32_t seconds=30;
     PE_parse_boot_argn("a52qvarsync",&seconds,sizeof(seconds));
+    PE_parse_boot_arg_str("a52qsample",a52v_sample_names,sizeof(a52v_sample_names));
     if (!seconds || !a52v_writable || a52v_sync_started) {
         printf("A52Q var sync: periodic sync off (seconds=%u writable=%d)\n",seconds,a52v_writable);
         return;
