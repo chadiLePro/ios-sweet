@@ -1,3 +1,82 @@
+# V75 IN PREPARATION (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
+
+User requests (after V74):
+- "spring board crashes sometimes" (all apps)
+- "make the task bar iphone 11 and also make buttons iphone 11 ... fix all
+  bugs u can make kernel"
+- Metal/OpenGL GPU acceleration: explained as not feasible. Apple's
+  AGX-only drivers cannot run on the Adreno 618, and Core Animation's
+  hardware path is Metal. User: "yes do all of them" (crash fixes, CPU
+  render speedups, gesture UI).
+
+V74 closed:
+- Capture a7c37cb7…, original BOOT restored.
+- Native fsck repair 454e0569…:
+  - E:/A52-iOS16-storage-data-post-v74-native
+  - changed blocks 0, 5, 7, 8, 23713, 24599, 24619, 24791, 1048575 (header,
+    bitmap, catalog valence, alternate header)
+- Crash reports from /var are in E:/A52-v74-logs (not in git).
+
+Root causes (observed in the .ips reports):
+- SpringBoard (3/3): SIGSYS "Bad system call: 12" in pid_hibernate, called
+  from -[SBToAppsWorkspaceTransaction _didComplete] after every app
+  transition. Syscall 435 was nosys under the macOS config. The sweet tree
+  already gates the real handler (it returns 0 without CONFIG_FREEZE) on
+  ARM64_BOARD_CONFIG_SWEET, but syscalls.master and vm_unix.c were not in
+  A52Q's COMMON list.
+- backboardd (5): SIGBUS EXC_ARM_DA_ALIGN (code 0x101) in vImage
+  vAlpha_Blend_Premultiplied_BGRA_8888_CV_vec <- CA::OGL::SW::Blend.
+  The physical scanout IOSurface was user-mapped kIOMapInhibitCache
+  (Device memory, V38), and unaligned NEON loads fault on Device memory.
+- Also seen, not addressed:
+  - PosterBoard: SIGTRAP in the switcher-configuration setup
+  - locationd: CODESIGNING
+  - cryptexd: abort
+  - CommCenter: no baseband
+  - assetsd, splashboardd: SIGABRT
+- The MobileGestalt cache is still byte-identical to the V74 edit
+  (afa43cb7…, CacheVersion A52Q00). MG never rewrote it and computes
+  answers live from the ADT, so the new /buttons node needs no /var edit.
+
+V75 kernel and host, commit 8efae69, hfs run 47519183427:
+- apply.py COMMON: bsd/kern/syscalls.master and bsd/vm/vm_unix.c
+  (pid_hibernate), bsd/sweet_hfs/core/hfs_catalog.c (hardlink-note limiter;
+  879 lines per boot).
+- SweetSurface physical mapping is now kIOMapWriteCombineCache.
+  Boot-arg a52qsurfdev=1 restores Device.
+- Display:
+  - flush 15 Hz (boot-arg a52qfbhz=1..30; was 60 ticks = 1 Hz)
+  - memcpy rows into the cacheable shadow
+  - CTL_START kick still limited to 1 per second
+- /private/var/a52q-dev.log: persistent line per fatal exit
+  ("crash pid= comm= signal= exception= ... desc=") and A52CR1 lines.
+- ADT /buttons: home-button-type 2, button-names volup/voldown/hold,
+  opposed-power-vol-buttons 1. This is the Face ID gesture UI (home
+  indicator, swipe up). Required by validate_payload when the UI profile
+  is present.
+- Tests: 167/169 pass. The 2 failures (exec_policy, persona_capability
+  native compile) fail the same way without these changes.
+
+Host scripts research/*_v75.py, derived from v74:
+- The plan follows the plain native-repair form of v73:
+  E:/A52-iOS16/storage-data-post-v75-v1, var layout 4a174014….
+- Writer: blocks above, VAR 454e0569…, BACKUP a7c37cb7….
+- BOOT_SHA_PENDING placeholders in a52q_update_var_blocks_v75.py and
+  start_full_userland_trial_v75.py must be pinned after packaging.
+- verify_v75 CHANGED list: fill from the actual overlay diff.
+
+Next:
+1. Run verify_v75_build and package_v75_build.
+2. Pin the BOOT sha and write the candidate JSON.
+3. Run a52q_update_var_blocks_v75 prepare.
+4. Ask the user for approval ("Yes, write and start").
+
+What to check on the phone:
+- Unlock by swiping up from the bottom edge (no Home chord).
+- Apps open and close without SpringBoard restarting.
+- The screen updates noticeably faster.
+- After the trial, read a52q-dev.log and the CrashReporter files.
+
 # V74 TRIAL RUNNING (2026-12-05): iPhone identity, Setup skip, speed prefs; SAME KERNEL
 
 - USER (during the trial): it boots to the LOCK SCREEN (Setup skipped)
