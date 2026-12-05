@@ -88,11 +88,13 @@ def apply(root, filesystem='mockfs'):
     if hashlib.sha256(hid.encode()).hexdigest()!='cb8afe01c324d084d95e46bfe42575a2e1200f07155326bdd1448ee4c71ccb8a':
         raise ValueError('reviewed shared HID source changed')
     # V70 input: the A52 uses the Redmi's SweetHIDButtons/SweetHIDTouch event
-    # services at the native 1080x2400 panel size (no 1125x2436 letterbox).
+    # services. V76: like the framebuffer, touch maps the 1080x2400 panel into
+    # the presented 1125x2436 iPhone X display (sweetfb_native=1 reverts both);
+    # 360x800 points had no UIKit status bar provider (red rdar://45025538 bar
+    # once V75's gesture UI was enabled).
     native_parse='\tPE_parse_boot_argn("sweetfb_native", &native, sizeof(native));\n'
     if hid.count(native_parse)!=1:
         raise ValueError('SweetHID native-size parse changed')
-    hid=hid.replace(native_parse,native_parse+'#if defined(A52Q)\n\tnative = 1;\n#endif\n')
     changes[hid_path]=hid+'\n#if defined(A52Q)\n#include "A52HIDDigitizer.inc"\n#endif\n'
     changes['iokit/Kernel/arm/hid/A52HIDDigitizer.inc']=(HERE/'A52HIDDigitizer.inc').read_text()
     # V70 input drivers: A52 bodies are included ahead of the SWEET-guarded

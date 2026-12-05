@@ -55,7 +55,7 @@ def transform(name, source):
             '#if defined(A52Q)\n\t\tif (!fFB->handoffConsole()) return kIOReturnNotReady;\n#endif\n'
             '\t\tout[0] = sweet_surface_port_in_task(fFB->fSurface, fTask);')
         change('AppleCLCD::present(const uint8_t *rec)\n{',
-            '#if defined(A52Q)\nvoid\nAppleCLCD::compose(const uint8_t *rec)\n{\n\tIOLockLock(fShadowLock);\n\tfor (uint64_t i = 0; i < (uint64_t)fRowBytes * fHeight / 4; i++) ((uint32_t *)fShadow)[i] = 0xff000000U;\n#else\nvoid\nAppleCLCD::present(const uint8_t *rec)\n{\n#endif')
+            '#if defined(A52Q)\nvoid\nAppleCLCD::compose(const uint8_t *rec)\n{\n\tIOLockLock(fShadowLock);\n\t/* V76: the 10 MB black clear ran on every swap. Skip it when an enabled\n\t * layer passes the copy checks below and covers the whole panel. */\n\tbool a52cover = false;\n\tfor (uint32_t l = 0; l < SWEET_FB_LAYERS && !a52cover; l++) {\n\t\tuint32_t lid = get32(rec, 0x54 + 4 * l);\n\t\tconst uint8_t *la = rec + 0x64 + 16 * l, *lb = rec + 0xc4 + 16 * l;\n\t\tif (!(get32(rec, 0x104) & (1u << l)) || lid == 0) continue;\n\t\tint64_t lsx = (int32_t)get32(la, 0), lsy = (int32_t)get32(la, 4);\n\t\tint64_t ldx = (int32_t)get32(lb, 0), ldy = (int32_t)get32(lb, 4);\n\t\tint64_t lw = (int32_t)get32(lb, 8), lh = (int32_t)get32(lb, 12);\n\t\tif (lsx < 0 || lsy < 0 || ldx < 0 || ldy < 0 || lw <= 0 || lh <= 0) continue;\n\t\tSweetSurface *ls = sweet_surface_copy(lid);\n\t\tif (ls == NULL) continue;\n\t\tint64_t px = ldx - fOffX, py = ldy - fOffY;\n\t\tint64_t csx = lsx - (px < 0 ? px : 0), csy = lsy - (py < 0 ? py : 0);\n\t\tif (ls != fSurface && ls->memory != NULL && ls->pixelFormat == SWEET_FB_FORMAT_BGRA &&\n\t\t    ls->elementWidth == 1 && ls->elementHeight == 1 && (ls->bytesPerElement == 0 || ls->bytesPerElement == 4) &&\n\t\t    px <= 0 && py <= 0 && px + lw >= (int64_t)fWidth && py + lh >= (int64_t)fHeight &&\n\t\t    csx + (int64_t)fWidth <= (int64_t)ls->width && csy + (int64_t)fHeight <= (int64_t)ls->height &&\n\t\t    (uint64_t)ls->offset + (uint64_t)(csy + fHeight - 1) * ls->bytesPerRow + (uint64_t)(csx + fWidth) * 4 <= ls->memory->getLength()) {\n\t\t\ta52cover = true;\n\t\t}\n\t\tls->release();\n\t}\n\tif (!a52cover) {\n\t\tfor (uint64_t i = 0; i < (uint64_t)fRowBytes * fHeight / 4; i++) ((uint32_t *)fShadow)[i] = 0xff000000U;\n\t}\n#else\nvoid\nAppleCLCD::present(const uint8_t *rec)\n{\n#endif')
         change('void\n#if defined(A52Q)\nvoid\nAppleCLCD::compose', '#if defined(A52Q)\nvoid\nAppleCLCD::compose')
         change('AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)\n{',
             'AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)\n{\n#if defined(A52Q)\n\ta52q_fb_console_tick(0);\n#endif')
@@ -77,8 +77,6 @@ def transform(name, source):
         change('\tPE_Video video;', '#if defined(SWEET)\n\tPE_Video video;\n#endif')
         change('\tPE_current_console(&video);\n\tfPhys = video.v_baseAddr;\n\tfWidth = (uint32_t)video.v_width;\n\tfHeight = (uint32_t)video.v_height;\n\tfRowBytes = (uint32_t)video.v_rowBytes;',
             '#if defined(A52Q)\n\tif (!a52q_ui_framebuffer(&fPhys,&fWidth,&fHeight,&fRowBytes)) return false;\n#else\n\tPE_current_console(&video);\n\tfPhys = video.v_baseAddr;\n\tfWidth = (uint32_t)video.v_width;\n\tfHeight = (uint32_t)video.v_height;\n\tfRowBytes = (uint32_t)video.v_rowBytes;\n#endif')
-        change('\tPE_parse_boot_argn("sweetfb_native", &native, sizeof(native));',
-            '\tPE_parse_boot_argn("sweetfb_native", &native, sizeof(native));\n#if defined(A52Q)\n\tnative=1;\n#endif')
         change('\t\tOSSafeReleaseNULL(fWorkLoop);\n\t\treturn false;\n\t}',
             '\t\tOSSafeReleaseNULL(fWorkLoop);\n\t\treturn false;\n\t}\n#if defined(A52Q)\n\t{\n\t\tuint64_t sbytes = (uint64_t)fRowBytes * fHeight;\n\t\tfShadowLock = IOLockAlloc();\n\t\tfShadowMD = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, sbytes, page_size);\n\t\tfPrevMD = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, sbytes, page_size);\n\t\tif (!fShadowLock || !fShadowMD || !fPrevMD) { IOLog("SWEET FB: no shadow\\n"); return false; }\n\t\tfShadow = (uint8_t *)fShadowMD->getBytesNoCopy();\n\t\tfPrev = (uint8_t *)fPrevMD->getBytesNoCopy();\n\t\tfor (uint64_t i = 0; i < sbytes / 4; i++) ((uint32_t *)fShadow)[i] = 0xff000000U;\n\t\tbzero(fPrev, sbytes);\n\t}\n#endif')
         change('AppleCLCD::swap(const uint8_t *rec)\n{\n\tIOLockLock(fLock);',
@@ -91,9 +89,9 @@ def transform(name, source):
             '\tfFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;\n#if defined(A52Q)\n'
             '\t/* V75: the panel auto-refreshes from fPixels (V61), so pushing changed rows\n'
             '\t * does not kick the pipe; a52q_ui_flush stays at most 1 Hz in push().\n'
-            '\t * a52qfbhz (1..30, default 15) sets the row-push rate (was fixed 1 Hz). */\n'
-            '\t{ unsigned a52hz=15; PE_parse_boot_argn("a52qfbhz",&a52hz,sizeof(a52hz));\n'
-            '\t  if (a52hz<1) a52hz=1; if (a52hz>30) a52hz=30; fFlushTicks=60/a52hz; }\n#endif')
+            '\t * a52qfbhz (1..60, V76 default 30) sets the row-push rate (was fixed 1 Hz). */\n'
+            '\t{ unsigned a52hz=30; PE_parse_boot_argn("a52qfbhz",&a52hz,sizeof(a52hz));\n'
+            '\t  if (a52hz<1) a52hz=1; if (a52hz>60) a52hz=60; fFlushTicks=60/a52hz; }\n#endif')
         change('\t\t\tsweet_console_muted = 1;', '#if defined(SWEET)\n\t\t\tsweet_console_muted = 1;\n#endif')
         old='\t\t\t\tmemcpy((void *)(fPixels + (uint64_t)(dy + y) * fRowBytes + (uint64_t)dx * 4),\n\t\t\t\t    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),\n\t\t\t\t    (size_t)w * 4);'
         a52copy='''			int copied=a52q_ui_copy_rect((volatile uint32_t *)fShadow,(uint64_t)fRowBytes*fHeight,fWidth,fHeight,fRowBytes,

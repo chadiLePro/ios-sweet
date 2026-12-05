@@ -53,7 +53,7 @@ def adt_node(config):
 
 def display_node():
     return node('disp0',[('device_type',cstr('display-subsystem')),
-        ('compatible',cstr('a52q,display')),('canvas-width',u32(1080)),('canvas-height',u32(2400))])
+        ('compatible',cstr('a52q,display')),('canvas-width',u32(1125)),('canvas-height',u32(2436))])
 
 
 def decode_console(data,config):
