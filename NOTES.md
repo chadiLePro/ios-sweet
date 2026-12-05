@@ -1,4 +1,12 @@
-# V69 READY, AWAITING PHONE-WRITE APPROVAL (2026-12-05)
+# V69 TRIAL RUNNING (2026-12-05 08:55 UTC)
+
+- With user approval, wrote the 5 /var blocks; the full 4 GiB readback is
+  863a4755…, verified (receipt backup/a52q/ios-var-header-update-v69).
+- BOOT 9cd1ad71… was installed and read back, and the phone left recovery.
+  Watcher PID 10256. If the PC sleeps, re-run
+  research/watch_ios_ufs_v69_restore.py.
+
+## V69 preparation (2026-12-05)
 
 The approach: mark the migration done instead of denying migrator dependencies.
 
