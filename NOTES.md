@@ -1,3 +1,56 @@
+# V80 PACKAGED (2026-12-05): rdar bar fix via UIKit status bar provider override. AWAITING APPROVAL
+
+Next action: ask the user "Yes, write and start" for V80. Nothing has been
+written to the phone for V80 yet.
+
+V79 result. User: "the about page still doesnt work but lets not loose time
+on that".
+- Kernel worked: A52BUSY root=0 from 45 s, and "A52IOKITD: fallback
+  release=0" (driverkitd checked in by itself). So IOKit quiet is fixed,
+  and About is blocked by something else. Parked at the user's request.
+- Not yet checked: whether touch worked in V79 (CommCenter enabled again).
+- Capture E:/A52-iOS16-var-after-v79 (df2eea72...).
+- fsck repaired it: dir count, bitmap, header. Changed blocks 0, 5, 8, 9,
+  24559 and the alternate header; result 51315c6b...
+
+rdar root cause:
+- UIKitCore picks the status bar visual provider per screen. If none
+  matches, it logs "No status bar visual provider for screen ... Please see
+  rdar://45025538" and shows the red bar.
+- UIKitCore+0x427af4: for an embedded screen (_isEmbeddedScreen), it first
+  reads UIStatusBarVisualProviderClassName via objectForKey: from
+  NSUserDefaults initWithSuiteName:@"com.apple.UIKit" (this also searches
+  the global domain).
+- It runs NSClassFromString on the value, checks the class conforms to the
+  provider protocol, and logs "WARNING: Using overridden status bar visual
+  provider class".
+- Provider classes found in the cache: Split1080, Split1125, Split1170,
+  Split1284, Phone, LegacyPhone, Fallback and others.
+- How it was traced:
+  - CFStrings are in .27.dylddata; the pointer is raw & 0xfffffffff.
+  - Selector names are in subcache .01, now extracted to D:/A52-dsc-extract.
+  - Scratch tools dsc.py and dis2.py are in the session scratchpad.
+
+V80:
+- Kernel: the V79 kernel unchanged (run 47563476045).
+- /var: a52q-dev-prefs-v5 adds UIStatusBarVisualProviderClassName =
+  _UIStatusBarVisualProvider_Split1080 to
+  mobile/Library/Preferences/.GlobalPreferences.plist (219 -> 299 bytes,
+  same block 197258).
+- Plan: E:/A52-iOS16/storage-data-post-v80-v1. Edited image
+  D:/A52-iOS16-storage-data-post-v79-devprefs/var.hfs.img (cd27e182...),
+  fsck OK. Blocks [0, 5, 8, 9, 24559, 24577, 197258, 1048575].
+- BOOT 8d19b3ae...; host source 4a3b9f8.
+- If Split1080 misbehaves (layout or crash), try
+  _UIStatusBarVisualProvider_Phone.
+- E: has only about 3.7 GB free, so the V80 capture and repair go to D:
+  (capture_var_v80 / repair_var_v80 / compare_v80 use D:).
+- WSL /mnt/d is not auto-mounted: run "mount -t drvfs D: /mnt/d" (the
+  repair script does this).
+- Trial commands (after approval, phone in TWRP):
+  1. research/a52q_update_var_blocks_v80.py install --approved-exact-var-write --approved-var-runtime
+  2. research/start_full_userland_trial_v80.py --operator-ready --approved-var-runtime
+
 # V79 TRIAL RUNNING (2026-12-05): driverkitd spared + IOKit hold fallback; CommCenter back on
 
 The user approved "Yes, write and start".
