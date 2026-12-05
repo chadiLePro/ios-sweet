@@ -1,7 +1,7 @@
-# V80 PACKAGED (2026-12-05): rdar bar fix via UIKit status bar provider override. AWAITING APPROVAL
+# V80 TRIAL RUNNING (2026-12-05): rdar bar fix via UIKit status bar provider override
 
-Next action: ask the user "Yes, write and start" for V80. Nothing has been
-written to the phone for V80 yet.
+User approved; /var install verified (readback cd27e182...); trial started,
+watcher pid 4344. Next: capture_var_v80 (D:), repair, compare, analyse.
 
 V79 result. User: "the about page still doesnt work but lets not loose time
 on that".
