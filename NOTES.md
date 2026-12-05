@@ -1,4 +1,12 @@
-# V72 READY (2026-12-05): persistent touch log; awaiting approval
+# V72 TRIAL RUNNING (2026-12-05): persistent touch log
+
+- With user approval: 4 /var blocks written, full readback 99ea9ad7…
+  verified; BOOT e8bca346… installed and read back; recovery left.
+  Watcher PID 11416.
+- Next: capture_var_v72 → read /private/var/a52q-touch.log from the
+  image (and backup/a52q/ios-ufs-v72/console.txt).
+
+## V72 preparation
 
 V71 RESULT:
 - User: touch still does not work. Buttons still work.
