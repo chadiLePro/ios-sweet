@@ -1,4 +1,36 @@
-# V81 TRIAL RUNNING (2026-12-05): CPU/L3 speed-up via OSM perf vote
+# V81 RESULT (2026-12-05): "very smooth, everything works"; OSM vote verified
+
+User: "its very smooth everythung works". They then asked for a GPU via
+OpenGL ES (see the assessment below).
+- Stock BOOT restored.
+- Capture D:/A52-iOS16-var-after-v81 (0ed866f3...).
+- Repaired copy D:/A52-iOS16-storage-data-post-v81-native, fsck recheck OK;
+  see header-repair-diff.json for the repaired hash.
+
+A52OSM dev log (the same at 20 s and 180 s):
+- l3: en=1, boot index 7 (1209 MHz), chosen 10 (1459 MHz).
+  cycles100ms=147.4M, so the 0x9c0 counter = cycles, i.e. 1.47 GHz.
+- pwrcl: en=1, boot index 6 (1516 MHz), chosen 9 (1804 MHz).
+  cycles100ms=182.3M, i.e. 1.82 GHz. CONFIRMED.
+- perfcl: en=0, so V81 did not touch it. boot_desired=0, and
+  cycles100ms=65.8M-70.8M, i.e. the big A76 cores run at about 650-700 MHz
+  (LUT index 0 = 652 MHz).
+- perfcl LUT: 652..2323 MHz (13 entries, cc=2).
+- Next speed step: vote perfcl even when ENABLE bit 0 is clear (guarded by
+  a boot-arg), then check the cycle counter.
+- The LUT layout guesses (src/cc/L-value, 0x110 stride 32, 0x920 desired,
+  0x9c0 counter) are now consistent with the measured counters.
+
+GPU / OpenGL ES assessment (answer given to the user):
+- On iOS, OpenGL ES is a layer over Apple's GPU driver.
+- CoreAnimation, which draws SpringBoard and the whole UI, uses Metal only.
+- A GL driver for the Adreno 618 would need two pieces:
+  - Kernel side: GMU/firmware load, zap shader via SCM, ringbuffer, SMMU,
+    GEM-like buffers and fences.
+  - Userland: for example Mesa freedreno ported to Darwin, plus an iOS
+    OpenGLES driver plugin.
+- Even then the UI would stay on the CPU renderer. Not started.
+
 
 User approved; /var install verified (readback b8c5e161...); trial started,
 watcher pid 9036. Next: capture_var_v81 (D:), repair, compare, read A52OSM.
