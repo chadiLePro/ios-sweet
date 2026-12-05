@@ -1,5 +1,10 @@
 # V74 TRIAL RUNNING (2026-12-05): iPhone identity, Setup skip, speed prefs; SAME KERNEL
 
+- USER (during the trial): it boots to the LOCK SCREEN (Setup skipped)
+  and the status bar says "iPhone". The identity fix and the Setup skip
+  both work with no kernel change.
+- Still open: unlock and home screen, activation, perceived speed.
+
 - With user approval: 12 /var blocks written, full readback 6172e65f…
   verified; BOOT 53b8a5bb… installed and read back; recovery left.
   Watcher PID 5844.
