@@ -55,8 +55,15 @@ A52Q_DEV_PREFS_V3 = {'db/com.apple.xpc.launchd/disabled.plist': {
 A52Q_DEV_PREFS_V4 = {'db/com.apple.xpc.launchd/disabled.plist': {
     'before_sha256': '33c62d23b6cf65309a9c45c30aca2712b28dfca13cc975c7b52171f0dfd57671',
     'after_sha256': '84ce739f74a268be2497bc10e9f158fededece5a8cb6a0e54f1ddeafa259060f'}}
+# V80: mobile global preferences + UIStatusBarVisualProviderClassName =
+# _UIStatusBarVisualProvider_Split1080 (UIKit otherwise finds no status bar
+# provider for the 1080x2400 screen and shows the red rdar://45025538 bar).
+A52Q_DEV_PREFS_V5 = {'mobile/Library/Preferences/.GlobalPreferences.plist': {
+    'before_sha256': '19d42b4997a58f97e0b6ab3470b2b357ba652e9b8db2300d5b1c3dd1c3a57ec1',
+    'after_sha256': '2d133a43d14d62cd76b4f2239c29daf9d48eeac6d4d6dbd8bdaf2dc124785097'}}
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
-             'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4}
+             'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4,
+             'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
