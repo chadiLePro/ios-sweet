@@ -1,4 +1,59 @@
-# V75 TRIAL RUNNING (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
+# V76 READY, AWAITING USER APPROVAL (2026-12-05): rdar status bar, Settings hang, 30 Hz
+
+V75 RESULT (user plus post-trial evidence):
+- Gesture UI works.
+- SpringBoard and backboardd no longer crash. The new
+  /private/var/a52q-dev.log has only driverkitd (x1) and CommCenter
+  (about 38, no baseband) fatal exits. The SpringBoard and backboardd .ips
+  files in /var are the old V74 ones.
+- User saw a "shocked face" emoji and "rdar" plus numbers in the status
+  bar. This is UIKit's "No status bar visual provider for screen" bar
+  (rdar://45025538; the Redmi hit it as patch 0061). A52Q forced the native
+  1080x2400 = 360x800 pt, which is no real iPhone screen; the Face ID
+  status bar exposed it.
+- User: Settings > About is broken. The V75 Preferences reports are three
+  0x8badf00d watchdog stackshots (bug_type 509). The Settings list-loading
+  thread waits on passd (com.apple.passd.relevancy), which waits on
+  locationd (CLTrackingAvoidanceServiceSilo -> CLHarvestControllerSilo, a
+  mach_msg with no known receiver).
+- Watcher restored BOOT. Capture e4182a10… went to D: because E: has only
+  3.2 GB free; the V75 capture/repair scripts now use D:.
+  - fsck repair 57ac4716… (blocks 0, 5, 6, 8, 24559, 1048575)
+  - logs extracted to D:/A52-v75-logs
+- Not cleaned up: E:/A52-devprefs-dryrun and E:/A52-devprefs-dryrun2
+  (about 8 GB of my old scratch copies). The user may delete them.
+
+V76 kernel, commit 8d1454f, hfs run 47525744437, kernel 6301fad0…:
+- No forced native size in the framebuffer or SweetHID touch. The display
+  is presented as 1125x2436 (iPhone X) with the panel centered, and touch
+  is mapped the same way. sweetfb_native=1 reverts both.
+- ADT disp0 canvas 1125x2436.
+- a52qfbhz default 30 Hz, allowed range 1..60.
+- compose() skips the 10 MB clear when a valid enabled layer covers the
+  panel.
+- verify_v76: 113 overlay files. SweetHID.cpp is back to the V65 baseline
+  hash.
+
+V76 /var, host commit 0f9eee9:
+- a52q-dev-prefs-v2 = disabled.plist + com.apple.locationd
+  (set_dev_prefs_v76.py)
+- D:/A52-iOS16-storage-data-post-v75-devprefs, e2a9abcf…, fsck OK
+- Plan: E:/A52-iOS16/storage-data-post-v76-v1, layout 65af98a9….
+- Writer: blocks 0, 5, 6, 8, 23595, 24559, 136186, 1048575; rollback
+  e4182a10….
+- BOOT 01cf88227428924fea96a5741e0657053f8034da41c7ee62d7c92a54147ace36.
+  Candidate: E:/A52-iOS16/full-userland-v76-candidate.json.
+- On approval:
+  - a52q_update_var_blocks_v76.py install --approved-exact-var-write --approved-var-runtime
+  - then start_full_userland_trial_v76.py --operator-ready --approved-var-runtime
+- Watch for:
+  - normal status bar (no rdar)
+  - a thin black border is expected: 1125x2436 is cropped to the panel
+  - touch lines up with the screen
+  - Settings > General > About opens
+  - smoothness
+
+# V75 TRIAL (closed, see V76) (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
 
 - User approved ("Yes, write and start").
 - 9 /var blocks written; full readback 454e0569… verified.
