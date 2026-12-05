@@ -84,17 +84,21 @@ class RuntimeVarTests(unittest.TestCase):
     def test_dev_prefs_marker_requires_exact_pinned_file_set(self):
         a=dict(before_sha256='1'*64,after_sha256='2'*64);b=dict(before_sha256='3'*64,after_sha256='4'*64)
         pins={'mobile/Library/Preferences/com.apple.purplebuddy.plist':a,'db/com.apple.xpc.launchd/disabled.plist':b}
-        snap=dict(self.snapshot,development_migration_skip='a52q-dev-prefs-v1',repair_changed_files=dict(pins))
-        saved=data.A52Q_DEV_PREFS_V1
+        saved=dict(data.DEV_PREFS)
         try:
-            data.A52Q_DEV_PREFS_V1={}
-            with self.assertRaises(ValueError):data.validate_runtime_snapshot(snap,'a'*64)  # unpinned: refused
-            data.A52Q_DEV_PREFS_V1=pins
-            data.validate_runtime_snapshot(snap,'a'*64)
-            for files in ({'mobile/Library/Preferences/com.apple.purplebuddy.plist':a},          # subset
-                          dict(pins,**{'keybags/systembag.kb':a}),                                 # extra
-                          dict(pins,**{'db/com.apple.xpc.launchd/disabled.plist':dict(b,after_sha256='5'*64)})):
-                with self.subTest(files=list(files)),self.assertRaises(ValueError):
-                    data.validate_runtime_snapshot(dict(snap,repair_changed_files=files),'a'*64)
+            for marker in ('a52q-dev-prefs-v1','a52q-dev-prefs-v2'):
+                snap=dict(self.snapshot,development_migration_skip=marker,repair_changed_files=dict(pins))
+                data.DEV_PREFS[marker]={}
+                with self.assertRaises(ValueError):data.validate_runtime_snapshot(snap,'a'*64)  # unpinned: refused
+                data.DEV_PREFS[marker]=pins
+                data.validate_runtime_snapshot(snap,'a'*64)
+                for files in ({'mobile/Library/Preferences/com.apple.purplebuddy.plist':a},          # subset
+                              dict(pins,**{'keybags/systembag.kb':a}),                                 # extra
+                              dict(pins,**{'db/com.apple.xpc.launchd/disabled.plist':dict(b,after_sha256='5'*64)})):
+                    with self.subTest(marker=marker,files=list(files)),self.assertRaises(ValueError):
+                        data.validate_runtime_snapshot(dict(snap,repair_changed_files=files),'a'*64)
+                data.DEV_PREFS[marker]=saved[marker]
+                with self.assertRaises(ValueError):data.validate_runtime_snapshot(snap,'a'*64)  # real pins differ
         finally:
-            data.A52Q_DEV_PREFS_V1=saved
+            data.DEV_PREFS.clear();data.DEV_PREFS.update(saved)
+        self.assertEqual(set(data.A52Q_DEV_PREFS_V2),{'db/com.apple.xpc.launchd/disabled.plist'})

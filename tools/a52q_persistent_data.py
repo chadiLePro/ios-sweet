@@ -38,6 +38,14 @@ A52Q_DEV_PREFS_V1 = {
         'before_sha256': 'abd2a98eb42a43c861e85caba30bbfbe2e6b578ce1de74abe6cf55cc82fdb4ad',
         'after_sha256': 'f13fc5bab17265b608161bf1a4b286fe3d4ed98fea55ff6449728e6839f730ba'},
 }
+# V76 (research/set_dev_prefs_v76.py): com.apple.locationd disabled. Its hung
+# silo blocked passd and, through it, Settings (V75 0x8badf00d stackshots).
+A52Q_DEV_PREFS_V2 = {
+    'db/com.apple.xpc.launchd/disabled.plist': {
+        'before_sha256': 'f13fc5bab17265b608161bf1a4b286fe3d4ed98fea55ff6449728e6839f730ba',
+        'after_sha256': '0969fdb74e2fa65975b03dbe1b1be9d2aaf728cf2c93aca9c56deae852cf8895'},
+}
+DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
@@ -107,14 +115,16 @@ def validate_runtime_snapshot(snapshot, root_sha256):
                 changes.get('keybags/persona.kb') != expected):
             raise ValueError('unrecognized development persona reset')
         allowed.add('keybags/persona.kb')
-    if skip == 'a52q-dev-prefs-v1':
-        # V74: reviewed development preference edits (research/set_dev_prefs_v74.py):
-        # Setup done, SpringBoard watchdogs off, Reduce Motion/Transparency,
-        # MobileGestalt cache invalidated, bluetoothd disabled. The exact set of
-        # files with pinned before/after hashes, nothing more or less.
-        if not isinstance(changes, dict) or changes != A52Q_DEV_PREFS_V1 or not A52Q_DEV_PREFS_V1:
+    if skip in DEV_PREFS:
+        # V74/V76: reviewed development preference edits (research/set_dev_prefs_v7*.py).
+        # v1: Setup done, SpringBoard watchdogs off, Reduce Motion/Transparency,
+        # MobileGestalt cache invalidated, bluetoothd disabled. v2: locationd
+        # disabled. The exact set of files with pinned before/after hashes,
+        # nothing more or less.
+        pinned = DEV_PREFS[skip]
+        if not isinstance(changes, dict) or changes != pinned or not pinned:
             raise ValueError('unrecognized development preference edits')
-        allowed |= set(A52Q_DEV_PREFS_V1)
+        allowed |= set(pinned)
     elif skip is not None:
         # Explicit development step marking the 20H392 data migration complete
         # (DataMigrator otherwise reruns it every boot). Each marker allows one
