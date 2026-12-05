@@ -1,4 +1,15 @@
-# V73 TRIAL RUNNING (2026-12-05): bit-banged touch I2C
+# V73 (2026-12-05): TOUCH WORKS (user observation) — bit-banged I2C
+
+- User, during the trial: "TOUCH WORKKSSSSS". Bit-banged I2C on gpio6/7
+  reaches the FTS5CU56A, and iOS gets touch events.
+- Not yet checked: the console and a52q-touch.log (probe ID, ready event,
+  coordinate accuracy and orientation, CPU cost), and the post-V73 /var
+  capture.
+- Input is now done: power, volume, Home chord (vol+ with vol-) and touch.
+- Next task: the iPod identity. Change the ADT root compatible/model to
+  D22AP / iPhone10,3 like the Redmi port, and probably the 1125x2436
+  display presentation.
+
 
 - With user approval: /var block 0 written, full readback 93e92d79…
   verified; BOOT 64760f62… installed and read back; recovery left.
