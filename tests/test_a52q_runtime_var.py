@@ -86,7 +86,7 @@ class RuntimeVarTests(unittest.TestCase):
         pins={'mobile/Library/Preferences/com.apple.purplebuddy.plist':a,'db/com.apple.xpc.launchd/disabled.plist':b}
         saved=dict(data.DEV_PREFS)
         try:
-            for marker in ('a52q-dev-prefs-v1','a52q-dev-prefs-v2'):
+            for marker in ('a52q-dev-prefs-v1','a52q-dev-prefs-v2','a52q-dev-prefs-v3'):
                 snap=dict(self.snapshot,development_migration_skip=marker,repair_changed_files=dict(pins))
                 data.DEV_PREFS[marker]={}
                 with self.assertRaises(ValueError):data.validate_runtime_snapshot(snap,'a'*64)  # unpinned: refused
@@ -102,3 +102,6 @@ class RuntimeVarTests(unittest.TestCase):
         finally:
             data.DEV_PREFS.clear();data.DEV_PREFS.update(saved)
         self.assertEqual(set(data.A52Q_DEV_PREFS_V2),{'db/com.apple.xpc.launchd/disabled.plist'})
+        self.assertEqual(set(data.A52Q_DEV_PREFS_V3),{'db/com.apple.xpc.launchd/disabled.plist'})
+        self.assertEqual(data.A52Q_DEV_PREFS_V3['db/com.apple.xpc.launchd/disabled.plist']['before_sha256'],
+                         data.A52Q_DEV_PREFS_V2['db/com.apple.xpc.launchd/disabled.plist']['after_sha256'])

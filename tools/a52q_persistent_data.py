@@ -45,7 +45,13 @@ A52Q_DEV_PREFS_V2 = {
         'before_sha256': 'f13fc5bab17265b608161bf1a4b286fe3d4ed98fea55ff6449728e6839f730ba',
         'after_sha256': '0969fdb74e2fa65975b03dbe1b1be9d2aaf728cf2c93aca9c56deae852cf8895'},
 }
-DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2}
+# V78: CommCenter (no modem, crash loop) and fairplayd.H2 (exit(0) respawn
+# loop; its clients wait on an in-transit port) also disabled.
+A52Q_DEV_PREFS_V3 = {'db/com.apple.xpc.launchd/disabled.plist': {
+    'before_sha256': '0969fdb74e2fa65975b03dbe1b1be9d2aaf728cf2c93aca9c56deae852cf8895',
+    'after_sha256': '33c62d23b6cf65309a9c45c30aca2712b28dfca13cc975c7b52171f0dfd57671'}}
+DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
+             'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
