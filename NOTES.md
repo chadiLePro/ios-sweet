@@ -1,4 +1,20 @@
-# V75 READY, AWAITING USER APPROVAL (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
+# V75 TRIAL RUNNING (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
+
+- User approved ("Yes, write and start").
+- 9 /var blocks written; full readback 454e0569… verified.
+- The first two start attempts stopped before any BOOT write:
+  - a52q_full_userland_device_test_v75 still had the V74 12-block list
+    and the 12*4096 byte count. Both are fixed to 9 blocks.
+  - Their console archives are kept in backup/a52q/ios-ufs-v75/attempt1
+    and attempt2.
+- Third attempt:
+  - BOOT 6de17c99… installed and read back; recovery left.
+  - Watcher PID 10484.
+- Next:
+  - Ask the user about swipe-up unlock, app open/close stability and speed.
+  - Then capture_var_v75, a52q-dev.log, CrashReporter and the console.
+
+## V75 preparation (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
 
 READY (host only, no phone writes yet):
 - Run 47519183427 succeeded. verify_v75: hfs, 113 overlay files, kernel
