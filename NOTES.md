@@ -1,4 +1,4 @@
-# V72 PREPARATION (2026-12-05): persistent touch log
+# V72 READY (2026-12-05): persistent touch log; awaiting approval
 
 V71 RESULT:
 - User: touch still does not work. Buttons still work.
@@ -21,7 +21,14 @@ V72 (commit 44aa80f):
   /private/var/a52q-touch.log.
 - After the trial, read that file from the captured /var image
   (files/ extract or the Catalog reader) to diagnose touch.
-- CI hfs run 47509715625 (in progress at the time of writing).
+- CI hfs run 47509715625 succeeded. verify_v72 OK (111 files; hfs);
+  kernel ede264c3…
+- package_v72 OK. BOOT
+  e8bca346f2cff8e118418fc87285b7d629333142cb214290eabdfc2a43ceaab1
+- Candidate E:/A52-iOS16/full-userland-v72-candidate.json written;
+  writer prepare OK (4 blocks, 16384 bytes).
+- READY: needs user approval, then run the writer install and
+  `start_full_userland_trial_v72.py`.
 - Scripts research/*_v72.py are derived from v71:
   - writer a52q_update_var_blocks_v72.py with BLOCKS [0,5,6,1048575],
     backup 5810…, var 99ea…
