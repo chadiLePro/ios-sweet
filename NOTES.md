@@ -1,10 +1,46 @@
-# V72 TRIAL RUNNING (2026-12-05): persistent touch log
+# V73 PREPARATION (2026-12-05): bit-banged touch I2C
 
-- With user approval: 4 /var blocks written, full readback 99ea9ad7…
-  verified; BOOT e8bca346… installed and read back; recovery left.
-  Watcher PID 11416.
-- Next: capture_var_v72 → read /private/var/a52q-touch.log from the
-  image (and backup/a52q/ios-ufs-v72/console.txt).
+V72 RESULT:
+- The trial ran and the watcher restored BOOT d6bf… with full readback.
+- Console and the NEW /private/var/a52q-touch.log agree, so the
+  persistent log works.
+- Log lines:
+  - `se fw=0x303 proto=3 status=0 tx=0x20102864 rx=0x20104800`
+  - `need ABL-loaded I2C firmware and 32-bit FIFOs; probes skipped`
+- Proto 3 (I2C), FIFOs are 32-bit and 16 deep, so the only failing check
+  is GENI_IF_DISABLE_RO (0x64) bit 0, FIFO_IF_DISABLE.
+- CONFIRMED by the live DT (TWRP): i2c@a84000 has
+  `dmas = <&gpi 0 1 3 64 0>, <&gpi 1 1 3 64 0>`. On the A52 the touch SE
+  is GSI DMA-only, so CPU FIFO mode (the Redmi path) is unavailable.
+- Also under i2c@a84000: touchscreen@49, touchscreen@20,
+  synaptics_tcm@20, atmel_mxt_ts@4a.
+
+Post-V72 /var:
+- capture add7a537…
+- fsck -fy changed the primary header only (block 0) → 93e92d79…
+- plan storage-data-post-v73-v1, layout 6991ed52…
+
+V73 (commit 9ecf515):
+- When FIFO_IF_DISABLE is set, gpio6 (SDA) and gpio7 (SCL) are taken as
+  TLMM GPIOs (func 0, pull-up) and I2C is bit-banged:
+  - open drain via OE (bit 9), OUT=0
+  - about 100 kHz, honours clock stretching
+  - 9-pulse bus recovery
+- Reads happen only while tsp_int (gpio9) is low, plus every 200 ms.
+- After scan-on it sends A4 01 01 (IC interrupt enable).
+- Chosen over a GPI DMA driver, which would need rings, DMA memory and
+  the SMMU path.
+- Unknown (first TLMM writes on the A52): whether HLOS may write the
+  gpio6/7 CFG registers. Linux pinctrl does, so it is probably allowed.
+- CI hfs run 47512461200 (pending).
+- Scripts *_v73.py: writer BLOCKS [0], backup add7…, var 93e9…
+- Still to do: verify, package, pin BOOT, write the candidate JSON,
+  writer prepare, then ask the user.
+
+## V72 trial (2026-12-05 10:55 UTC)
+
+- With user approval: 4 /var blocks written (readback 99ea9ad7…), BOOT
+  e8bca346… installed; watcher restored d6bf….
 
 ## V72 preparation
 
