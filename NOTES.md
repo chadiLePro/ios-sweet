@@ -1,7 +1,10 @@
-# V79 PACKAGED (2026-12-05): driverkitd spared + IOKit hold fallback; CommCenter back on. AWAITING APPROVAL
+# V79 TRIAL RUNNING (2026-12-05): driverkitd spared + IOKit hold fallback; CommCenter back on
 
-Next action: ask the user "Yes, write and start" for V79. Nothing has been
-written to the phone for V79 yet.
+The user approved "Yes, write and start".
+- /var install verified: full readback 19fcdbf1...
+- Trial started: BOOT e8e9cfa2..., restore watcher pid 6520.
+- Next action: once the phone is back in TWRP, run capture_var_v79, then
+  repair_var_v79, then compare_v79_header_repair, and analyse the logs.
 
 - Kernel commit 97a1580, CI run 47563476045 (filesystem=hfs, success).
   verify_v79_build.py OK: 115 overlay files, kernel d8de7c50...
