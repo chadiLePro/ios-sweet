@@ -1,4 +1,18 @@
-# V76 READY, AWAITING USER APPROVAL (2026-12-05): rdar status bar, Settings hang, 30 Hz
+# V76 TRIAL RUNNING (2026-12-05 18:06 UTC): rdar status bar, Settings hang, 30 Hz
+
+User approved ("Yes, write and start"). The var writer installed 8 blocks, and the
+full readback is e2a9abcf... (verified). start_full_userland_trial_v76 then wrote
+BOOT 01cf8822... (kernel 6301fad0...) and read it back. Restoration watcher PID 11412.
+Recovery departure was confirmed. receipt.json has phase "candidate read back",
+original_boot_restored false until the phone returns to TWRP (the watcher restores
+stock d6bf...b016).
+NEXT:
+- After the phone is back in TWRP, check that the watcher restored BOOT.
+- Run capture_var_v76 to D:, a manual WSL fsck, then compare.
+- Check a52q-dev.log and CrashReporter for: no rdar bar, touch offset,
+  Settings > General > About, smoothness.
+
+## (previous) V76 READY, AWAITING USER APPROVAL: rdar status bar, Settings hang, 30 Hz
 
 V75 RESULT (user plus post-trial evidence):
 - Gesture UI works.
