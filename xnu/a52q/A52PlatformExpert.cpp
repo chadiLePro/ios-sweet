@@ -343,6 +343,86 @@ extern "C" void *a52q_copy_bindfs_true(void)
     return kOSBooleanTrue;
 }
 
+/* V78: IOKit-quiet diagnostic. On V77, Settings > About hung in
+ * SystemConfiguration's "Waiting for IOKit to quiesce (or timeout)": configd's
+ * InterfaceNamer only publishes *QUIET* once the service plane's busy count
+ * reaches zero, and it never did. Read-only: at 20, 45, 90 and 180 s log each
+ * service whose own busy count (its busy state minus that of the children it
+ * provides) is non-zero, to the console and /private/var/a52q-dev.log. */
+extern "C" void a52q_devlog(const char *fmt, ...);
+static void a52q_busy_scan(unsigned seconds);
+static void a52q_busy_thread(void *arg, wait_result_t result);
+static void a52q_busy_start(void);
+
+static void
+a52q_busy_scan(unsigned seconds)
+{
+    IOService *root = IOService::getServiceRoot();
+    unsigned total = root ? (unsigned)root->getBusyState() : 0, busy = 0, logged = 0;
+    IORegistryIterator *it = IORegistryIterator::iterateOver(gIOServicePlane, kIORegistryIterateRecursively);
+    if (it) {
+        IORegistryEntry *entry;
+        while ((entry = it->getNextObject())) {
+            IOService *service = OSDynamicCast(IOService, entry);
+            if (!service) continue;
+            UInt32 state = service->getBusyState();
+            if (!state) continue;
+            busy++;
+            UInt32 children = 0;
+            OSIterator *ci = service->getChildIterator(gIOServicePlane);
+            if (ci) {
+                OSObject *object;
+                while ((object = ci->getNextObject())) {
+                    IOService *child = OSDynamicCast(IOService, object);
+                    if (child && child->getProvider() == service) children += child->getBusyState();
+                }
+                ci->release();
+            }
+            if (state <= children || logged >= 32) continue;
+            logged++;
+            IOService *provider = service->getProvider();
+            IOLog("A52BUSY t=%us id=0x%llx class=%s name=%s own=%u busy=%u state=0x%x inactive=%d provider=%s\n",
+                seconds, service->getRegistryEntryID(), service->getMetaClass()->getClassName(),
+                service->getName(), (unsigned)(state - children), (unsigned)state,
+                (unsigned)service->getState(), service->isInactive() ? 1 : 0,
+                provider ? provider->getMetaClass()->getClassName() : "-");
+            a52q_devlog("A52BUSY t=%us id=0x%llx class=%s name=%s own=%u busy=%u state=0x%x inactive=%d provider=%s\n",
+                seconds, service->getRegistryEntryID(), service->getMetaClass()->getClassName(),
+                service->getName(), (unsigned)(state - children), (unsigned)state,
+                (unsigned)service->getState(), service->isInactive() ? 1 : 0,
+                provider ? provider->getMetaClass()->getClassName() : "-");
+        }
+        it->release();
+    }
+    IOLog("A52BUSY t=%us root=%u busy-services=%u logged=%u\n", seconds, total, busy, logged);
+    a52q_devlog("A52BUSY t=%us root=%u busy-services=%u logged=%u\n", seconds, total, busy, logged);
+}
+
+static void
+a52q_busy_thread(void *arg __unused, wait_result_t result __unused)
+{
+    static const unsigned at[] = {20, 45, 90, 180};
+    unsigned now = 0;
+    for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+        IOSleep((at[i] - now) * 1000);
+        now = at[i];
+        a52q_busy_scan(now);
+    }
+}
+
+static void
+a52q_busy_start(void)
+{
+    int ui = 0;
+    if (!PE_parse_boot_argn("a52q_ui", &ui, sizeof(ui)) || ui != 1) return;
+    thread_t thread;
+    if (kernel_thread_start(a52q_busy_thread, NULL, &thread) != KERN_SUCCESS) {
+        IOLog("A52BUSY: diagnostic thread start failed\n");
+        return;
+    }
+    thread_deallocate(thread);
+}
+
 class A52PlatformExpert : public IODTPlatformExpert {
     OSDeclareDefaultStructors(A52PlatformExpert);
 public:
@@ -375,6 +455,7 @@ bool A52PlatformExpert::start(IOService *provider)
     }
     a52q_aks_probe_register(this);
     a52q_register_development_power(this);
+    a52q_busy_start();
     IOLog("A52Q platform: registered\n");
     return true;
 }
