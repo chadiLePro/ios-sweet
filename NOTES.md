@@ -1,4 +1,13 @@
-# V69 TRIAL RUNNING (2026-12-05 08:55 UTC)
+# V69 TRIAL RUNNING (2026-12-05 08:55 UTC): REACHED SETUP "HELLO" SCREEN
+
+- User reports the phone is on the iOS Setup "Hello" screen, so the
+  DataMigration progress bar is passed.
+- This is the first A52Q boot to the Setup UI. The fix was
+  com.apple.migration.plist LastSystemVersion=20H392.
+- Not yet known: whether touch and input work, and console details.
+- Next, after the return to TWRP: capture_var_v69, then repair and
+  compare, then the console.
+
 
 - With user approval, wrote the 5 /var blocks; the full 4 GiB readback is
   863a4755…, verified (receipt backup/a52q/ios-var-header-update-v69).
