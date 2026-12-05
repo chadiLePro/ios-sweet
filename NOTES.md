@@ -1,3 +1,54 @@
+# V81 PACKAGED (2026-12-05): CPU/L3 speed-up via OSM perf vote. AWAITING APPROVAL
+
+Next action: ask the user "Yes, write and start" for V81. Nothing has been
+written to the phone for V81 yet.
+
+The user asked for GPU. Answer: not feasible (see the V80 result). They
+chose "speed it up".
+
+Render path analysis (observation):
+- backboardd draws into cached IOSurfaces, and compose() copies into a
+  cached shadow buffer.
+- push() writes the changed rows to the panel at 30 Hz, and the panel
+  refreshes itself.
+- So per-frame copying is not obviously the bottleneck.
+- Nothing ever voted a CPU or L3 frequency.
+
+Live DT /soc/qcom,cpucc@18321000 is qcom,clk-cpu-osm-atoll:
+- l3 0x18321000, pwrcl (cpu0-5) 0x18323000, perfcl (cpu6-7) 0x18325800,
+  0x1400 each.
+
+V81 kernel bde5be0, CI run 47571373446 (filesystem=hfs), kernel 376b6741...
+- New code in A52PlatformExpert.cpp, a52q_osm_start(), called from start().
+- It reads ENABLE (bit 0) and CORE_DCVS_CTRL 0xbc (per-core bit) for each
+  domain.
+- It reads the LUT FREQ_REG 0x110 + 32*i (src bits 31:30, cc 18:16,
+  L-value 7:0; a repeated L-value ends the table).
+- It writes the highest index with the maximum core count to
+  DCVS_PERF_STATE_DESIRED 0x920 + 4*n, for every core if per-core is set.
+- These register offsets follow the Linux msm-4.14 clk-cpu-osm v2 layout,
+  written from memory and NOT checked against the source (a guess).
+- It only applies when the domain is enabled and the max is 300..3000 MHz.
+- Boot-arg a52qosm=0 means log only.
+- The console line "A52OSM <dom> en= percore= entries= boot_desired= max=".
+- The dev log gets "A52OSM t=20s/180s <dom> ... desired0= cycles100ms= lut=".
+  cycles100ms is the 0x9c0 counter delta over 100 ms; its unit has not been
+  checked.
+- /var: plain post-V80 fsck repair, b8c5e161... It keeps dev-prefs v4/v5
+  (CommCenter on, fairplayd off, Split1080 status bar).
+  - Plan: E:/A52-iOS16/storage-data-post-v81-v1, 70 blocks.
+  - The two overlapped-extent files were checked identical.
+- BOOT fde4fa6f...; candidate E:/A52-iOS16/full-userland-v81-candidate.json.
+  Writer prepare OK.
+- Trial commands (after approval, phone in TWRP):
+  1. research/a52q_update_var_blocks_v81.py install --approved-exact-var-write --approved-var-runtime
+  2. research/start_full_userland_trial_v81.py --operator-ready --approved-var-runtime
+- After the trial:
+  1. capture_var_v81 (D:), then repair_var_v81 (D:, run fsck by hand),
+     then compare_v81.
+  2. Read the A52OSM lines in a52q-dev.log.
+  3. If the phone hangs or reboots early, try a52qosm=0.
+
 # V80 RESULT (2026-12-05): rdar bar FIXED (Split1080 status bar provider override)
 
 User: "the fix worked".
