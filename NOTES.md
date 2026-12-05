@@ -1,29 +1,44 @@
-# V78 IN PROGRESS (2026-12-05): IOKit busy diagnostic + CommCenter/fairplayd off
+# V78 READY, AWAITING USER APPROVAL (2026-12-05): IOKit busy diagnostic + CommCenter/fairplayd off
 
-- The user approved building V78 ("Yes, build V78").
-- Kernel: commit 57da345, A52PlatformExpert.cpp.
-  - At 20/45/90/180 s it logs services whose own busy count is non-zero.
-  - Lines start "A52BUSY", go to the console and
-    /private/var/a52q-dev.log, and only run with a52q_ui=1.
-  - CI dispatch run 47559259128 (filesystem=hfs); not verified yet.
-- /var: research/set_dev_prefs_v78.py (a52q-dev-prefs-v3) adds
-  com.apple.CommCenter and com.apple.fairplayd.H2 to launchd
-  disabled.plist.
-  - bluetoothd stays disabled: it serves com.apple.BTAudioHALPlugin.xpc,
-    and re-enabling a crash-respawning daemon risks queued XPC waits.
-  - Source: the repaired post-V77 image
-    D:/A52-iOS16-storage-data-post-v77-native/var.hfs.img, ebe1c1c8...
-    The repair changed blocks [0, 5, 8, 1048575].
-- BLOCKED on disk space: D: is full (20 MB free).
-  - The first run of set_dev_prefs_v78 left a partial
-    D:/A52-iOS16-storage-data-post-v77-devprefs (1.3 GB) after ENOSPC.
-  - rm is blocked by the safety check, so the user must delete it.
-  - D:/A52-iOS16-storage-data-post-v75-devprefs (4.1 GB, the V76 install
-    image, superseded) can go too.
-- TODO after that:
-  - DEV_PREFS v3 pins in tools/a52q_persistent_data.py, plus a test.
-  - prepare_post_v78_var_plan, then verify/package with the CI kernel.
-  - Writer prepare, then ask for approval.
+- Kernel: 57da345, CI run 47559259128 (hfs).
+  - verify_v78: 113 overlay hashes; diff = V76 + A52PlatformExpert.cpp.
+  - Kernel 60ba223298e05d341607cfad28e5fb8d70c12cafca1b389ca43e3f3446ae831a.
+  - A52BUSY lines at 20/45/90/180 s go to the console and
+    /private/var/a52q-dev.log.
+- Host commit ab71619: DEV_PREFS v3 pins and test.
+  - research/set_dev_prefs_v78.py adds com.apple.CommCenter and
+    com.apple.fairplayd.H2 to launchd disabled.plist.
+  - Result: E:/A52-iOS16-storage-data-post-v77-devprefs, image
+    163fc2d3..., fsck -fn OK.
+  - Plan: E:/A52-iOS16/storage-data-post-v78-v1 (prepare_post_v78_var_plan.py).
+- BOOT 1d966c1f35fb0442cdb3f3fea32fc1d884efd5be0fa6e4fa2e6dac91a09913a3
+  - Candidate E:/A52-iOS16/full-userland-v78-candidate.json.
+  - Boot-args are unchanged from V77 (sweetfb_native=1).
+- Writer prepare OK:
+  - 6 blocks [0, 5, 8, 23595, 136186, 1048575], 24576 bytes.
+  - Rollback is capture 46759da9... (D:/A52-iOS16-var-after-v77).
+- After the trial, capture_var_v78, repair and compare write to E:
+  (D: was full).
+- AFTER APPROVAL (phone in TWRP):
+  - `python research/a52q_update_var_blocks_v78.py install --approved-exact-var-write --approved-var-runtime`
+  - `python research/start_full_userland_trial_v78.py --operator-ready --approved-var-runtime`
+- After the trial: read the A52BUSY lines in a52q-dev.log. Check whether
+  launchd/ReportCrash CPU dropped.
+
+rdar research (no change made):
+- UIKit loads the notch/corner bitmap from
+  UIKitCore.framework/BoundingPathData.bundle/Assets.car.
+- Names are BoundingPathBitmap-<px>-<pt>-<scale>x[-A].
+  BoundingPathBitmap-1125x2436-375x812-3.00x exists; its -A variant does
+  not.
+- In _loadBitmapForScreen:type: (UIKitCore+0x3067c4) the size comes from
+  the *type* (UIKitCore+0x4396e8/0x41cf78/0x417530), and "-A" is appended
+  for type 0x11..0x16.
+- NEXT: find how UIScreen picks the type on our device (likely
+  MobileGestalt/ADT keys), so a 1125x2436 type without "-A" is chosen.
+- Cache extracts are in D:/A52-dsc-extract (.03, .05, .27.dylddata).
+
+## (previous) V78 in progress notes superseded
 
 ## (previous) V77 RESULT (2026-12-05): boots to lock screen; laggy; About freezes; Home-style unlock
 
