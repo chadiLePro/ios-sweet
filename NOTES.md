@@ -1,7 +1,7 @@
-# V81 PACKAGED (2026-12-05): CPU/L3 speed-up via OSM perf vote. AWAITING APPROVAL
+# V81 TRIAL RUNNING (2026-12-05): CPU/L3 speed-up via OSM perf vote
 
-Next action: ask the user "Yes, write and start" for V81. Nothing has been
-written to the phone for V81 yet.
+User approved; /var install verified (readback b8c5e161...); trial started,
+watcher pid 9036. Next: capture_var_v81 (D:), repair, compare, read A52OSM.
 
 The user asked for GPU. Answer: not feasible (see the V80 result). They
 chose "speed it up".
