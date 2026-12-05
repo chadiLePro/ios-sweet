@@ -1,3 +1,44 @@
+# V79 PACKAGED (2026-12-05): driverkitd spared + IOKit hold fallback; CommCenter back on. AWAITING APPROVAL
+
+Next action: ask the user "Yes, write and start" for V79. Nothing has been
+written to the phone for V79 yet.
+
+- Kernel commit 97a1580, CI run 47563476045 (filesystem=hfs, success).
+  verify_v79_build.py OK: 115 overlay files, kernel d8de7c50...
+- What the kernel changes (xnu/a52q/apply.py + A52PlatformExpert.cpp):
+  - kern_memorystatus.c, memorystatus_on_ledger_footprint_exceeded: if
+    the process is "driverkitd" and the limit is fatal, return instead of
+    the jetsam kill. Logs "A52JETSAM: spared driverkitd pid N" (first hit,
+    then every 64th).
+  - OSKext.cpp: a52q_iokit_daemon_fallback() releases the
+    StartIOKitMatching root-busy hold once (setIOKitDaemonActive,
+    setDeferredLoadSucceeded, IOService::iokitDaemonLaunched). One CAS
+    claim flag is shared with the daemon personalities path, so the busy
+    count can never drop twice.
+  - A52BUSY thread now scans at 20/45/60/90/180 s. At 60 s it calls the
+    fallback and logs "A52IOKITD: fallback release=0|1" (1 means
+    driverkitd had not checked in by then).
+- Host commit 489d82d: a52q-dev-prefs-v4 removes com.apple.CommCenter from
+  disabled.plist and keeps fairplayd.H2 disabled. This tests whether the
+  CommCenter disable caused the V78 userland touch loss.
+- /var:
+  - Source: post-V78 capture e5c86fe5... After compare_v78_header_repair,
+    only volume-header bytes 1030..1036 changed (03f2b728...).
+  - Edited copy: E:/A52-iOS16-storage-data-post-v78-devprefs/var.hfs.img,
+    19fcdbf1..., fsck OK.
+  - Plan: E:/A52-iOS16/storage-data-post-v79-v1. Blocks [0, 23595, 136186].
+- BOOT e8e9cfa2...; candidate E:/A52-iOS16/full-userland-v79-candidate.json.
+  a52q_update_var_blocks_v79.py prepare OK.
+- Trial commands (after approval, phone in TWRP):
+  1. research/a52q_update_var_blocks_v79.py install --approved-exact-var-write --approved-var-runtime
+  2. research/start_full_userland_trial_v79.py --operator-ready --approved-var-runtime
+- After the trial:
+  1. capture_var_v79, then repair_var_v79 (run WSL fsck by hand if 7z fails).
+  2. compare_v79_header_repair.
+  3. In the logs, look for A52JETSAM and A52IOKITD, and check that A52BUSY
+     root=0 after 60 s. Then check whether Settings > About opens and
+     whether touch works.
+
 # V78 RESULT (2026-12-05): ROOT CAUSE of About/network hang found (driverkitd jetsam); touch ignored
 
 User: "same as before but i dont think touch works", "i still have rdar and
