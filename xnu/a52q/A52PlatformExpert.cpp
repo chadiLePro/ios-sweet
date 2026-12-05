@@ -351,6 +351,101 @@ extern "C" void *a52q_copy_bindfs_true(void)
  * provides) is non-zero, to the console and /private/var/a52q-dev.log. */
 extern "C" void a52q_devlog(const char *fmt, ...);
 extern "C" int a52q_iokit_daemon_fallback(void);
+
+/* V81: CPU/L3 performance. The live DT has qcom,clk-cpu-osm-atoll at
+ * 0x18321000 (L3), 0x18323000 (pwrcl, cpu0-5) and 0x18325800 (perfcl,
+ * cpu6-7), 0x1400 each. Nothing in this kernel ever voted a frequency, so
+ * the clusters stayed where the bootloader left them. Like Linux
+ * clk-cpu-osm (v2 register map), read the LUT (FREQ_REG 0x110 + 32*i: src
+ * bits 31:30, core count 18:16, L-value 7:0; a repeated L-value ends it)
+ * and write the highest all-core index to DCVS_PERF_STATE_DESIRED (0x920 +
+ * 4*n). OSM/CPRh sequence the voltage and LMh still limits in hardware.
+ * Boot-arg a52qosm=0: log only. */
+extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+#define A52OSM_ENABLE        0x0
+#define A52OSM_CORE_DCVS     0xbc
+#define A52OSM_FREQ          0x110
+#define A52OSM_DESIRED       0x920
+#define A52OSM_CYCLES        0x9c0
+#define A52OSM_TABLE         40
+struct a52q_osm_domain {
+    const char *name;
+    uint64_t phys;
+    unsigned cores;
+    volatile uint32_t *regs;
+    unsigned entries, chosen, per_core, enabled;
+    uint32_t boot_desired;
+    uint32_t mhz[A52OSM_TABLE];
+    uint8_t cc[A52OSM_TABLE];
+};
+static a52q_osm_domain a52q_osm[3] = {
+    {"l3", 0x18321000ULL, 1, NULL, 0, 0, 0, 0, 0, {0}, {0}},
+    {"pwrcl", 0x18323000ULL, 6, NULL, 0, 0, 0, 0, 0, {0}, {0}},
+    {"perfcl", 0x18325800ULL, 2, NULL, 0, 0, 0, 0, 0, {0}, {0}},
+};
+static void a52q_osm_start(void);
+static void a52q_osm_report(unsigned seconds);
+
+static void
+a52q_osm_start(void)
+{
+    unsigned apply = 1;
+    PE_parse_boot_argn("a52qosm", &apply, sizeof(apply));
+    for (unsigned d = 0; d < 3; d++) {
+        a52q_osm_domain *o = &a52q_osm[d];
+        o->regs = (volatile uint32_t *)ml_io_map((vm_offset_t)o->phys, 0x1400);
+        if (!o->regs) continue;
+        o->enabled = o->regs[A52OSM_ENABLE / 4] & 1;
+        o->per_core = o->regs[A52OSM_CORE_DCVS / 4] & 1;
+        o->boot_desired = o->regs[A52OSM_DESIRED / 4];
+        uint32_t prev_l = 0xffffffffU;
+        unsigned max_cc = 0;
+        for (unsigned i = 0; i < A52OSM_TABLE; i++) {
+            uint32_t v = o->regs[(A52OSM_FREQ + 32 * i) / 4];
+            uint32_t src = (v >> 30) & 3, lval = v & 0xff, cc = (v >> 16) & 7;
+            if (i > 0 && lval == prev_l) break;
+            prev_l = lval;
+            o->mhz[i] = src ? (uint32_t)((19200000ULL * lval) / 1000000ULL) : 300;
+            o->cc[i] = (uint8_t)cc;
+            if (cc > max_cc) max_cc = cc;
+            o->entries = i + 1;
+        }
+        o->chosen = 0;
+        for (unsigned i = 0; i < o->entries; i++) {
+            if (o->cc[i] == max_cc && o->mhz[i] >= o->mhz[o->chosen]) o->chosen = i;
+        }
+        bool ok = o->enabled && o->entries >= 2 && o->mhz[o->chosen] >= 300 && o->mhz[o->chosen] <= 3000;
+        IOLog("A52OSM %s en=%u percore=%u entries=%u boot_desired=%u max=%u:%uMHz cc=%u apply=%u ok=%d\n",
+            o->name, o->enabled, o->per_core, o->entries, o->boot_desired, o->chosen, o->mhz[o->chosen],
+            o->cc[o->chosen], apply, ok ? 1 : 0);
+        if (!apply || !ok) continue;
+        unsigned n = o->per_core ? o->cores : 1;
+        for (unsigned c = 0; c < n; c++) o->regs[A52OSM_DESIRED / 4 + c] = o->chosen;
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+}
+
+static void
+a52q_osm_report(unsigned seconds)
+{
+    for (unsigned d = 0; d < 3; d++) {
+        a52q_osm_domain *o = &a52q_osm[d];
+        if (!o->regs) continue;
+        char table[200];
+        unsigned len = 0;
+        table[0] = 0;
+        for (unsigned i = 0; i < o->entries && len < sizeof(table) - 12; i++) {
+            len += snprintf(table + len, sizeof(table) - len, "%s%u/%u", i ? "," : "", o->mhz[i], o->cc[i]);
+        }
+        uint32_t c0 = o->regs[A52OSM_CYCLES / 4];
+        IODelay(100000);
+        uint32_t c1 = o->regs[A52OSM_CYCLES / 4];
+        a52q_devlog("A52OSM t=%us %s en=%u percore=%u boot_desired=%u chosen=%u desired0=%u cycles100ms=%u lut=%s\n",
+            seconds, o->name, o->enabled, o->per_core, o->boot_desired, o->chosen,
+            o->regs[A52OSM_DESIRED / 4], c1 - c0, table);
+    }
+}
+
 static void a52q_busy_scan(unsigned seconds);
 static void a52q_busy_thread(void *arg, wait_result_t result);
 static void a52q_busy_start(void);
@@ -408,6 +503,7 @@ a52q_busy_thread(void *arg __unused, wait_result_t result __unused)
         IOSleep((at[i] - now) * 1000);
         now = at[i];
         a52q_busy_scan(now);
+        if (now == 20 || now == 180) a52q_osm_report(now);
         /* V79: if no IOKit daemon has released the StartIOKitMatching hold
          * by 60 s, release it once (no-op if driverkitd already did). */
         if (now == 60) {
@@ -463,6 +559,7 @@ bool A52PlatformExpert::start(IOService *provider)
     }
     a52q_aks_probe_register(this);
     a52q_register_development_power(this);
+    a52q_osm_start();
     a52q_busy_start();
     IOLog("A52Q platform: registered\n");
     return true;
