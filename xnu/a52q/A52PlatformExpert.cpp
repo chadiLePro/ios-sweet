@@ -350,6 +350,7 @@ extern "C" void *a52q_copy_bindfs_true(void)
  * service whose own busy count (its busy state minus that of the children it
  * provides) is non-zero, to the console and /private/var/a52q-dev.log. */
 extern "C" void a52q_devlog(const char *fmt, ...);
+extern "C" int a52q_iokit_daemon_fallback(void);
 static void a52q_busy_scan(unsigned seconds);
 static void a52q_busy_thread(void *arg, wait_result_t result);
 static void a52q_busy_start(void);
@@ -401,12 +402,19 @@ a52q_busy_scan(unsigned seconds)
 static void
 a52q_busy_thread(void *arg __unused, wait_result_t result __unused)
 {
-    static const unsigned at[] = {20, 45, 90, 180};
+    static const unsigned at[] = {20, 45, 60, 90, 180};
     unsigned now = 0;
     for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
         IOSleep((at[i] - now) * 1000);
         now = at[i];
         a52q_busy_scan(now);
+        /* V79: if no IOKit daemon has released the StartIOKitMatching hold
+         * by 60 s, release it once (no-op if driverkitd already did). */
+        if (now == 60) {
+            int released = a52q_iokit_daemon_fallback();
+            IOLog("A52IOKITD: fallback release=%d at %us\n", released, now);
+            a52q_devlog("A52IOKITD: fallback release=%d at %us\n", released, now);
+        }
     }
 }
 

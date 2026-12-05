@@ -410,6 +410,63 @@ static void a52q_early_map_final(void)
     replace('osfmk/arm64/arm_vm_init.c', '\tset_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);',
             '#if defined(A52Q)\n\tsweet_early_relocate(A52Q_EARLY_VA + (A52Q_RAMLOG_BASE & (ARM_TT_L2_SIZE - 1)));\n#endif\n'
             '\tset_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);')
+    # V79: on V78 the IOKit service root stayed busy forever (configd's
+    # InterfaceNamer never saw *QUIET*, so Settings > About hung). The hold
+    # taken in StartIOKitMatching is released only when the IOKit daemon
+    # (driverkitd on iOS) sends personalities, and driverkitd was killed by
+    # jetsam for its per-process limit (reason 7) every launch. Exempt only
+    # driverkitd from that fatal kill; the soft (HWM) path is unchanged.
+    replace('bsd/kern/kern_memorystatus.c',
+            '\tif (memlimit_is_fatal) {\n\t\t/*\n\t\t * If this process has no high watermark',
+            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'
+            '\tif (memlimit_is_fatal && !strcmp(proc_best_name(p), "driverkitd")) {\n'
+            '\t\tstatic uint32_t a52q_driverkitd_spared;\n'
+            '\t\tif ((a52q_driverkitd_spared++ & 63) == 0) {\n'
+            '\t\t\tprintf("A52JETSAM: spared driverkitd pid %d per-process limit kill (%u)\\n",\n'
+            '\t\t\t    proc_getpid(p), a52q_driverkitd_spared);\n'
+            '\t\t}\n'
+            '\t\treturn;\n'
+            '\t}\n'
+            '#endif\n'
+            '\tif (memlimit_is_fatal) {\n\t\t/*\n\t\t * If this process has no high watermark')
+    # V79 fallback: release the same hold once, exactly as the daemon path
+    # does, if no daemon has checked in by 60 s (A52PlatformExpert busy
+    # thread). A single claim flag stops a late driverkitd from dropping the
+    # root busy count twice.
+    replace('libkern/c++/OSKext.cpp',
+            '/* static */\nvoid\nOSKext::setIOKitDaemonActive(bool active)\n{',
+            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'
+            '#include <libkern/OSAtomic.h>\n'
+            'static volatile UInt32 a52q_iokit_hold_released = 0;\n'
+            'static bool a52q_iokit_hold_claim(void);\n'
+            'extern "C" int a52q_iokit_daemon_fallback(void);\n'
+            'static bool\n'
+            'a52q_iokit_hold_claim(void)\n'
+            '{\n'
+            '\treturn OSCompareAndSwap(0, 1, &a52q_iokit_hold_released);\n'
+            '}\n'
+            'extern "C" int\n'
+            'a52q_iokit_daemon_fallback(void)\n'
+            '{\n'
+            '\tif (!a52q_iokit_hold_claim()) {\n'
+            '\t\treturn 0;\n'
+            '\t}\n'
+            '\tOSKext::setIOKitDaemonActive();\n'
+            '\tOSKext::setDeferredLoadSucceeded(TRUE);\n'
+            '\tIOService::iokitDaemonLaunched();\n'
+            '\treturn 1;\n'
+            '}\n'
+            '#endif\n'
+            '/* static */\nvoid\nOSKext::setIOKitDaemonActive(bool active)\n{')
+    replace('libkern/c++/OSKext.cpp',
+            '\t\tif (!daemon_ready) {\n\t\t\tOSKext::setIOKitDaemonActive();\n'
+            '\t\t\tOSKext::setDeferredLoadSucceeded(TRUE);\n\t\t\tIOService::iokitDaemonLaunched();\n\t\t}\n',
+            '\t\tif (!daemon_ready\n'
+            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'
+            '\t\t    && a52q_iokit_hold_claim()\n'
+            '#endif\n'
+            '\t\t    ) {\n\t\t\tOSKext::setIOKitDaemonActive();\n'
+            '\t\t\tOSKext::setDeferredLoadSucceeded(TRUE);\n\t\t\tIOService::iokitDaemonLaunched();\n\t\t}\n')
     # All checks above complete before writing any source file.
     for name, text in changes.items():
         path = root / name
