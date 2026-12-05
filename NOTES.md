@@ -1,4 +1,10 @@
-# V70 READY, AWAITING APPROVAL (2026-12-05)
+# V70 TRIAL RUNNING (2026-12-05 09:46 UTC)
+
+- With user approval: header written, full readback cfe84804… verified;
+  BOOT 54385098… installed and read back; recovery left. Watcher PID 13092
+  (re-run research/watch_ios_ufs_v70_restore.py if the PC sleeps).
+
+## V70 preparation
 
 - V69 BOOT was restored by the watcher with full readback.
 - Post-V69 /var:
