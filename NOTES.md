@@ -48,7 +48,8 @@ V76 /var, host commit 0f9eee9:
   - then start_full_userland_trial_v76.py --operator-ready --approved-var-runtime
 - Watch for:
   - normal status bar (no rdar)
-  - a thin black border is expected: 1125x2436 is cropped to the panel
+  - edges slightly cropped (22 px left/right, 18 px top/bottom of the
+    1125x2436 frame are off-panel), as on the Redmi
   - touch lines up with the screen
   - Settings > General > About opens
   - smoothness
