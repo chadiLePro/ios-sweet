@@ -1,4 +1,29 @@
-# V70 INPUT BUILD (2026-12-05): buttons + touch; CI run 47503480593 (hfs)
+# V70 READY, AWAITING APPROVAL (2026-12-05)
+
+- V69 BOOT was restored by the watcher with full readback.
+- Post-V69 /var:
+  - capture 4e6d9e08… (E:/A52-iOS16-var-after-v69)
+  - WSL fsck -fy, header-only (bytes 1030..1036) → cfe84804…
+  - plan storage-data-post-v70-v1, layout fff94e12…
+- CI 47503480593 (hfs; attempt 1 failed on a bearssl.org 502, the rerun
+  succeeded). verify_v70_build: 111 overlay files; the diff vs V65 is
+  exactly the input files.
+  - kernel c514efd0…
+  - BOOT 5438509825cc4d139404b8b23d7df0dad4db1718dcef5646dffd336c8335debc
+  - 2 GiB, no a52qnomigrate
+- `a52q_update_var_header_v70.py prepare` OK; candidate
+  E:/A52-iOS16/full-userland-v70-candidate.json.
+- The V69 console only kept early boot stages (RAM console overwritten),
+  so it is not useful.
+
+NEXT, with approval and the phone in TWRP:
+1. `a52q_update_var_header_v70.py install --approved-exact-var-write --approved-var-runtime`
+2. `start_full_userland_trial_v70.py --operator-ready --approved-var-runtime`
+3. Test: power wakes; volume+ and volume- together = Home past Hello;
+   touch starts about 45 s after boot.
+4. Console: grep `A52Q KEYS`, `A52Q TOUCH`, `SWEET HID`, `SWEET RPMH`.
+
+## V70 input build (2026-12-05): buttons + touch; CI run 47503480593 (hfs)
 
 V69 observations (user, with photo):
 - Hello screen cycles languages; status bar says "iPod"; prompt is
