@@ -1,4 +1,16 @@
-# V78 READY, AWAITING USER APPROVAL (2026-12-05): IOKit busy diagnostic + CommCenter/fairplayd off
+# V78 TRIAL RUNNING (2026-12-05): IOKit busy diagnostic + CommCenter/fairplayd off
+
+User approved. Done so far:
+- Var writer: 6 blocks; full readback 163fc2d3..., verified.
+- BOOT 1d966c1f... written and read back. Watcher PID 15060. Recovery
+  departure confirmed.
+
+NEXT, once the phone is back in TWRP:
+- Run capture_var_v78, repair_var_v78 (WSL fsck by hand), compare_v78.
+  All three use E:.
+- Read the A52BUSY lines in a52q-dev.log.
+
+## (previous) V78 READY: IOKit busy diagnostic + CommCenter/fairplayd off
 
 - Kernel: 57da345, CI run 47559259128 (hfs).
   - verify_v78: 113 overlay hashes; diff = V76 + A52PlatformExpert.cpp.
