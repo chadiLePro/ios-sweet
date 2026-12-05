@@ -50,8 +50,13 @@ A52Q_DEV_PREFS_V2 = {
 A52Q_DEV_PREFS_V3 = {'db/com.apple.xpc.launchd/disabled.plist': {
     'before_sha256': '0969fdb74e2fa65975b03dbe1b1be9d2aaf728cf2c93aca9c56deae852cf8895',
     'after_sha256': '33c62d23b6cf65309a9c45c30aca2712b28dfca13cc975c7b52171f0dfd57671'}}
+# V79: CommCenter enabled again (V78 lost userland touch with it off);
+# fairplayd.H2 stays disabled.
+A52Q_DEV_PREFS_V4 = {'db/com.apple.xpc.launchd/disabled.plist': {
+    'before_sha256': '33c62d23b6cf65309a9c45c30aca2712b28dfca13cc975c7b52171f0dfd57671',
+    'after_sha256': '84ce739f74a268be2497bc10e9f158fededece5a8cb6a0e54f1ddeafa259060f'}}
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
-             'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3}
+             'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
