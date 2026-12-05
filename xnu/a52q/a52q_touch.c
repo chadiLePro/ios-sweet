@@ -185,6 +185,17 @@ a52t_clocks(void)
 	}
 	const uint32_t branches[] = {0x18004, 0x18008, 0x1800c, 0x18010, 0x18144};
 	for (unsigned i = 0; i < sizeof(branches) / sizeof(branches[0]); ++i) {
+		/*
+		 * V70 hardware: wrap_1_s_ahb (0x18010) read 0x8000000a. Bit 1 is
+		 * HW_CTL (gcc-atoll.c hwcg_bit 1): hardware clock gating reports
+		 * CLK_OFF while idle, and Linux skips the halt check in that mode.
+		 */
+		uint32_t cbcr = a52t_rd(a52t.gcc, branches[i]);
+		if (cbcr & 2u) {
+			printf("A52Q TOUCH: GCC branch %#x hw-gated (%#x); halt check skipped\n",
+			    branches[i], cbcr);
+			continue;
+		}
 		if (!a52t_wait_clear(a52t.gcc, branches[i], 1u << 31)) {
 			printf("A52Q TOUCH: GCC branch %#x halted (%#x)\n", branches[i],
 			    a52t_rd(a52t.gcc, branches[i]));
