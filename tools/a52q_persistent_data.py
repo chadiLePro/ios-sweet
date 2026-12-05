@@ -16,6 +16,9 @@ from a52q_hfs_root import validate_volume_headers
 from a52q_persistent_root import ROOT_BYTES
 
 DATA_BYTES = 4 << 30
+# V74 development preference edits: path -> pinned before/after content
+# hashes, filled from the reviewed post-V73 run of research/set_dev_prefs_v74.py.
+A52Q_DEV_PREFS_V1 = {}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
@@ -85,7 +88,15 @@ def validate_runtime_snapshot(snapshot, root_sha256):
                 changes.get('keybags/persona.kb') != expected):
             raise ValueError('unrecognized development persona reset')
         allowed.add('keybags/persona.kb')
-    if skip is not None:
+    if skip == 'a52q-dev-prefs-v1':
+        # V74: reviewed development preference edits (research/set_dev_prefs_v74.py):
+        # Setup done, SpringBoard watchdogs off, Reduce Motion/Transparency,
+        # MobileGestalt cache invalidated, bluetoothd disabled. The exact set of
+        # files with pinned before/after hashes, nothing more or less.
+        if not isinstance(changes, dict) or changes != A52Q_DEV_PREFS_V1 or not A52Q_DEV_PREFS_V1:
+            raise ValueError('unrecognized development preference edits')
+        allowed |= set(A52Q_DEV_PREFS_V1)
+    elif skip is not None:
         # Explicit development step marking the 20H392 data migration complete
         # (DataMigrator otherwise reruns it every boot). Each marker allows one
         # file with a pinned before/after content hash.

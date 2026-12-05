@@ -174,6 +174,20 @@ def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None
             result.children.append(write_adt_node(development_ui_profile['var_plan'],ufs_root,ufs_test['nonce']))
         next(n for n in result.children if n.name=='arm-io').children.append(display_node())
         next(n for n in result.children if n.name=='defaults').props.append(('no-effaceable-storage',0,u32(1)))
+        # V74: identity of the iPhone X whose userland runs here (as the Redmi
+        # port, tools/mkadt.py). IODTPlatformExpert (A52PlatformExpert keeps
+        # the defaults) gives hw.target = compatible[0] and hw.product = model;
+        # MobileGestalt ProductType = hw.product, so 'samsung,a52q' / the
+        # Samsung model string read as an unknown device = "iPod". The A52
+        # platform expert still matches 'samsung,a52q' (IONameMatch checks
+        # every compatible entry). No /buttons node: Home-button style UI is
+        # kept, so the volume+/volume- Home chord stays meaningful.
+        props = {name: i for i, (name, _f, _v) in enumerate(result.props)}
+        result.props[props['compatible']] = ('compatible', 0, cstr('D22AP') + cstr('iPhone10,3') +
+            cstr('samsung,a52q') + cstr('qcom,sm7125') + cstr('AppleARM'))
+        result.props[props['model']] = ('model', 0, cstr('iPhone10,3'))
+        result.props.extend([('target-type', 0, cstr('D22')), ('target-sub-type', 0, cstr('D22AP')),
+                             ('manufacturer', 0, cstr('Apple Inc.'))])
     return result
 
 
