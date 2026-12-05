@@ -1,4 +1,4 @@
-# V73 PREPARATION (2026-12-05): bit-banged touch I2C
+# V73 READY (2026-12-05): bit-banged touch I2C; awaiting approval
 
 V72 RESULT:
 - The trial ran and the watcher restored BOOT d6bf… with full readback.
@@ -32,10 +32,13 @@ V73 (commit 9ecf515):
   the SMMU path.
 - Unknown (first TLMM writes on the A52): whether HLOS may write the
   gpio6/7 CFG registers. Linux pinctrl does, so it is probably allowed.
-- CI hfs run 47512461200 (pending).
+- CI hfs run 47512461200 succeeded; verify OK (111 files); kernel
+  e88784ca…
+- BOOT 64760f622ad806e3c8990c260b0ff36188926dca4291b895c7d5318d81d994b8
+- Candidate E:/A52-iOS16/full-userland-v73-candidate.json written;
+  writer prepare OK (1 block, 4096 bytes).
 - Scripts *_v73.py: writer BLOCKS [0], backup add7…, var 93e9…
-- Still to do: verify, package, pin BOOT, write the candidate JSON,
-  writer prepare, then ask the user.
+- READY: after approval, run `a52q_update_var_blocks_v73.py install --approved-exact-var-write --approved-var-runtime`, then `start_full_userland_trial_v73.py --operator-ready --approved-var-runtime`.
 
 ## V72 trial (2026-12-05 10:55 UTC)
 
