@@ -228,12 +228,34 @@ int a52q_exec_denied(const char *name)
     return 1;
 }
 
+/* V72: persist the touch driver's log lines (a52q_touch.c) across reboots. */
+extern size_t a52q_touch_log_pending(const char **start);
+extern void a52q_touch_log_consumed(size_t n);
+static void a52v_touch_log_flush(void);
+static void a52v_touch_log_flush(void)
+{
+    const char *start=NULL;
+    size_t n=a52q_touch_log_pending(&start);
+    if (!n) return;
+    vfs_context_t ctx=vfs_context_kernel();
+    vnode_t vp=NULLVP;int resid=0;
+    int error=vnode_open("/private/var/a52q-touch.log",O_CREAT|O_APPEND|FWRITE,0644,0,&vp,ctx);
+    if (!error) {
+        error=vn_rdwr(UIO_WRITE,vp,(caddr_t)(uintptr_t)start,(int)n,0,UIO_SYSSPACE,IO_APPEND|IO_UNIT,
+            vfs_context_ucred(ctx),&resid,vfs_context_proc(ctx));
+        vnode_close(vp,FWRITE,ctx);
+    }
+    if (!error && !resid) a52q_touch_log_consumed(n);
+    else printf("A52Q touch log: append bytes=%lu error=%d resid=%d\n",(unsigned long)n,error,resid);
+}
+
 static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)
 {
     for (uint32_t round=1;;round++) {
         assert_wait_timeout((event_t)&a52v_sync_started,THREAD_UNINT,a52v_sync_seconds,NSEC_PER_SEC);
         thread_block(THREAD_CONTINUE_NULL);
         a52v_sample(round);
+        a52v_touch_log_flush();
         int state[2]={0,0};
         vfs_iterate(0,a52v_sync_mount,state);
         int cache=state[0] ? a52q_ufs_var_sync() : 0;

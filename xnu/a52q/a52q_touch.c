@@ -27,6 +27,7 @@
 #include <kern/sched_prim.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
+#include <stdarg.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 /* Mach MIG declaration is not included by BSD's exported thread.h. */
@@ -34,6 +35,9 @@ extern kern_return_t thread_terminate(thread_t);
 extern int sweet_rpmh_vreg_enable(const char *res, unsigned mv);
 extern void sweet_hid_touch(int finger, int down, int x, int y);
 void a52q_touch_init(void);
+size_t a52q_touch_log_pending(const char **start);
+void a52q_touch_log_consumed(size_t n);
+static void a52t_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static uint32_t a52t_rd(vm_offset_t base, uint32_t off);
 static void a52t_wr(vm_offset_t base, uint32_t off, uint32_t val);
 static void a52t_wait(unsigned ms);
@@ -101,12 +105,57 @@ static struct {
 	vm_offset_t se, gcc, gpio;
 	bool started, dead;
 	int grid;
-	unsigned tx_words, sent, got;
+	unsigned tx_words, sent, got, events, polls, read_errors;
 	uint32_t irq_status, irq_last, active;
 	int x[A52T_MAX], y[A52T_MAX];
 	unsigned logged;
 } a52t;
 static int a52t_sleep_chan;
+
+/*
+ * V72: the RAM console holds only the latest boot, so a reboot back into
+ * iOS before TWRP loses the trial's touch log (V71). Lines also go to an
+ * append-only buffer that the /var sync thread (a52q_data_proxy.c, every
+ * 30 s) appends to /private/var/a52q-touch.log. One producer (this thread),
+ * one consumer; the published length is the only shared state.
+ */
+#define A52T_LOG_BYTES (32u * 1024u)
+static char a52t_logbuf[A52T_LOG_BYTES];
+static size_t a52t_log_len, a52t_log_taken;
+
+static void
+a52t_log(const char *fmt, ...)
+{
+	char line[256];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(line, sizeof(line), fmt, ap);
+	va_end(ap);
+	if (n < 0) {
+		return;
+	}
+	size_t len = (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1;
+	printf("%s", line);
+	size_t at = __atomic_load_n(&a52t_log_len, __ATOMIC_RELAXED);
+	if (at + len <= A52T_LOG_BYTES) {
+		memcpy(a52t_logbuf + at, line, len);
+		__atomic_store_n(&a52t_log_len, at + len, __ATOMIC_RELEASE);
+	}
+}
+
+size_t
+a52q_touch_log_pending(const char **start)
+{
+	size_t len = __atomic_load_n(&a52t_log_len, __ATOMIC_ACQUIRE);
+	*start = a52t_logbuf + a52t_log_taken;
+	return len - a52t_log_taken;
+}
+
+void
+a52q_touch_log_consumed(size_t n)
+{
+	a52t_log_taken += n;
+}
 
 static uint32_t
 a52t_rd(vm_offset_t base, uint32_t off)
@@ -164,13 +213,13 @@ a52t_clocks(void)
 	a52t_wr(a52t.gcc, A52T_GCC_VOTE, a52t_rd(a52t.gcc, A52T_GCC_VOTE) | mask);
 	uint32_t dfs = a52t_rd(a52t.gcc, A52T_RCG + 0x14u);
 	uint32_t cfg = a52t_rd(a52t.gcc, A52T_RCG + 4u);
-	printf("A52Q TOUCH: gcc vote=%#x rcg=%#x cfg=%#x dfs=%#x\n",
+	a52t_log("A52Q TOUCH: gcc vote=%#x rcg=%#x cfg=%#x dfs=%#x\n",
 	    a52t_rd(a52t.gcc, A52T_GCC_VOTE), a52t_rd(a52t.gcc, A52T_RCG), cfg, dfs);
 	if (dfs & 1u) {
 		/* SE CLK_SEL=0 selects DFS performance level 0. Do not alter tables. */
 		cfg = a52t_rd(a52t.gcc, A52T_RCG + 0x1cu);
 		if ((cfg & 0x371fu) != 1u) {
-			printf("A52Q TOUCH: DFS level0=%#x is not XO/1; need clock integration\n", cfg);
+			a52t_log("A52Q TOUCH: DFS level0=%#x is not XO/1; need clock integration\n", cfg);
 			return false;
 		}
 	} else {
@@ -179,7 +228,7 @@ a52t_clocks(void)
 		a52t_wr(a52t.gcc, A52T_RCG + 4u, cfg);
 		a52t_wr(a52t.gcc, A52T_RCG, a52t_rd(a52t.gcc, A52T_RCG) | 1u);
 		if (!a52t_wait_clear(a52t.gcc, A52T_RCG, 1u)) {
-			printf("A52Q TOUCH: RCG update timeout\n");
+			a52t_log("A52Q TOUCH: RCG update timeout\n");
 			return false;
 		}
 	}
@@ -192,12 +241,12 @@ a52t_clocks(void)
 		 */
 		uint32_t cbcr = a52t_rd(a52t.gcc, branches[i]);
 		if (cbcr & 2u) {
-			printf("A52Q TOUCH: GCC branch %#x hw-gated (%#x); halt check skipped\n",
+			a52t_log("A52Q TOUCH: GCC branch %#x hw-gated (%#x); halt check skipped\n",
 			    branches[i], cbcr);
 			continue;
 		}
 		if (!a52t_wait_clear(a52t.gcc, branches[i], 1u << 31)) {
-			printf("A52Q TOUCH: GCC branch %#x halted (%#x)\n", branches[i],
+			a52t_log("A52Q TOUCH: GCC branch %#x halted (%#x)\n", branches[i],
 			    a52t_rd(a52t.gcc, branches[i]));
 			return false;
 		}
@@ -220,7 +269,7 @@ a52t_abort(void)
 	}
 	if (!done || !a52t_wait_clear(a52t.se, SE_STATUS, 1u)) {
 		a52t.dead = true;
-		printf("A52Q TOUCH: abort failed status=%#x irq=%#x; stopping\n",
+		a52t_log("A52Q TOUCH: abort failed status=%#x irq=%#x; stopping\n",
 		    a52t_rd(a52t.se, SE_STATUS), a52t_rd(a52t.se, SE_IRQ));
 	}
 	for (unsigned i = 0; i < 64 && (a52t_rd(a52t.se, SE_RX_COUNT) & 0x1ffffffu); ++i) {
@@ -229,7 +278,7 @@ a52t_abort(void)
 	a52t_wr(a52t.se, SE_IRQ_CLR, 0xffffffffu);
 	if (a52t_rd(a52t.se, SE_TX_COUNT) & 0xfffffffu) {
 		a52t.dead = true;
-		printf("A52Q TOUCH: TX FIFO not empty after abort; stopping\n");
+		a52t_log("A52Q TOUCH: TX FIFO not empty after abort; stopping\n");
 	}
 }
 
@@ -365,6 +414,7 @@ a52t_poll(void)
 		if (ev[0] == 0 && ev[1] == 0 && ev[2] == 0 && ev[3] == 0) {
 			break; /* empty FIFO */
 		}
+		a52t.events++;
 		if (eid == 0) {
 			unsigned tid = (ev[0] >> 2) & 15u, sta = ev[0] >> 6;
 			unsigned rx = ((unsigned)ev[1] << 4) | (ev[3] >> 4);
@@ -373,7 +423,7 @@ a52t_poll(void)
 			int py = a52t.grid ? (int)((ry * A52T_H) >> 12) : (int)ry;
 			if (a52t.logged < 40) {
 				a52t.logged++;
-				printf("A52Q TOUCH: ev tid=%u sta=%u raw=%u,%u px=%d,%d type=%u left=%u\n",
+				a52t_log("A52Q TOUCH: ev tid=%u sta=%u raw=%u,%u px=%d,%d type=%u left=%u\n",
 				    tid, sta, rx, ry, px, py, ((ev[6] >> 6) << 2) | (ev[7] >> 6), left);
 			}
 			if (tid < A52T_MAX && (sta == 1u || sta == 2u)) {
@@ -387,7 +437,7 @@ a52t_poll(void)
 			}
 		} else if (a52t.logged < 40) {
 			a52t.logged++;
-			printf("A52Q TOUCH: event %02x %02x %02x %02x %02x %02x %02x %02x\n",
+			a52t_log("A52Q TOUCH: event %02x %02x %02x %02x %02x %02x %02x %02x\n",
 			    ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7]);
 		}
 		if (!left) {
@@ -405,17 +455,17 @@ a52t_se_init(void)
 {
 	uint32_t fw = a52t_rd(a52t.se, SE_FW);
 	uint32_t tx = a52t_rd(a52t.se, SE_HW_TX), rx = a52t_rd(a52t.se, SE_HW_RX);
-	printf("A52Q TOUCH: se fw=%#x proto=%u status=%#x tx=%#x rx=%#x ios=%#x\n",
+	a52t_log("A52Q TOUCH: se fw=%#x proto=%u status=%#x tx=%#x rx=%#x ios=%#x\n",
 	    fw, (fw >> 8) & 0xffu, a52t_rd(a52t.se, SE_STATUS), tx, rx,
 	    a52t_rd(a52t.se, 0x908));
 	if (((fw >> 8) & 0xffu) != 3u || (a52t_rd(a52t.se, 0x64) & 1u) ||
 	    ((tx >> 24) & 0x3fu) != 32u || ((rx >> 24) & 0x3fu) != 32u ||
 	    ((tx >> 16) & 0x3fu) < 2u || ((rx >> 16) & 0x3fu) < 2u) {
-		printf("A52Q TOUCH: need ABL-loaded I2C firmware and 32-bit FIFOs; probes skipped\n");
+		a52t_log("A52Q TOUCH: need ABL-loaded I2C firmware and 32-bit FIFOs; probes skipped\n");
 		return false;
 	}
 	if (a52t_rd(a52t.se, SE_STATUS) & 0x1001u) {
-		printf("A52Q TOUCH: SE already busy; probes skipped\n");
+		a52t_log("A52Q TOUCH: SE already busy; probes skipped\n");
 		return false;
 	}
 	/* The 6-byte system reset is the longest write: two FIFO words. */
@@ -446,12 +496,12 @@ a52t_se_init(void)
 	if (a52t_rd(a52t.se, 0x260) != SE_PACK0 || a52t_rd(a52t.se, 0x264) != SE_PACK1 ||
 	    a52t_rd(a52t.se, 0x284) != SE_PACK0 || a52t_rd(a52t.se, 0x288) != SE_PACK1 ||
 	    a52t_rd(a52t.se, 0x254) != 0) {
-		printf("A52Q TOUCH: packing readback mismatch; probes skipped\n");
+		a52t_log("A52Q TOUCH: packing readback mismatch; probes skipped\n");
 		return false;
 	}
 	if ((a52t_rd(a52t.se, SE_TX_COUNT) & 0xfffffffu) ||
 	    (a52t_rd(a52t.se, SE_RX_COUNT) & 0x1ffffffu)) {
-		printf("A52Q TOUCH: inherited FIFO data; probes skipped\n");
+		a52t_log("A52Q TOUCH: inherited FIFO data; probes skipped\n");
 		return false;
 	}
 	return true;
@@ -462,15 +512,15 @@ a52t_fts_init(void)
 {
 	uint8_t id[5] = {0}, ev[A52T_EVENT];
 	int err = a52t_read(0x22, id, sizeof(id));
-	printf("A52Q TOUCH: probe 0x49 err=%d id=%02x %02x %02x %02x %02x irq=%#x\n",
+	a52t_log("A52Q TOUCH: probe 0x49 err=%d id=%02x %02x %02x %02x %02x irq=%#x\n",
 	    err, id[0], id[1], id[2], id[3], id[4], a52t.irq_status);
 	if (err || (id[2] != 0x48 && id[3] != 0x36)) {
-		printf("A52Q TOUCH: no FTS5CU56A (expected 48 36); stopping\n");
+		a52t_log("A52Q TOUCH: no FTS5CU56A (expected 48 36); stopping\n");
 		return false;
 	}
 	static const uint8_t reset[6] = {0xfa, 0x20, 0x00, 0x00, 0x24, 0x81};
 	err = a52t_write(reset, sizeof(reset));
-	printf("A52Q TOUCH: system reset err=%d\n", err);
+	a52t_log("A52Q TOUCH: system reset err=%d\n", err);
 	if (err) {
 		return false;
 	}
@@ -481,14 +531,14 @@ a52t_fts_init(void)
 		if (!err && (ev[0] & 3u) == 1u && ((ev[0] >> 2) & 15u) == 2u && ev[1] == 0) {
 			ready = true;
 		} else if (!err && ev[0]) {
-			printf("A52Q TOUCH: init event %02x %02x %02x %02x %02x %02x %02x %02x\n",
+			a52t_log("A52Q TOUCH: init event %02x %02x %02x %02x %02x %02x %02x %02x\n",
 			    ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7]);
 		}
 		if (!ready) {
 			a52t_wait(20);
 		}
 	}
-	printf("A52Q TOUCH: controller ready=%d err=%d\n", ready, err);
+	a52t_log("A52Q TOUCH: controller ready=%d err=%d\n", ready, err);
 	static const uint8_t types[3] = {0x30, 0x61, 0x00};
 	static const uint8_t clear[1] = {0x62};
 	static const uint8_t scan[3] = {0xa0, 0x00, 0x01};
@@ -498,7 +548,7 @@ a52t_fts_init(void)
 	a52t_wait(10);
 	int e3 = a52t_write(scan, sizeof(scan));
 	a52t_wait(20);
-	printf("A52Q TOUCH: touchtype=%d clear=%d scan-on=%d\n", e1, e2, e3);
+	a52t_log("A52Q TOUCH: touchtype=%d clear=%d scan-on=%d\n", e1, e2, e3);
 	return !e3;
 }
 
@@ -510,19 +560,19 @@ a52t_thread(void *arg, wait_result_t result)
 	(void)result;
 	/* Start late: if bus access hangs the SoC, the logs and GUI got there first. */
 	(void)PE_parse_boot_argn("a52qtouchdelay", &delay_s, sizeof(delay_s));
-	printf("A52Q TOUCH: starting in %u s (grid=%d)\n", delay_s, a52t.grid);
+	a52t_log("A52Q TOUCH: starting in %u s (grid=%d)\n", delay_s, a52t.grid);
 	a52t_wait(delay_s * 1000u);
 	a52t.gcc = ml_io_map(A52T_GCC_PA, 0x60000);
 	a52t.gpio = ml_io_map(A52T_NORTH_PA, 0x5b000);
 	a52t.se = ml_io_map(A52T_SE_PA, 0x4000);
 	if (!a52t.gcc || !a52t.gpio || !a52t.se) {
-		printf("A52Q TOUCH: MMIO mapping failed\n");
+		a52t_log("A52Q TOUCH: MMIO mapping failed\n");
 		goto out;
 	}
 	if (!a52t_clocks() || !a52t_se_init()) {
 		goto out;
 	}
-	printf("A52Q TOUCH: TLMM sda=%#x scl=%#x irq=%#x; voting L7C then L10A\n",
+	a52t_log("A52Q TOUCH: TLMM sda=%#x scl=%#x irq=%#x; voting L7C then L10A\n",
 	    a52t_rd(a52t.gpio, A52T_GPIO_CFG(6)), a52t_rd(a52t.gpio, A52T_GPIO_CFG(7)),
 	    a52t_rd(a52t.gpio, A52T_GPIO_IO(9)));
 	a52t_gpio(9, 0, 0, 0); /* tsp_int: input, bias-disable (DT) */
@@ -532,7 +582,7 @@ a52t_thread(void *arg, wait_result_t result)
 		perr = sweet_rpmh_vreg_enable("ldoa10", 1800);
 	}
 	if (perr) {
-		printf("A52Q TOUCH: rail vote failed %d; probing anyway (rails may be on)\n", perr);
+		a52t_log("A52Q TOUCH: rail vote failed %d; probing anyway (rails may be on)\n", perr);
 	}
 	a52t_wait(10);
 	a52t_gpio(6, 1, 0, 0); /* qup11 SDA/SCL, 2 mA, bias-disable (DT) */
@@ -541,13 +591,20 @@ a52t_thread(void *arg, wait_result_t result)
 	if (!a52t_fts_init() || a52t.dead) {
 		goto out;
 	}
-	printf("A52Q TOUCH: polling FTS5CU56A every 10 ms\n");
-	unsigned errors = 0;
+	a52t_log("A52Q TOUCH: polling FTS5CU56A every 10 ms\n");
+	unsigned errors = 0, beats = 0;
 	while (!a52t.dead) {
 		int err = a52t_poll();
+		/* Heartbeat about every 30 s for the first ~10 min. */
+		if ((++a52t.polls % 3000u) == 0 && beats < 20) {
+			beats++;
+			a52t_log("A52Q TOUCH: alive polls=%u events=%u read-errors=%u active=%#x\n",
+			    a52t.polls, a52t.events, a52t.read_errors, a52t.active);
+		}
 		if (err) {
+			a52t.read_errors++;
 			if ((errors++ % 100u) == 0) {
-				printf("A52Q TOUCH: read err=%d irq=%#x\n", err, a52t.irq_status);
+				a52t_log("A52Q TOUCH: read err=%d irq=%#x\n", err, a52t.irq_status);
 			}
 			if (errors == 10) {
 				a52t_report(0); /* release after persistent bad reads */
@@ -576,13 +633,13 @@ a52q_touch_init(void)
 	(void)PE_parse_boot_argn("a52qtouch", &enabled, sizeof(enabled));
 	(void)PE_parse_boot_argn("a52qtouchgrid", &a52t.grid, sizeof(a52t.grid));
 	if (!enabled) {
-		printf("A52Q TOUCH: disabled (a52qtouch=0)\n");
+		a52t_log("A52Q TOUCH: disabled (a52qtouch=0)\n");
 		return;
 	}
 	kern_return_t kr = kernel_thread_start(a52t_thread, NULL, &thread);
 	if (kr == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	} else {
-		printf("A52Q TOUCH: kernel_thread_start failed %d\n", kr);
+		a52t_log("A52Q TOUCH: kernel_thread_start failed %d\n", kr);
 	}
 }
