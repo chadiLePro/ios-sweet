@@ -1,4 +1,37 @@
-# V71 TRIAL RUNNING (2026-12-05 10:20 UTC): touch clock fix
+# V72 PREPARATION (2026-12-05): persistent touch log
+
+V71 RESULT:
+- User: touch still does not work. Buttons still work.
+- The touch log was LOST: the RAM console keeps only the latest boot, and
+  the boot captured was a later short iOS boot, before the 45 s touch
+  start. So it is unknown how far touch init got (RPMh rails, I2C probe,
+  FTS init or coordinates).
+
+Post-V71 /var:
+- capture E:/A52-iOS16-var-after-v71 5810ae5d…, root preserved, BOOT
+  d6bf… restored.
+- fsck -fy fixed bitmap orphan/under-allocation and the header. It
+  changed only blocks [0, 5, 6, 1048575] → 99ea9ad7…; recheck OK.
+- plan storage-data-post-v72-v1, layout c86db60f…
+
+V72 (commit 44aa80f):
+- a52q_touch.c: every line goes into a 32 KiB buffer, plus an "alive
+  polls= events= read-errors=" heartbeat about every 30 s (20 at most).
+- a52q_data_proxy.c: the 30 s var sync thread appends the buffer to
+  /private/var/a52q-touch.log.
+- After the trial, read that file from the captured /var image
+  (files/ extract or the Catalog reader) to diagnose touch.
+- CI hfs run 47509715625 (in progress at the time of writing).
+- Scripts research/*_v72.py are derived from v71:
+  - writer a52q_update_var_blocks_v72.py with BLOCKS [0,5,6,1048575],
+    backup 5810…, var 99ea…
+  - verify_v72 adds a52q_data_proxy.c to CHANGED/COPIED and touch-log
+    markers.
+- Still to do: verify, package, pin the BOOT sha into the writer and
+  start script, write the candidate JSON, writer prepare, then ask the
+  user.
+
+## V71 trial (2026-12-05 10:20 UTC): touch clock fix
 
 - With user approval: 5 /var blocks written, full readback c750f1e7… verified;
   BOOT cbe10763… installed and read back; recovery left. Watcher PID 3056.
