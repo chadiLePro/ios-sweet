@@ -86,16 +86,28 @@ def validate_runtime_snapshot(snapshot, root_sha256):
             raise ValueError('unrecognized development persona reset')
         allowed.add('keybags/persona.kb')
     if skip is not None:
-        # Explicit development step: one ADDED file marks the 20H392 data
-        # migration complete (DataMigrator otherwise reruns it every boot).
-        # before_sha256 is SHA-256 of b'' = file absent; content is pinned.
-        path = 'mobile/Library/Preferences/com.apple.DataMigration.plist'
-        expected = {
-            'before_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-            'after_sha256': '5cc25472401d43b874aaef8d8f41814347d92d28497ba5baac252be11a165889',
+        # Explicit development step marking the 20H392 data migration complete
+        # (DataMigrator otherwise reruns it every boot). Each marker allows one
+        # file with a pinned before/after content hash.
+        skips = {
+            # V61r3: ADDED com.apple.DataMigration.plist (b'' = absent). Not the
+            # domain DataMigrator reads; kept for the recorded V61r3 plan.
+            'a52q-datamigration-skip-v1': (
+                'mobile/Library/Preferences/com.apple.DataMigration.plist', {
+                    'before_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+                    'after_sha256': '5cc25472401d43b874aaef8d8f41814347d92d28497ba5baac252be11a165889'}),
+            # V69: LastSystemVersion=20H392 added to the existing
+            # com.apple.migration.plist (DMUserDataDisposition kept), the domain
+            # DMEnvironment reads (Redmi image v12).
+            'a52q-migration-done-v1': (
+                'mobile/Library/Preferences/com.apple.migration.plist', {
+                    'before_sha256': 'a01000cc62cf0eadd9858f0f349f1a9d04f93eb44778ed37ef9d8590237da8bb',
+                    'after_sha256': '2c8b8563b740e9fdf44cd9d0ca7a18157f54513d583f19963cc3c7817b81d499'}),
         }
-        if (skip != 'a52q-datamigration-skip-v1' or not isinstance(changes, dict) or
-                changes.get(path) != expected):
+        if skip not in skips or not isinstance(changes, dict):
+            raise ValueError('unrecognized development migration skip')
+        path, expected = skips[skip]
+        if changes.get(path) != expected:
             raise ValueError('unrecognized development migration skip')
         allowed.add(path)
     if not isinstance(changes,dict) or not set(changes)<=allowed:

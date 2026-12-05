@@ -66,3 +66,17 @@ class RuntimeVarTests(unittest.TestCase):
                              ('a52q-datamigration-skip-v1',{})):
             with self.subTest(marker=marker,files=list(files)),self.assertRaises(ValueError):
                 data.validate_runtime_snapshot(dict(snap,development_migration_skip=marker,repair_changed_files=files),'a'*64)
+
+    def test_migration_done_pins_migration_plist_edit(self):
+        path='mobile/Library/Preferences/com.apple.migration.plist'
+        change=dict(before_sha256='a01000cc62cf0eadd9858f0f349f1a9d04f93eb44778ed37ef9d8590237da8bb',
+                    after_sha256='2c8b8563b740e9fdf44cd9d0ca7a18157f54513d583f19963cc3c7817b81d499')
+        snap=dict(self.snapshot,development_migration_skip='a52q-migration-done-v1',repair_changed_files={path:change})
+        data.validate_runtime_snapshot(snap,'a'*64)
+        old='mobile/Library/Preferences/com.apple.DataMigration.plist'
+        for marker,files in (('a52q-datamigration-skip-v1',{path:change}),   # marker/path mismatch
+                             ('a52q-migration-done-v1',{path:dict(change,after_sha256='3'*64)}),
+                             ('a52q-migration-done-v1',{old:change}),
+                             ('a52q-migration-done-v1',{path:change,'keybags/systembag.kb':change})):
+            with self.subTest(marker=marker,files=list(files)),self.assertRaises(ValueError):
+                data.validate_runtime_snapshot(dict(snap,development_migration_skip=marker,repair_changed_files=files),'a'*64)
