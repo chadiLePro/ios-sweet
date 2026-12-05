@@ -3,7 +3,10 @@
 - USER (during the trial): it boots to the LOCK SCREEN (Setup skipped)
   and the status bar says "iPhone". The identity fix and the Setup skip
   both work with no kernel change.
-- Still open: unlock and home screen, activation, perceived speed.
+- USER: the Home chord (volume+ and volume- together) unlocks the lock
+  screen (home-button style UI: "Press home to open"; swipe up does
+  nothing). Unlocked with no activation prompt.
+- Still open: perceived speed, app launches and crashes (post-V74 capture).
 
 - With user approval: 12 /var blocks written, full readback 6172e65f…
   verified; BOOT 53b8a5bb… installed and read back; recovery left.
