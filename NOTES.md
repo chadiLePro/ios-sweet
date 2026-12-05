@@ -1,4 +1,43 @@
-# V78 TRIAL RUNNING (2026-12-05): IOKit busy diagnostic + CommCenter/fairplayd off
+# V78 RESULT (2026-12-05): ROOT CAUSE of About/network hang found (driverkitd jetsam); touch ignored
+
+User: "same as before but i dont think touch works", "i still have rdar and
+buttons to unlock".
+- Stock BOOT restored.
+- Capture E:/A52-iOS16-var-after-v78, e5c86fe5...
+- Working copy E:/A52-iOS16-storage-data-post-v78-native, fsck repaired,
+  then OK.
+
+A52BUSY result:
+- At 20, 45, 90 and 180 s the ONLY busy service is the root
+  IOPlatformExpertDevice "D22AP", own=1 (root=1, busy-services=1).
+- XNU StartIOKitMatching (IOStartIOKit.cpp:197) holds the root busy until
+  the IOKit daemon checks in. IOService::iokitDaemonLaunched() is called
+  from OSKext's personalities request (OSKext.cpp ~13215).
+- On iOS that daemon is /usr/libexec/driverkitd: its strings include "(no
+  collection, personalities only)", and its plist has
+  com.apple.KernelManagementPingServer (HostSpecialPort 15).
+- driverkitd is killed at every boot: signal 9, ns=1 (JETSAM),
+  rcode=7 = JETSAM_REASON_MEMORY_PERPROCESSLIMIT.
+- The D22 jetsamproperties have no driverkitd override, so it uses the
+  default daemon limit.
+- So the root never goes quiet, InterfaceNamer never posts *QUIET*, and
+  SCNetworkInterface callers (Settings > About, the Settings list) block.
+- FIX (V79 kernel): keep driverkitd from being killed for the per-process
+  limit (A52Q-only, in kern_memorystatus), so it can deliver personalities.
+  Fallback: release the hold from the kernel if the daemon has not checked
+  in by about 60 s.
+
+Touch:
+- The kernel got touches: a52q-touch.log has a fresh probe/ready and
+  events=5546, read-errors=0.
+- Console has "SWEET HID: touch N down/up" plus key events. SweetHIDTouch
+  was opened by IOHIDEventServiceUserClient, the same as V77.
+- So the touches were ignored in userland. Unknown why.
+- Suspect: the CommCenter disable (V78's only userland change besides
+  fairplayd). No hang reports, because BKNoWatchdogs is set.
+- New reports: vmd.cpu_resource, OTAUpdate, SiriSearchFeedback.
+
+## (previous) V78 TRIAL RUNNING: IOKit busy diagnostic + CommCenter/fairplayd off
 
 User approved. Done so far:
 - Var writer: 6 blocks; full readback 163fc2d3..., verified.
