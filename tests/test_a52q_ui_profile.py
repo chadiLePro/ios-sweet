@@ -40,7 +40,7 @@ class UIProfileTests(unittest.TestCase):
         defaults.props.append(('no-effaceable-storage',0,struct.pack('<I',1)))
         from a52q_payload import buttons_node
         buttons=buttons_node()
-        cmd=b'rd=a52ios0 unentitled_ios_sim_launch=1 a52q_dev_keybag=1 a52q_ui=1'
+        cmd=b'rd=a52ios0 unentitled_ios_sim_launch=1 a52q_dev_keybag=1 a52q_ui=1 sweetfb_native=1'
         data[0x48:0x2a8]=cmd+bytes(608-len(cmd))
         manifest.update(environment='SM-A525F/DS hardware candidate',ufs_selftest=base.ufs,
             ufs_ios_root=base.config,kernel_sha256='b'*64,ios_exec_development=True,

@@ -52,8 +52,12 @@ def adt_node(config):
 
 
 def display_node():
+    # V77: native 1080x2400 again (with boot-arg sweetfb_native=1). V76's
+    # 1125x2436 made UIKit assert in _UIScreenComplexBoundingPathUtilities
+    # _loadBitmapForScreen (no iPhone X notch/corner bitmap), so SpringBoard
+    # aborted in a loop.
     return node('disp0',[('device_type',cstr('display-subsystem')),
-        ('compatible',cstr('a52q,display')),('canvas-width',u32(1125)),('canvas-height',u32(2436))])
+        ('compatible',cstr('a52q,display')),('canvas-width',u32(1080)),('canvas-height',u32(2400))])
 
 
 def decode_console(data,config):

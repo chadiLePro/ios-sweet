@@ -356,6 +356,10 @@ def validate_payload(data, manifest):
     if text_flags!=([b'a52q_text_console=1'] if ui and ui.get('text_console') is True else []):
         raise ValueError('bitmap console flag/profile mismatch')
     ui_flags=[v for v in command if v.startswith((b'a52q_ui=',b'a52q_dev_keybag='))]
+    # V77: the development UI presents the native panel size (display and touch).
+    native_flags=[v for v in command if v.startswith(b'sweetfb_native=')]
+    if native_flags!=([b'sweetfb_native=1'] if ui else []):
+        raise ValueError('development UI requires sweetfb_native=1 (native 1080x2400)')
     ui_nodes=[n for n in tree.children if n.name=='a52q-ui-bridge']
     if ui:
         from a52q_ui_profile import adt_node as ui_node, display_node
@@ -716,7 +720,7 @@ def main():
                                        (' unentitled_ios_sim_launch=1' if a.ios_exec_development else '') +
                                        (' ignition_level=1' if a.ios_ignition_level is not None else '') +
                                        (' cs_debug=2' if a.ios_codesign_debug else '') +
-                                       (' a52q_dev_keybag=1 a52q_ui=1' if ui_profile else '')+
+                                       (' a52q_dev_keybag=1 a52q_ui=1 sweetfb_native=1' if ui_profile else '')+
                                        (' a52q_text_console=1' if a.text_console else '')+
                                        (' a52qscan=backboardd' if a.abort_reason else '')+
                                        (' a52qvarwrite=1' if a.writable_var_development else '')+
