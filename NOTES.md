@@ -1,4 +1,13 @@
-# V73 READY (2026-12-05): bit-banged touch I2C; awaiting approval
+# V73 TRIAL RUNNING (2026-12-05): bit-banged touch I2C
+
+- With user approval: /var block 0 written, full readback 93e92d79…
+  verified; BOOT 64760f62… installed and read back; recovery left.
+  Watcher PID 12148.
+- Next: check that the receipt shows original_boot_restored, then run
+  capture_var_v73, read the a52q-touch.log and console from the image,
+  and look for the `bitbang I2C` and `probe 0x49` lines.
+
+## V73 preparation
 
 V72 RESULT:
 - The trial ran and the watcher restored BOOT d6bf… with full readback.
