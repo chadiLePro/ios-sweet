@@ -1,4 +1,18 @@
-# V75 IN PREPARATION (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
+# V75 READY, AWAITING USER APPROVAL (2026-12-05): crash fixes, 15 Hz display, gesture UI; NEW KERNEL
+
+READY (host only, no phone writes yet):
+- Run 47519183427 succeeded. verify_v75: hfs, 113 overlay files, kernel
+  03c39f51…. The overlay diff from V65 is exactly the expected set, plus
+  3 new shared guards. The built tree has sysent 435 = pid_hibernate under
+  A52Q, and SweetSurface reads a52qsurfdev.
+- BOOT 6de17c99f0da365452a960115f23853c7db433f0e5821ef6541d894106343a5a.
+  Pinned in start_full_userland_trial_v75 and a52q_update_var_blocks_v75.
+  Candidate: E:/A52-iOS16/full-userland-v75-candidate.json.
+- Writer prepare passed (E:/A52-iOS16/var-blocks-v75-review.json): 9
+  blocks, VAR 454e0569…, rollback a7c37cb7….
+- On approval:
+  - a52q_update_var_blocks_v75.py install --approved-exact-var-write --approved-var-runtime
+  - then start_full_userland_trial_v75.py --operator-ready --approved-var-runtime
 
 User requests (after V74):
 - "spring board crashes sometimes" (all apps)
