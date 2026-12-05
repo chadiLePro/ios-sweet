@@ -1,4 +1,61 @@
-# V73 (2026-12-05): TOUCH WORKS (user observation) — bit-banged I2C
+# V74 READY (2026-12-05): iPhone identity, Setup skip, speed prefs; SAME KERNEL; awaiting approval
+
+User request: "fix the ipod identity and fix wifi and also try to make the
+phone a bit faster ... only fix things that doesnt need an new kernel".
+
+V73 RESULT (confirmed):
+- Bit-banged touch works:
+  - console: chip id 53 54 48 36, controller ready, events flowing
+  - heartbeat: 439 events, 0 read errors
+- Live DT `stm,max_coords = <4095 4095>`, so the 4096-grid scaling is
+  correct.
+- User then hit Setup's Wi-Fi page and could not skip it (iPod identity,
+  no cellular, and no Wi-Fi driver).
+- Post-V73 /var: capture 6761de3c…; fsck clean, no repair.
+
+V74 (no CI; kernel e88784ca… from run 47512461200, unchanged):
+- Commit 996203c, tools/a52q_payload.py, full-userland ADT only:
+  - root compatible D22AP / iPhone10,3 / samsung,a52q / qcom,sm7125 /
+    AppleARM
+  - model iPhone10,3, target-type D22, target-sub-type D22AP,
+    manufacturer Apple Inc.
+  - A52PlatformExpert = IODTPlatformExpert defaults, so hw.product =
+    model and hw.target = compatible[0]; MobileGestalt ProductType =
+    hw.product.
+  - No /buttons node: Home-button UI kept, so the vol+/vol- Home chord
+    still works.
+  - No /product node: research/ipsw-x/d22ap.adt (Apple artifact) is
+    absent here.
+- research/set_dev_prefs_v74.py edits 6 files in place (same extents;
+  data + logicalSize only):
+  - purplebuddy: SetupDone, SetupFinishedAllSteps, SetupVersion 11 →
+    Setup (and its Wi-Fi page) skipped
+  - purplebuddy.notbackedup: mini-buddies off
+  - springboard: BKNoWatchdogs, no cloud-config UI
+  - Accessibility: ReduceMotionEnabled=1,
+    EnhancedBackgroundContrastEnabled=1 (Reduce Transparency)
+  - MobileGestalt cache: CacheVersion 20H392 → A52Q00, so it rebuilds
+    instead of returning the cached "iPod"
+  - launchd disabled.plist: com.apple.bluetoothd (respawned about 6×
+    per boot)
+- Result E:/A52-iOS16-storage-data-post-v73-devprefs 6172e65f…; fsck
+  OK; 12 changed blocks.
+- Validator marker `a52q-dev-prefs-v1` with pinned hashes
+  (A52Q_DEV_PREFS_V1). Plan storage-data-post-v74-v1, layout 876297b5….
+- BOOT 53b8a5bb6bd4cae12b8bc21e159472e04d5ef745bf2606c785d561f463fb215a
+- Writer prepare OK (12 blocks, 49152 bytes).
+- NOT possible without a new kernel: real Wi-Fi (needs a WCN3990 driver)
+  and the 1125x2436 canvas (kernel display bridge).
+- READY: after approval, run `a52q_update_var_blocks_v74.py install
+  --approved-exact-var-write --approved-var-runtime`, then
+  `start_full_userland_trial_v74.py --operator-ready
+  --approved-var-runtime`.
+- Watch for: status bar "iPhone"; home screen instead of Setup; whether
+  activation is needed (the Hactivation /chosen props are present since
+  V67).
+
+## V73 trial (bit-banged touch I2C)
+
 
 - User, during the trial: "TOUCH WORKKSSSSS". Bit-banged I2C on gpio6/7
   reaches the FTS5CU56A, and iOS gets touch events.

@@ -18,7 +18,26 @@ from a52q_persistent_root import ROOT_BYTES
 DATA_BYTES = 4 << 30
 # V74 development preference edits: path -> pinned before/after content
 # hashes, filled from the reviewed post-V73 run of research/set_dev_prefs_v74.py.
-A52Q_DEV_PREFS_V1 = {}
+A52Q_DEV_PREFS_V1 = {
+    'mobile/Library/Preferences/com.apple.purplebuddy.plist': {
+        'before_sha256': 'aaa7b4a6f85e17f8b87c119bca5c209a5979b5dfe78b0ecba9b6f9d2506c1fd4',
+        'after_sha256': 'f906277ddecd07997c75634b1991d60db6749153323173cdb77761c3ba3582cf'},
+    'mobile/Library/Preferences/com.apple.purplebuddy.notbackedup.plist': {
+        'before_sha256': 'd5ce8786800507599f2d3536afbf4fde5229ae4ce60dafa961d915483c0445b2',
+        'after_sha256': 'f85a9923bc000c87730ad10057c8b043829a5ea4c66a259e683fbe01aed9c016'},
+    'mobile/Library/Preferences/com.apple.springboard.plist': {
+        'before_sha256': '22fa61d80fca31d56eb276b6ac526836d25b2b57329349ca286f01739876df85',
+        'after_sha256': '751187a782cc09996deb9ccab7b43fa059a0062a7435d862113a45961d9f929f'},
+    'mobile/Library/Preferences/com.apple.Accessibility.plist': {
+        'before_sha256': '16b454474d9f7ca97db7f492f0b045f1092434677b64a5d17e97f9384a02d73f',
+        'after_sha256': '7695e3b02c6ac40375da1e764c7e4ffec9a0063503146d21a0c83d06c8a26ed8'},
+    'containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist': {
+        'before_sha256': '84bf0966c254a041b66b0f62058dbb03592c489bfdacaa29de11e4eff59e35ed',
+        'after_sha256': 'afa43cb7d9cd6c3d4451d661b84be3277e9153ff60c8e252e39deeded7a3a769'},
+    'db/com.apple.xpc.launchd/disabled.plist': {
+        'before_sha256': 'abd2a98eb42a43c861e85caba30bbfbe2e6b578ce1de74abe6cf55cc82fdb4ad',
+        'after_sha256': 'f13fc5bab17265b608161bf1a4b286fe3d4ed98fea55ff6449728e6839f730ba'},
+}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
