@@ -1,4 +1,42 @@
-# V76 TRIAL RUNNING (2026-12-05 18:06 UTC): rdar status bar, Settings hang, 30 Hz
+# V76 RESULT (2026-12-05): black screen, SpringBoard abort loop at 1125x2436
+
+Observed:
+- The user saw Apple logos, then black, then the phone rebooted.
+- Stock BOOT d6bf...b016 restored with full readback (receipt phase
+  "original BOOT restored with full readback"). Phone in TWRP.
+- The console kept is the SECOND boot. It panicked because
+  `A52Q var proxy: initialization failed error=5`: the first-block CRC no
+  longer matches the BOOT-pinned header-crc32 after the first boot mounted
+  /var. Any second boot of a trial image does this, so it is not the V76
+  bug. The first boot's console was overwritten.
+- Evidence comes from /var instead:
+  - capture D:/A52-iOS16-var-after-v76 (sha 36a525e3...)
+  - working copy D:/A52-iOS16-storage-data-post-v76-native; fsck
+    "repaired successfully", then "appears to be OK"
+  - logs extracted to files/
+- a52q-dev.log: about 40 SpringBoard SIGABRT, all at the same pc
+  (0x1ede33198, lr 0x1fd3c25f8), plus the usual CommCenter.
+- New SpringBoard-*.ips (for example 160200.0006) give the cause:
+  - NSAssertionHandler in
+    -[_UIScreenComplexBoundingPathUtilities _loadBitmapForScreen:type:]
+  - reached from initWithScreen < UIScreen _boundingPathUtilities <
+    UIWindow _boundingPath < UIScrollView safe-area insets.
+  - At 1125x2436 (iPhone X class), UIKit expects the notch/corner
+    bounding-path bitmap and asserts when it is missing.
+  - Our ADT has no /product node; the Redmi copied D22AP's /product from
+    the real device tree, which is not available here.
+
+Next (needs the user's decision):
+- (a) V77: back to native 360x800, which worked in V75 apart from the rdar
+  status bar. Keep 30 Hz, the compose clear-skip and locationd off.
+  Smallest risk.
+- (b) Find the source of the bounding-path data (MobileGestalt key or
+  /product property) via UIKitCore disassembly and supply it. Needs
+  research.
+- Either way the next trial needs a /var plan based on the repaired
+  post-V76 image (header CRC changed).
+
+## (previous) V76 TRIAL RUNNING (2026-12-05 18:06 UTC): rdar status bar, Settings hang, 30 Hz
 
 User approved ("Yes, write and start"). The var writer installed 8 blocks, and the
 full readback is e2a9abcf... (verified). start_full_userland_trial_v76 then wrote
