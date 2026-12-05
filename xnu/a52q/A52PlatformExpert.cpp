@@ -391,6 +391,12 @@ a52q_osm_start(void)
 {
     unsigned apply = 1;
     PE_parse_boot_argn("a52qosm", &apply, sizeof(apply));
+    /* V82: on V81 perfcl read ENABLE bit 0 clear, so it was skipped, yet its
+     * cycle counter ran (65.8M-70.8M per 100 ms, i.e. about LUT index 0, 652
+     * MHz) next to a valid 13-entry LUT (652..2323 MHz). Vote perfcl
+     * anyway; a52qosmbig=0 restores the V81 behaviour. */
+    unsigned big = 1;
+    PE_parse_boot_argn("a52qosmbig", &big, sizeof(big));
     for (unsigned d = 0; d < 3; d++) {
         a52q_osm_domain *o = &a52q_osm[d];
         o->regs = (volatile uint32_t *)ml_io_map((vm_offset_t)o->phys, 0x1400);
@@ -414,7 +420,7 @@ a52q_osm_start(void)
         for (unsigned i = 0; i < o->entries; i++) {
             if (o->cc[i] == max_cc && o->mhz[i] >= o->mhz[o->chosen]) o->chosen = i;
         }
-        bool ok = o->enabled && o->entries >= 2 && o->mhz[o->chosen] >= 300 && o->mhz[o->chosen] <= 3000;
+        bool ok = (o->enabled || (big && d == 2)) && o->entries >= 2 && o->mhz[o->chosen] >= 300 && o->mhz[o->chosen] <= 3000;
         IOLog("A52OSM %s en=%u percore=%u entries=%u boot_desired=%u max=%u:%uMHz cc=%u apply=%u ok=%d\n",
             o->name, o->enabled, o->per_core, o->entries, o->boot_desired, o->chosen, o->mhz[o->chosen],
             o->cc[o->chosen], apply, ok ? 1 : 0);
