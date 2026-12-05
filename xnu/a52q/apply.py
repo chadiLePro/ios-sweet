@@ -2,7 +2,8 @@
 """Apply the A52 bootstrap overlay AFTER the existing 81 patches.
 
 Only reviewed software-provider guards are shared. SWEET remains undefined on
-A52, so its UFS/persistent-log/USB/SPMI/RPMh/display/touch/key drivers stay out;
+A52, so its UFS/persistent-log/USB/SPMI/display drivers stay out; V70 includes
+A52 key/touch bodies (a52q_keys.c, a52q_touch.c) and shares RPMh (allowlisted);
 only the Redmi PSCI SMP path (0065/0078) is shared, driven by A52CPU.cpp.
 The original patch set and Redmi target remain usable without this overlay.
 """
@@ -79,8 +80,30 @@ def apply(root, filesystem='mockfs'):
     hid=read(hid_path)
     if hashlib.sha256(hid.encode()).hexdigest()!='cb8afe01c324d084d95e46bfe42575a2e1200f07155326bdd1448ee4c71ccb8a':
         raise ValueError('reviewed shared HID source changed')
+    # V70 input: the A52 uses the Redmi's SweetHIDButtons/SweetHIDTouch event
+    # services at the native 1080x2400 panel size (no 1125x2436 letterbox).
+    native_parse='\tPE_parse_boot_argn("sweetfb_native", &native, sizeof(native));\n'
+    if hid.count(native_parse)!=1:
+        raise ValueError('SweetHID native-size parse changed')
+    hid=hid.replace(native_parse,native_parse+'#if defined(A52Q)\n\tnative = 1;\n#endif\n')
     changes[hid_path]=hid+'\n#if defined(A52Q)\n#include "A52HIDDigitizer.inc"\n#endif\n'
     changes['iokit/Kernel/arm/hid/A52HIDDigitizer.inc']=(HERE/'A52HIDDigitizer.inc').read_text()
+    # V70 input drivers: A52 bodies are included ahead of the SWEET-guarded
+    # Redmi bodies, which stay compiled out. RPMh is shared with an A52 allowlist.
+    for name in ('keys','touch'):
+        replace(f'bsd/dev/sweet_{name}.c', '#if defined(ARM64_BOARD_CONFIG_SWEET)',
+                f'#if defined(ARM64_BOARD_CONFIG_A52Q)\n#include "a52q_{name}.c"\n#endif\n#if defined(ARM64_BOARD_CONFIG_SWEET)')
+        changes[f'bsd/dev/a52q_{name}.c']=(HERE/f'a52q_{name}.c').read_text()
+    replace('bsd/dev/sweet_rpmh.c', '#if defined(ARM64_BOARD_CONFIG_SWEET)',
+            '#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_A52Q)')
+    # A52 touch rails (live DT): avdd PM6150L L7C 3.0 V, dvdd PM6150 L10A 1.8 V.
+    replace('bsd/dev/sweet_rpmh.c', '\tif (!res || strcmp(res, "ldoc11") || mv < 2950 || mv > 3400) {',
+            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'
+            '\tif (!res || !((!strcmp(res, "ldoc7") && mv >= 2950 && mv <= 3100) ||\n'
+            '\t    (!strcmp(res, "ldoa10") && mv >= 1750 && mv <= 1850))) {\n'
+            '#else\n'
+            '\tif (!res || strcmp(res, "ldoc11") || mv < 2950 || mv > 3400) {\n'
+            '#endif')
     for ui_name in ('a52q_ui_bridge.h','a52q_ui_copy.h','A52DevelopmentPower.cpp','a52q_fb_console.h'):
         changes['iokit/Kernel/arm/'+ui_name]=(HERE/ui_name).read_text()
     for ui_name in ('a52q_ui_bridge.c','a52q_ui_profile.h','a52q_ui_bridge.h'):
@@ -262,7 +285,9 @@ def apply(root, filesystem='mockfs'):
             '    "   \'IONameMatch\' = \'ARM,v8\'; \'IOProbeScore\' = 10000:32; },"\n'
             '    " { \'IOClass\' = IOCoreSurfaceRoot; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = IOCoreSurfaceRoot; },"\n'
             '    " { \'IOClass\' = AppleCLCD; \'IOProviderClass\' = IOPlatformDevice; \'IONameMatch\' = \'a52q,display\'; },"\n'
-            '    " { \'IOClass\' = A52HIDDigitizer; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = A52HIDDigitizer; },"\n'
+            '    " { \'IOClass\' = SweetHIDButtons; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = SweetHIDButtons; },"\n'
+            '    " { \'IOClass\' = SweetHIDTouch; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = SweetHIDTouch; },"\n'
+            '    " { \'IOClass\' = A52QInput; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = A52QInput; },"\n'
             '    " { \'IOClass\' = IOWatchdog; \'IOProviderClass\' = IOResources; \'IOMatchCategory\' = IOWatchdog; },"\n'
             '#endif\n#if defined(ARM64_BOARD_CONFIG_SWEET)')
     # Read-only software observation of CPU signal state (SGI1 delivery check).

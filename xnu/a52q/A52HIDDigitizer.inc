@@ -63,3 +63,27 @@ IOReturn A52HIDDigitizer::newUserClient(task_t task, void *securityID, UInt32 ty
     a52q_ui_observe(5, body);
     return result;
 }
+
+/*
+ * V70: starts the A52 key and touch polling threads (bsd/dev/a52q_keys.c,
+ * a52q_touch.c) once IOKit matches IOResources, after the scheduler runs.
+ * Events reach iOS through SweetHIDButtons/SweetHIDTouch above.
+ */
+extern "C" void a52q_keys_init(void);
+extern "C" void a52q_touch_init(void);
+
+class A52QInput : public IOService {
+    OSDeclareDefaultStructors(A52QInput);
+public:
+    virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+};
+OSDefineMetaClassAndStructors(A52QInput, IOService);
+
+bool A52QInput::start(IOService *provider)
+{
+    if (!IOService::start(provider)) return false;
+    IOLog("A52Q INPUT: starting keys and touch\n");
+    a52q_keys_init();
+    a52q_touch_init();
+    return true;
+}
