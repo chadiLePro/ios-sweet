@@ -1,4 +1,45 @@
-# V77 TRIAL RUNNING (2026-12-05): native 1080x2400 again
+# V77 RESULT (2026-12-05): boots to lock screen; laggy; About freezes; Home-style unlock
+
+Observed:
+- User: "kinda laggy", "i can unlock using home button", About freezes,
+  "the v75 i used gestures".
+- Stock BOOT restored (watcher). Capture D:/A52-iOS16-var-after-v77
+  (46759da9...). Working copy D:/A52-iOS16-storage-data-post-v77-native,
+  fsck repaired, then OK.
+- No SpringBoard or backboardd crashes. Only driverkitd x1 and CommCenter.
+- No MobileGestalt cache plist exists, so the gesture to Home change is NOT
+  a stale cache. Unexplained; the user still has to confirm what they see.
+
+About freeze, diagnosed from Preferences-...160451.0005.ips (bug 509,
+"failed to terminate gracefully"):
+- The main thread is in GeneralSettingsUI, waiting on an unfair lock held
+  by thread 3858. Thread 3858 is in SystemConfiguration+0x46e3c..0x46ea8,
+  which is the SCNetworkInterface "Waiting for IOKit to quiesce (or
+  timeout)" loop: SCDynamicStoreNotifyWait until Plugin:InterfaceNamer
+  has *QUIET*, *COMPLETE* or *TIMEOUT*.
+- How this was found: the host shared cache has UUID 567373c5... (subcache
+  .05); objdump of the extracted cache came from
+  E:/A52-iOS16/ios16-source-transfer-v9.ext4 into D:/A52-dsc-extract.
+  Scratch tools: dscmap.py, dis.py, stackshot.py.
+- So IOKit never goes quiet: some IOService stays busy. Every
+  SCNetworkInterfaceCopyAll caller blocks until InterfaceNamer's timeout.
+- NEXT: a kernel diagnostic that logs services with getBusyState()>0
+  after boot, then fix that driver.
+
+Other load (stackshot CPU totals at about 250 s uptime):
+- launchd 187 s, mediaserverd 115 s, ReportCrash 61 s.
+- launchd.log:
+  - fairplayd.H2 respawns every 10 s, exit(0) about 30 times. Its clients
+    (itunesstored, appstored, watchlistd, fitcored, progressd,
+    promotedcontentd, itunescloudd) are stuck "mach_msg send on intransit
+    port".
+  - mediaserverd looked up com.apple.BTAudioHALPlugin.xpc 1822 times
+    (bluetoothd is disabled since V74).
+  - CommCenter crash loop, which keeps ReportCrash busy.
+  - wifid: "Service cannot be loaded on this hardware" (launchd hardware
+    gate).
+
+## (previous) V77 TRIAL RUNNING (2026-12-05): native 1080x2400 again
 
 The user approved. Done so far:
 - Var writer: 259 blocks (1060864 bytes); full readback 55e8b796...,
