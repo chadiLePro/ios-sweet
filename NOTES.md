@@ -1,3 +1,46 @@
+# V70 INPUT BUILD (2026-12-05): buttons + touch; CI run 47503480593 (hfs)
+
+V69 observations (user, with photo):
+- Hello screen cycles languages; status bar says "iPod"; prompt is
+  "press Home to open".
+- After idle the screen goes black and the power button can't wake it,
+  because no input reaches iOS yet.
+- The user force-restarted twice and landed back in iOS (BOOT still the
+  V69 image; the watcher is pending). The phone was not yet back in TWRP
+  when I wrote this.
+
+Commit d856cce (source only; not yet booted):
+- A52 now registers SweetHIDButtons + SweetHIDTouch (Redmi event
+  services). A52HIDDigitizer is no longer registered. Touch mapping is
+  native 1080x2400 (`native=1` on A52).
+- A52QInput (IOResources) starts xnu/a52q/a52q_keys.c and a52q_touch.c.
+- Keys (read-only SPMI observer, same arbiter as the Redmi):
+  - PON RT bit0 = power, bit1 = volume-down (RESIN)
+  - PM6150L GPIO8 (PPID 0x4c7, active low) = volume-up
+  - volume+ and volume- held together = Home (Menu)
+- Touch: STM FTS5CU56A at I2C 0x49 on SE 0xa84000. Details from the
+  live DT and the LineageOS sm7125 sources:
+  - Redmi GENI transport including the 0063 packing fix
+  - atoll GCC vote register 0x52008 (the Redmi uses 0x5200c)
+  - RPMh votes for ldoc7 3.0 V then ldoa10 1.8 V (allowlist in
+    sweet_rpmh.c via apply.py)
+  - FTS sequence: chip id 0x22 (48 36), reset FA 20 00 00 24 81, wait
+    for ready, 30 61 00, 0x62, A0 00 01, then poll 0x60 every 10 ms
+  - starts 45 s after boot (a52qtouchdelay)
+  - coordinates assumed on a 4096 grid (a52qtouchgrid=0 means panel
+    pixels); the first 40 events are logged raw so this can be checked
+- Not done: identity is still "iPod" (ADT root compatible/model are
+  samsung,a52q). Making it iPhone10,3 would follow the Redmi route
+  (D22AP/iPhone10,3) but likely also needs the 1125x2436 display
+  presentation; that is a separate step.
+
+NEXT:
+1. Once in TWRP: confirm the watcher restored BOOT, then
+   capture_var_v69 / repair / compare.
+2. When CI 47503480593 succeeds: verify, then package V70 on the
+   post-V69 /var (copy the v69 scripts; same 2 GiB; no a52qnomigrate).
+3. Ask the user before writing anything.
+
 # V69 TRIAL RUNNING (2026-12-05 08:55 UTC): REACHED SETUP "HELLO" SCREEN
 
 - User reports the phone is on the iOS Setup "Hello" screen, so the
