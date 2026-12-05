@@ -7,6 +7,7 @@
  */
 #if defined(ARM64_BOARD_CONFIG_A52Q)
 #include <sys/param.h>
+#include <stdarg.h>
 #include <sys/systm.h>
 #include <sys/buf.h>
 #include <sys/conf.h>
@@ -249,6 +250,58 @@ static void a52v_touch_log_flush(void)
     else printf("A52Q touch log: append bytes=%lu error=%d resid=%d\n",(unsigned long)n,error,resid);
 }
 
+/*
+ * V75: persistent development log. The RAM console ring loses SpringBoard
+ * crash lines (V74: only the separate critical-slot A52CR1 survived). Crash
+ * observers (exit_trace.py) append one line per fatal exit; the 30 s sync
+ * thread appends the new bytes to /private/var/a52q-dev.log. Append-only
+ * 64 KiB buffer; producers serialize on a mutex (exit path, no spinlocks
+ * held); bytes below the published length are never modified, so the
+ * consumer writes them without the lock.
+ */
+#define A52V_DEVLOG_BYTES (64u*1024u)
+static char a52v_devlog_buf[A52V_DEVLOG_BYTES];
+static size_t a52v_devlog_len,a52v_devlog_taken;
+static uint32_t a52v_devlog_dropped;
+static LCK_MTX_DECLARE(a52v_devlog_lock,&a52v_group);
+void a52q_devlog(const char *fmt,...) __printflike(1,2);
+static void a52v_devlog_flush(void);
+void a52q_devlog(const char *fmt,...)
+{
+    char line[320];
+    va_list ap;
+    va_start(ap,fmt);
+    int n=vsnprintf(line,sizeof(line),fmt,ap);
+    va_end(ap);
+    if (n<=0) return;
+    size_t len=(size_t)n<sizeof(line) ? (size_t)n : sizeof(line)-1;
+    lck_mtx_lock(&a52v_devlog_lock);
+    size_t used=__atomic_load_n(&a52v_devlog_len,__ATOMIC_RELAXED);
+    if (len<=A52V_DEVLOG_BYTES-used) {
+        memcpy(a52v_devlog_buf+used,line,len);
+        __atomic_store_n(&a52v_devlog_len,used+len,__ATOMIC_RELEASE);
+    } else {
+        a52v_devlog_dropped++;
+    }
+    lck_mtx_unlock(&a52v_devlog_lock);
+}
+static void a52v_devlog_flush(void)
+{
+    size_t end=__atomic_load_n(&a52v_devlog_len,__ATOMIC_ACQUIRE);
+    size_t n=end-a52v_devlog_taken;
+    if (!n) return;
+    vfs_context_t ctx=vfs_context_kernel();
+    vnode_t vp=NULLVP;int resid=0;
+    int error=vnode_open("/private/var/a52q-dev.log",O_CREAT|O_APPEND|FWRITE,0644,0,&vp,ctx);
+    if (!error) {
+        error=vn_rdwr(UIO_WRITE,vp,(caddr_t)(a52v_devlog_buf+a52v_devlog_taken),(int)n,0,UIO_SYSSPACE,
+            IO_APPEND|IO_UNIT,vfs_context_ucred(ctx),&resid,vfs_context_proc(ctx));
+        vnode_close(vp,FWRITE,ctx);
+    }
+    if (!error && !resid) a52v_devlog_taken=end;
+    else printf("A52Q dev log: append bytes=%lu error=%d resid=%d dropped=%u\n",(unsigned long)n,error,resid,a52v_devlog_dropped);
+}
+
 static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)
 {
     for (uint32_t round=1;;round++) {
@@ -256,6 +309,7 @@ static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)
         thread_block(THREAD_CONTINUE_NULL);
         a52v_sample(round);
         a52v_touch_log_flush();
+        a52v_devlog_flush();
         int state[2]={0,0};
         vfs_iterate(0,a52v_sync_mount,state);
         int cache=state[0] ? a52q_ufs_var_sync() : 0;

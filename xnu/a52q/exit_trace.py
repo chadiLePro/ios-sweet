@@ -67,6 +67,7 @@ void a52q_crash_registers(const char *name, int pid)
         for (unsigned j=0;j<8;j++) crc=(crc>>1)^(0xedb88320U&(0U-(crc&1)));
     }
     for (unsigned i=0;i<3;i++) printf("A52CR1 %s %08x\\n",body,crc^0xffffffffU);
+    {extern void a52q_devlog(const char *, ...);a52q_devlog("A52CR1 %s %08x\\n",body,crc^0xffffffffU);}
     char line[240];
     n=snprintf(line,sizeof(line),"A52CR1 %s %08x\\n",body,crc^0xffffffffU);
     if (n>0 && (unsigned)n<sizeof(line) &&
@@ -90,7 +91,19 @@ TRACE = '''#if defined(ARM64_BOARD_CONFIG_A52Q)
 		 * copies improve retention in the existing unprotected text stream. */
 		if (p == current_proc()) {
 			extern void a52q_crash_registers(const char *, int);
+			extern void a52q_devlog(const char *, ...);
 			a52q_crash_registers(p->p_comm, proc_getpid(p));
+			{
+				/* V75: one persistent line per fatal exit (/private/var/a52q-dev.log). */
+				const char *a52desc = PROC_HAS_EXITREASON(p) ?
+				    exit_reason_get_string_desc(p->p_exit_reason) : NULL;
+				a52q_devlog("crash pid=%d comm=%.16s signal=%d exception=%u code=0x%llx subcode=0x%llx ns=%u rcode=0x%llx desc=%.192s\\n",
+				    proc_getpid(p), p->p_comm, WTERMSIG(rv), (unsigned)ut->uu_exception,
+				    (unsigned long long)ut->uu_code, (unsigned long long)ut->uu_subcode,
+				    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_namespace : 0,
+				    PROC_HAS_EXITREASON(p) ? (unsigned long long)p->p_exit_reason->osr_code : 0ULL,
+				    a52desc != NULL ? a52desc : "(none)");
+			}
 			for (unsigned copy = 1; copy <= 3; copy++) {
 				printf("A52Q crash[%u]: pid=%d comm=%.16s signal=%d exception=%u code=0x%llx subcode=0x%llx\\n",
 				    copy, proc_getpid(p), p->p_comm, WTERMSIG(rv),

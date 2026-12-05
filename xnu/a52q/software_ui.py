@@ -28,7 +28,14 @@ def transform(name, source):
         change('\tSweetSurface *s = sweet_surface_alloc();\n\tif (s == NULL) {\n\t\treturn NULL;',
             '#if defined(A52Q)\n\tif (!a52q_ui_physical_allowed(phys,width,height,bytesPerRow)) return NULL;\n#endif\n\tSweetSurface *s = sweet_surface_alloc();\n\tif (s == NULL) {\n\t\treturn NULL;')
         change('\ts->mapCache = kIOMapWriteCombineCache;',
-            '#if defined(A52Q)\n\ts->mapCache = kIOMapInhibitCache; /* Match the clean physical RGB probe. */\n#else\n\ts->mapCache = kIOMapWriteCombineCache;\n#endif')
+            '#if defined(A52Q)\n'
+            '\t/* V75: Device (InhibitCache) user mappings made the CA software\n'
+            '\t * blender take EXC_ARM_DA_ALIGN on unaligned NEON loads (backboardd\n'
+            '\t * SIGBUS 0x101, 5 V74 reports). Normal non-cacheable allows them and\n'
+            '\t * still bypasses the cache. a52qsurfdev=1 restores the V38 mapping. */\n'
+            '\t{ unsigned a52dev=0; PE_parse_boot_argn("a52qsurfdev",&a52dev,sizeof(a52dev));\n'
+            '\t  s->mapCache = a52dev ? kIOMapInhibitCache : kIOMapWriteCombineCache; }\n'
+            '#else\n\ts->mapCache = kIOMapWriteCombineCache;\n#endif')
         change('IOCoreSurfaceRoot::start(IOService *provider)\n{',
             'IOCoreSurfaceRoot::start(IOService *provider)\n{\n#if defined(A52Q)\n\tint ui=0;\n\tif (!PE_parse_boot_argn("a52q_ui",&ui,sizeof(ui)) || ui!=1) return false;\n#endif')
     elif name=='SweetFramebuffer.cpp':
@@ -81,7 +88,12 @@ def transform(name, source):
         change('\tbool flush = fb->fDirty && (count % fb->fFlushTicks) == 0;\n\tuint8_t *rec = NULL;\n\tif (flush) {\n\t\trec = (uint8_t *)IOMallocData(SWEET_FB_SWAP_REC_SIZE);\n\t\tif (rec != NULL) {\n\t\t\tmemcpy(rec, fb->fPending, SWEET_FB_SWAP_REC_SIZE);\n\t\t\tfb->fDirty = false;\n\t\t}\n\t}\n\tIOLockUnlock(fb->fLock);\n\tif (rec != NULL) {\n\t\tfb->present(rec);\n\t\tIOFreeData(rec, SWEET_FB_SWAP_REC_SIZE);\n\t}\n\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);',
             '#if defined(A52Q)\n\tbool flush = fb->fDirty && (count % fb->fFlushTicks) == 0;\n\tif (flush) fb->fDirty = false;\n\tIOLockUnlock(fb->fLock);\n\tif (flush && !fb->push()) {\n\t\tIOLockLock(fb->fLock); fb->fDirty = true; IOLockUnlock(fb->fLock);\n\t}\n\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n#else\n\tbool flush = fb->fDirty && (count % fb->fFlushTicks) == 0;\n\tuint8_t *rec = NULL;\n\tif (flush) {\n\t\trec = (uint8_t *)IOMallocData(SWEET_FB_SWAP_REC_SIZE);\n\t\tif (rec != NULL) {\n\t\t\tmemcpy(rec, fb->fPending, SWEET_FB_SWAP_REC_SIZE);\n\t\t\tfb->fDirty = false;\n\t\t}\n\t}\n\tIOLockUnlock(fb->fLock);\n\tif (rec != NULL) {\n\t\tfb->present(rec);\n\t\tIOFreeData(rec, SWEET_FB_SWAP_REC_SIZE);\n\t}\n\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n#endif')
         change('\tfFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;',
-            '\tfFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;\n#if defined(A52Q)\n\tfFlushTicks=60; /* software timer 16667us; physical panel Hz unproven */\n#endif')
+            '\tfFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;\n#if defined(A52Q)\n'
+            '\t/* V75: the panel auto-refreshes from fPixels (V61), so pushing changed rows\n'
+            '\t * does not kick the pipe; a52q_ui_flush stays at most 1 Hz in push().\n'
+            '\t * a52qfbhz (1..30, default 15) sets the row-push rate (was fixed 1 Hz). */\n'
+            '\t{ unsigned a52hz=15; PE_parse_boot_argn("a52qfbhz",&a52hz,sizeof(a52hz));\n'
+            '\t  if (a52hz<1) a52hz=1; if (a52hz>30) a52hz=30; fFlushTicks=60/a52hz; }\n#endif')
         change('\t\t\tsweet_console_muted = 1;', '#if defined(SWEET)\n\t\t\tsweet_console_muted = 1;\n#endif')
         old='\t\t\t\tmemcpy((void *)(fPixels + (uint64_t)(dy + y) * fRowBytes + (uint64_t)dx * 4),\n\t\t\t\t    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),\n\t\t\t\t    (size_t)w * 4);'
         a52copy='''			int copied=a52q_ui_copy_rect((volatile uint32_t *)fShadow,(uint64_t)fRowBytes*fHeight,fWidth,fHeight,fRowBytes,
@@ -117,7 +129,7 @@ def transform(name, source):
         change(old,new)
         change('\t\tif (src != 0 && bpe == 4) {', '#if defined(A52Q)\n\t\tif (s->pixelFormat!=SWEET_FB_FORMAT_BGRA) src=0;\n#endif\n\t\tif (src != 0 && bpe == 4) {')
         change('\t\ts->release();\n\t}\n}\n\nbool\nIOMobileFramebufferUserClient::initWithTask',
-            '\t\ts->release();\n\t}\n#if defined(A52Q)\n\tIOLockUnlock(fShadowLock);\n#endif\n}\n\n#if defined(A52Q)\nbool\nAppleCLCD::push()\n{\n\tif (!a52q_fb_console_handoff()) return false;\n\tbool changed = false;\n\tIOLockLock(fShadowLock);\n\tfor (uint32_t y = 0; y < fHeight; y++) {\n\t\tconst uint64_t *s = (const uint64_t *)(fShadow + (uint64_t)y * fRowBytes);\n\t\tuint64_t *p = (uint64_t *)(fPrev + (uint64_t)y * fRowBytes);\n\t\tif (memcmp(s, p, fWidth * 4) == 0) continue;\n\t\tvolatile uint64_t *d = (volatile uint64_t *)(fPixels + (uint64_t)y * fRowBytes);\n\t\tfor (uint32_t i = 0; i < fWidth / 2; i++) d[i] = s[i];\n\t\tmemcpy(p, s, fWidth * 4);\n\t\tchanged = true;\n\t}\n\tIOLockUnlock(fShadowLock);\n\tif (changed) { static uint32_t last_h; uint32_t h = 2166136261U; const uint32_t *w = (const uint32_t *)fPrev; uint32_t nw = (fRowBytes * fHeight) / 4; for (uint32_t i = 0; i < nw; i += 64) h = (h ^ w[i]) * 16777619U; if (h != last_h) { last_h = h; __asm__ volatile("dsb sy" ::: "memory"); (void)a52q_ui_flush(); } }\n\treturn true;\n}\n#endif\n\nbool\nIOMobileFramebufferUserClient::initWithTask')
+            '\t\ts->release();\n\t}\n#if defined(A52Q)\n\tIOLockUnlock(fShadowLock);\n#endif\n}\n\n#if defined(A52Q)\nbool\nAppleCLCD::push()\n{\n\tif (!a52q_fb_console_handoff()) return false;\n\tbool changed = false;\n\tIOLockLock(fShadowLock);\n\tfor (uint32_t y = 0; y < fHeight; y++) {\n\t\tconst uint64_t *s = (const uint64_t *)(fShadow + (uint64_t)y * fRowBytes);\n\t\tuint64_t *p = (uint64_t *)(fPrev + (uint64_t)y * fRowBytes);\n\t\tif (memcmp(s, p, fWidth * 4) == 0) continue;\n\t\tvolatile uint64_t *d = (volatile uint64_t *)(fPixels + (uint64_t)y * fRowBytes);\n\t\tfor (uint32_t i = 0; i < fWidth / 2; i++) d[i] = s[i];\n\t\tmemcpy(p, s, fWidth * 4);\n\t\tchanged = true;\n\t}\n\tIOLockUnlock(fShadowLock);\n\tif (changed) { static uint32_t last_h; uint32_t h = 2166136261U; const uint32_t *w = (const uint32_t *)fPrev; uint32_t nw = (fRowBytes * fHeight) / 4; for (uint32_t i = 0; i < nw; i += 64) h = (h ^ w[i]) * 16777619U; if (h != last_h) { static uint64_t last_kick; uint64_t now = mach_absolute_time(), gap = 0; absolutetime_to_nanoseconds(now - last_kick, &gap); if (!last_kick || gap >= NSEC_PER_SEC) { last_h = h; last_kick = now; __asm__ volatile("dsb sy" ::: "memory"); (void)a52q_ui_flush(); } } }\n\treturn true;\n}\n#endif\n\nbool\nIOMobileFramebufferUserClient::initWithTask')
         change('\tif (fb->fPowerOff) {',
             '\tif (fb->fPowerOff) {\n#if defined(A52Q)\n'
             '\t\tif (a52q_fb_console_owner()!=2) {\n'

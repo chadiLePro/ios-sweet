@@ -75,6 +75,7 @@ static int copyin(user_addr_t address,void *out,size_t length) {
  frame[1]=0x180010000ULL+copy_calls*4;return 0;
 }
 static unsigned tail_copies;
+static void a52q_devlog(const char *fmt,...) {(void)fmt;}
 static void a52q_early_critical(const char *line,unsigned length,unsigned slot) {
  if(!strncmp(line,"A52BT1 ",7)){assert(length==strlen(line) && slot==7);++stack_copies;return;}
  assert(length==strlen(line) && slot==(strstr(line,"backboardd") ? 7U : 6U) && !strncmp(line,"A52CR1 ",7));++tail_copies;

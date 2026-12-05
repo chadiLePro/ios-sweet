@@ -38,6 +38,8 @@ class UIProfileTests(unittest.TestCase):
         next(n for n in tree.children if n.name=='arm-io').children.append(ui.display_node())
         defaults=next(n for n in tree.children if n.name=='defaults')
         defaults.props.append(('no-effaceable-storage',0,struct.pack('<I',1)))
+        from a52q_payload import buttons_node
+        buttons=buttons_node()
         cmd=b'rd=a52ios0 unentitled_ios_sim_launch=1 a52q_dev_keybag=1 a52q_ui=1'
         data[0x48:0x2a8]=cmd+bytes(608-len(cmd))
         manifest.update(environment='SM-A525F/DS hardware candidate',ufs_selftest=base.ufs,
@@ -46,7 +48,8 @@ class UIProfileTests(unittest.TestCase):
         def check():
             b=adt.serialize(tree);data[off:]=b;struct.pack_into('<Q',data,0x28,len(b))
             manifest['payload_sha256']=hashlib.sha256(data).hexdigest();validate_payload(data,manifest)
-        check()
+        with self.assertRaisesRegex(ValueError,'gesture /buttons'):check()
+        tree.children.append(buttons);check()
         cfg['abort_reason']=True
         with self.assertRaisesRegex(ValueError,'abort-reason'):check()
         oldcmd=cmd;cmd+=b' a52qscan=backboardd'
@@ -191,7 +194,7 @@ int main(void) {
                 if name=='SweetSurface.cpp':
                     self.assertIn('*existing = true;',out);self.assertIn('if (ret != kIOReturnSuccess && !existing)',out)
                     self.assertIn('a52q_ui_physical_allowed',out)
-                    self.assertIn('s->mapCache = kIOMapInhibitCache;',out)
+                    self.assertIn('s->mapCache = a52dev ? kIOMapInhibitCache : kIOMapWriteCombineCache;',out);self.assertIn('"a52qsurfdev"',out)
                     self.assertIn('#else\n\ts->mapCache = kIOMapWriteCombineCache;\n#endif',out)
                 if name=='SweetFramebuffer.cpp':
                     self.assertIn('a52q_ui_copy_rect',out);self.assertIn('16667',out);self.assertIn('(void)a52q_ui_flush()',out)

@@ -19,9 +19,12 @@ static inline int a52q_ui_copy_rect(volatile uint32_t *dst,uint64_t dst_bytes,
         offset>src_bytes || (uint64_t)(sy+(uint32_t)h-1)*sp+(uint64_t)(sx+(uint32_t)w)*4>src_bytes-offset)
         return 0;
     for (uint32_t y=0;y<(uint32_t)h;y++) {
-        volatile uint32_t *out=(volatile uint32_t *)((volatile uint8_t *)dst+(uint64_t)(dy+y)*dp)+(uint32_t)dx;
+        /* V75: dst is the cacheable shadow (AppleCLCD fShadow), never the
+         * Device-mapped panel: a plain memcpy per row instead of volatile
+         * 32-bit stores. The panel copy stays in AppleCLCD::push(). */
+        uint32_t *out=(uint32_t *)((uint8_t *)(uintptr_t)dst+(uint64_t)(dy+y)*dp)+(uint32_t)dx;
         const uint32_t *in=(const uint32_t *)(src+offset+(uint64_t)(sy+y)*sp)+(uint32_t)sx;
-        for (uint32_t x=0;x<(uint32_t)w;x++) out[x]=in[x];
+        __builtin_memcpy(out,in,(size_t)w*4);
     }
     return 1;
 }

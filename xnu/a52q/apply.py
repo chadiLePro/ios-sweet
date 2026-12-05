@@ -35,6 +35,13 @@ COMMON = [
     'osfmk/kern/debug.c', 'pexpert/arm/pe_fiq.c', 'pexpert/pexpert/arm/protos.h', 'osfmk/arm64/sleh.c',
     'libkern/crypto/corecrypto_aes.c', 'libkern/crypto/corecrypto_md5.c',
     'libkern/crypto/corecrypto_sha1.c', 'libkern/crypto/corecrypto_sha2.c',
+    # V75: rate-limit 'hfs: set hardlink bit' (879 lines per boot pushed crash
+    # records out of the RAM console ring).
+    'bsd/sweet_hfs/core/hfs_catalog.c',
+    # V75: syscall 435 pid_hibernate. SpringBoard calls it after every app
+    # transition (-[SBToAppsWorkspaceTransaction _didComplete]); the macOS
+    # config made it nosys, so SIGSYS killed SpringBoard (3/3 V74 reports).
+    'bsd/kern/syscalls.master', 'bsd/vm/vm_unix.c',
 ] + ['libkern/crypto/sweet_' + name + '.c' for name in (
     'aes', 'aes_ct', 'aes_ct_enc', 'aes_ct_dec', 'aes_ct_cbcenc', 'aes_ct_cbcdec',
     'md5', 'sha1', 'sha2big', 'enc32le', 'enc32be', 'enc64be',

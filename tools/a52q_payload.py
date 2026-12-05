@@ -180,15 +180,23 @@ def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None
         # MobileGestalt ProductType = hw.product, so 'samsung,a52q' / the
         # Samsung model string read as an unknown device = "iPod". The A52
         # platform expert still matches 'samsung,a52q' (IONameMatch checks
-        # every compatible entry). No /buttons node: Home-button style UI is
-        # kept, so the volume+/volume- Home chord stays meaningful.
+        # every compatible entry). V75: /buttons home-button-type 2 (the
+        # D22AP value, tools/mkadt.py) selects the Face ID gesture UI: home
+        # indicator, swipe up to unlock/go home, no Home-button chord needed.
         props = {name: i for i, (name, _f, _v) in enumerate(result.props)}
         result.props[props['compatible']] = ('compatible', 0, cstr('D22AP') + cstr('iPhone10,3') +
             cstr('samsung,a52q') + cstr('qcom,sm7125') + cstr('AppleARM'))
         result.props[props['model']] = ('model', 0, cstr('iPhone10,3'))
         result.props.extend([('target-type', 0, cstr('D22')), ('target-sub-type', 0, cstr('D22AP')),
                              ('manufacturer', 0, cstr('Apple Inc.'))])
+        result.children.append(buttons_node())
     return result
+
+
+def buttons_node():
+    # MobileGestalt HomeButtonType = IODeviceTree:/buttons home-button-type.
+    return node('buttons', [('button-names', cstr('volup') + cstr('voldown') + cstr('hold')),
+                            ('home-button-type', u32(2)), ('opposed-power-vol-buttons', u32(1))])
 
 
 def validate_kernel(data):
@@ -368,6 +376,9 @@ def validate_payload(data, manifest):
         defaults=[n for n in tree.children if n.name=='defaults']
         if len(defaults)!=1 or [b for n,f,b in defaults[0].props if n=='no-effaceable-storage']!=[u32(1)]:
             raise ValueError('development keybag profile requires explicit no-effaceable-storage')
+        buttons=[n for n in tree.children if n.name=='buttons']
+        if len(buttons)!=1 or adt.serialize(buttons[0])!=adt.serialize(buttons_node()):
+            raise ValueError('development UI requires the gesture /buttons node')
     elif ui_flags or ui_nodes:
         raise ValueError('undeclared development UI flags or profile')
     var_nodes=[n for n in tree.children if n.name=='a52q-ufs-var']
