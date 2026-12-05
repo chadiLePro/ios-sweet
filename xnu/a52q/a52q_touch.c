@@ -47,6 +47,15 @@ static bool a52t_clocks(void);
 static void a52t_abort(void);
 static int a52t_msg(const uint8_t *tx, unsigned nt, uint8_t *rx, unsigned nr, bool stretch);
 static int a52t_write(const uint8_t *tx, unsigned nt);
+static void a52t_bb_line(unsigned pin, bool release);
+static bool a52t_bb_in(unsigned pin);
+static bool a52t_bb_scl_high(void);
+static void a52t_bb_start(void);
+static void a52t_bb_stop(void);
+static int a52t_bb_byte_out(uint8_t b);
+static uint8_t a52t_bb_byte_in(bool ack);
+static int a52t_bb_xfer(const uint8_t *tx, unsigned nt, uint8_t *rx, unsigned nr);
+static void a52t_bb_setup(void);
 static int a52t_read(uint8_t cmd, uint8_t *buf, unsigned len);
 static void a52t_report(uint32_t mask);
 static int a52t_poll(void);
@@ -66,6 +75,11 @@ static void a52t_thread(void *arg, wait_result_t result);
 #define A52T_EVENT       16u
 #define A52T_W           1080
 #define A52T_H           2400
+#define A52T_SDA         6u
+#define A52T_SCL         7u
+#define A52T_IRQ_PIN     9u
+#define A52T_BB_HALF_US  5u   /* ~100 kHz incl. MMIO overhead */
+#define A52T_BB_OE       (1u << 9)
 
 #define SE_STATUS       0x040u
 #define SE_MCLK         0x048u
@@ -103,7 +117,8 @@ static void a52t_thread(void *arg, wait_result_t result);
 
 static struct {
 	vm_offset_t se, gcc, gpio;
-	bool started, dead;
+	bool started, dead, bitbang;
+	uint32_t bb_cfg[2]; /* cached TLMM CFG for SDA (gpio6), SCL (gpio7) */
 	int grid;
 	unsigned tx_words, sent, got, events, polls, read_errors;
 	uint32_t irq_status, irq_last, active;
@@ -192,6 +207,161 @@ a52t_wait_clear(vm_offset_t base, uint32_t off, uint32_t mask)
 		delay(1);
 	}
 	return false;
+}
+
+/*
+ * V73: on the A52 the boot firmware loads SE1 (touch I2C, 0x00a84000) in
+ * GSI-only mode: GENI_IF_DISABLE_RO bit 0 (FIFO_IF_DISABLE) is set and the
+ * live DT gives the bus GPI DMA channels (dmas = <&gpi 0 1 3 64 0>, ...).
+ * V72 proved it: "need ABL-loaded I2C firmware and 32-bit FIFOs" with
+ * proto 3 and 32-bit FIFOs, so only FIFO_IF_DISABLE failed. Rather than a
+ * GPI DMA + SMMU driver, take gpio6 (SDA) / gpio7 (SCL) as plain TLMM GPIOs
+ * and drive I2C in software. Open drain: OUT stays 0, OE=1 pulls the line
+ * low, OE=0 releases it to the pull-ups. SCL stretching is honoured.
+ */
+static void
+a52t_bb_line(unsigned pin, bool release)
+{
+	uint32_t *cfg = &a52t.bb_cfg[pin == A52T_SCL];
+	uint32_t v = release ? (*cfg & ~A52T_BB_OE) : (*cfg | A52T_BB_OE);
+	*cfg = v;
+	a52t_wr(a52t.gpio, A52T_GPIO_CFG(pin), v);
+	delay(A52T_BB_HALF_US);
+}
+
+static bool
+a52t_bb_in(unsigned pin)
+{
+	return a52t_rd(a52t.gpio, A52T_GPIO_IO(pin)) & 1u;
+}
+
+/* Release SCL and wait (up to 2 ms) for any clock stretching to end. */
+static bool
+a52t_bb_scl_high(void)
+{
+	a52t_bb_line(A52T_SCL, true);
+	for (unsigned i = 0; i < 2000; ++i) {
+		if (a52t_bb_in(A52T_SCL)) {
+			return true;
+		}
+		delay(1);
+	}
+	return false;
+}
+
+/* START (or repeated START): SDA falls while SCL is high. */
+static void
+a52t_bb_start(void)
+{
+	a52t_bb_line(A52T_SDA, true);
+	(void)a52t_bb_scl_high();
+	a52t_bb_line(A52T_SDA, false);
+	a52t_bb_line(A52T_SCL, false);
+}
+
+/* STOP: SDA rises while SCL is high. */
+static void
+a52t_bb_stop(void)
+{
+	a52t_bb_line(A52T_SDA, false);
+	(void)a52t_bb_scl_high();
+	a52t_bb_line(A52T_SDA, true);
+}
+
+/* 0 on ACK, -1 on NACK, -3 if SCL is held low. SCL low on entry and exit. */
+static int
+a52t_bb_byte_out(uint8_t b)
+{
+	for (int bit = 7; bit >= 0; --bit) {
+		a52t_bb_line(A52T_SDA, (b >> bit) & 1u);
+		if (!a52t_bb_scl_high()) {
+			return -3;
+		}
+		a52t_bb_line(A52T_SCL, false);
+	}
+	a52t_bb_line(A52T_SDA, true);
+	if (!a52t_bb_scl_high()) {
+		return -3;
+	}
+	bool nack = a52t_bb_in(A52T_SDA);
+	a52t_bb_line(A52T_SCL, false);
+	return nack ? -1 : 0;
+}
+
+static uint8_t
+a52t_bb_byte_in(bool ack)
+{
+	uint8_t b = 0;
+	a52t_bb_line(A52T_SDA, true);
+	for (int bit = 7; bit >= 0; --bit) {
+		(void)a52t_bb_scl_high();
+		b = (uint8_t)((b << 1) | (a52t_bb_in(A52T_SDA) ? 1u : 0u));
+		a52t_bb_line(A52T_SCL, false);
+	}
+	a52t_bb_line(A52T_SDA, !ack);
+	(void)a52t_bb_scl_high();
+	a52t_bb_line(A52T_SCL, false);
+	a52t_bb_line(A52T_SDA, true);
+	return b;
+}
+
+/* Write nt bytes, then (repeated START) read nr bytes, then STOP. */
+static int
+a52t_bb_xfer(const uint8_t *tx, unsigned nt, uint8_t *rx, unsigned nr)
+{
+	int err = 0;
+	a52t_bb_start();
+	if (nt) {
+		err = a52t_bb_byte_out((uint8_t)(A52T_ADDR << 1));
+		for (unsigned i = 0; !err && i < nt; ++i) {
+			err = a52t_bb_byte_out(tx[i]);
+			if (err == -1) {
+				err = -2; /* data NACK */
+			}
+		}
+		if (!err && nr) {
+			a52t_bb_start();
+		}
+	}
+	if (!err && nr) {
+		err = a52t_bb_byte_out((uint8_t)((A52T_ADDR << 1) | 1u));
+		for (unsigned i = 0; !err && i < nr; ++i) {
+			rx[i] = a52t_bb_byte_in(i + 1 < nr);
+		}
+	}
+	a52t_bb_stop();
+	if (!err) {
+		a52t.sent += nt;
+		a52t.got += nr;
+	}
+	return err;
+}
+
+/* Take gpio6/7 as GPIO (func 0), pull-up, 2 mA, OUT=0, released; recover bus. */
+static void
+a52t_bb_setup(void)
+{
+	static const unsigned pins[2] = {A52T_SDA, A52T_SCL};
+	for (unsigned i = 0; i < 2; ++i) {
+		uint32_t off = A52T_GPIO_CFG(pins[i]);
+		a52t_wr(a52t.gpio, A52T_GPIO_IO(pins[i]), 0); /* OUT low when enabled */
+		uint32_t cfg = a52t_rd(a52t.gpio, off) & ~0x3ffu;
+		cfg |= 3u; /* pull-up (bus has external pull-ups too) */
+		a52t.bb_cfg[i] = cfg;
+		a52t_wr(a52t.gpio, off, cfg);
+	}
+	delay(50);
+	unsigned pulses = 0;
+	/* A slave left mid-byte holds SDA low: clock it out (max 9 pulses). */
+	while (!a52t_bb_in(A52T_SDA) && pulses < 9) {
+		a52t_bb_line(A52T_SCL, false);
+		(void)a52t_bb_scl_high();
+		pulses++;
+	}
+	a52t_bb_stop();
+	a52t_log("A52Q TOUCH: bitbang I2C on gpio6/7: sda=%u scl=%u recovery-pulses=%u cfg=%#x/%#x\n",
+	    a52t_bb_in(A52T_SDA), a52t_bb_in(A52T_SCL), pulses,
+	    a52t_rd(a52t.gpio, A52T_GPIO_CFG(A52T_SDA)), a52t_rd(a52t.gpio, A52T_GPIO_CFG(A52T_SCL)));
 }
 
 /* Input-only pin configuration: no output GPIO exists on this board path. */
@@ -370,6 +540,9 @@ a52t_msg(const uint8_t *tx, unsigned nt, uint8_t *rx, unsigned nr, bool stretch)
 static int
 a52t_write(const uint8_t *tx, unsigned nt)
 {
+	if (a52t.bitbang) {
+		return a52t_bb_xfer(tx, nt, NULL, 0);
+	}
 	return a52t_msg(tx, nt, NULL, 0, false);
 }
 
@@ -377,6 +550,9 @@ a52t_write(const uint8_t *tx, unsigned nt)
 static int
 a52t_read(uint8_t cmd, uint8_t *buf, unsigned len)
 {
+	if (a52t.bitbang) {
+		return a52t_bb_xfer(&cmd, 1, buf, len);
+	}
 	int err = a52t_msg(&cmd, 1, NULL, 0, true);
 	if (err) {
 		return err;
@@ -458,7 +634,13 @@ a52t_se_init(void)
 	a52t_log("A52Q TOUCH: se fw=%#x proto=%u status=%#x tx=%#x rx=%#x ios=%#x\n",
 	    fw, (fw >> 8) & 0xffu, a52t_rd(a52t.se, SE_STATUS), tx, rx,
 	    a52t_rd(a52t.se, 0x908));
-	if (((fw >> 8) & 0xffu) != 3u || (a52t_rd(a52t.se, 0x64) & 1u) ||
+	uint32_t ifdis = a52t_rd(a52t.se, 0x64);
+	if (((fw >> 8) & 0xffu) == 3u && (ifdis & 1u)) {
+		a52t_log("A52Q TOUCH: SE1 is GSI-only (if-disable=%#x); using bitbang I2C on gpio6/7\n", ifdis);
+		a52t.bitbang = true;
+		return true;
+	}
+	if (((fw >> 8) & 0xffu) != 3u || (ifdis & 1u) ||
 	    ((tx >> 24) & 0x3fu) != 32u || ((rx >> 24) & 0x3fu) != 32u ||
 	    ((tx >> 16) & 0x3fu) < 2u || ((rx >> 16) & 0x3fu) < 2u) {
 		a52t_log("A52Q TOUCH: need ABL-loaded I2C firmware and 32-bit FIFOs; probes skipped\n");
@@ -549,6 +731,13 @@ a52t_fts_init(void)
 	int e3 = a52t_write(scan, sizeof(scan));
 	a52t_wait(20);
 	a52t_log("A52Q TOUCH: touchtype=%d clear=%d scan-on=%d\n", e1, e2, e3);
+	if (a52t.bitbang) {
+		static const uint8_t irq_on[3] = {0xa4, 0x01, 0x01}; /* fts_ic_interrupt_set */
+		int e4 = a52t_write(irq_on, sizeof(irq_on));
+		a52t_wait(10);
+		a52t_log("A52Q TOUCH: ic-irq-on=%d tsp_int=%u sent=%u got=%u\n", e4,
+		    a52t_bb_in(A52T_IRQ_PIN), a52t.sent, a52t.got);
+	}
 	return !e3;
 }
 
@@ -585,15 +774,33 @@ a52t_thread(void *arg, wait_result_t result)
 		a52t_log("A52Q TOUCH: rail vote failed %d; probing anyway (rails may be on)\n", perr);
 	}
 	a52t_wait(10);
-	a52t_gpio(6, 1, 0, 0); /* qup11 SDA/SCL, 2 mA, bias-disable (DT) */
-	a52t_gpio(7, 1, 0, 0);
-	a52t_wait(50);
+	if (a52t.bitbang) {
+		a52t_wait(50);
+		a52t_bb_setup();
+	} else {
+		a52t_gpio(6, 1, 0, 0); /* qup11 SDA/SCL, 2 mA, bias-disable (DT) */
+		a52t_gpio(7, 1, 0, 0);
+		a52t_wait(50);
+	}
 	if (!a52t_fts_init() || a52t.dead) {
 		goto out;
 	}
 	a52t_log("A52Q TOUCH: polling FTS5CU56A every 10 ms\n");
 	unsigned errors = 0, beats = 0;
+	unsigned idle = 0;
 	while (!a52t.dead) {
+		/* Bitbang reads cost ~2 ms of CPU: read only while tsp_int (level
+		 * low) is asserted, plus every 200 ms in case the IRQ is never driven. */
+		if (a52t.bitbang && a52t_bb_in(A52T_IRQ_PIN) && ++idle < 20) {
+			if ((++a52t.polls % 3000u) == 0 && beats < 20) {
+				beats++;
+				a52t_log("A52Q TOUCH: alive polls=%u events=%u read-errors=%u active=%#x irq-pin=1\n",
+				    a52t.polls, a52t.events, a52t.read_errors, a52t.active);
+			}
+			a52t_wait(10);
+			continue;
+		}
+		idle = 0;
 		int err = a52t_poll();
 		/* Heartbeat about every 30 s for the first ~10 min. */
 		if ((++a52t.polls % 3000u) == 0 && beats < 20) {
