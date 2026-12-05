@@ -1,4 +1,19 @@
-# V77 READY, AWAITING USER APPROVAL (2026-12-05): native 1080x2400 again
+# V77 TRIAL RUNNING (2026-12-05): native 1080x2400 again
+
+The user approved. Done so far:
+- Var writer: 259 blocks (1060864 bytes); full readback 55e8b796...,
+  verified.
+- start_full_userland_trial_v77: BOOT e3ad0766... written and read back.
+  Watcher PID 2300. Recovery departure confirmed.
+- Receipt phase is "candidate read back".
+
+NEXT, once the phone is back in TWRP:
+- Check that stock BOOT is restored.
+- Run capture_var_v77, then repair_var_v77 (7z fails on a dirty volume, so
+  run WSL fsck by hand), then compare_v77.
+- Read a52q-dev.log and CrashReporter.
+
+## (previous) V77 READY: native 1080x2400 again
 
 User chose "Native size, safe" (option a below). No new kernel:
 - Kernel: the V76 kernel unchanged.
