@@ -1,4 +1,40 @@
-# V70 TRIAL RUNNING (2026-12-05 09:46 UTC)
+# V71 READY, AWAITING APPROVAL (2026-12-05): touch clock fix
+
+V70 RESULT:
+- User: buttons work (power, volume, and volume+ with volume- as Home,
+  which got past Hello). Touch does not.
+- Console:
+  - A52Q KEYS: pon-apid=153, gpio8-apid=197, gpio8 en=0x80 subtype=0x11
+  - SweetHIDTouch and SweetHIDButtons were opened by
+    IOHIDEventServiceUserClient
+  - The touch thread stopped at
+    `GCC branch 0x18010 halted (0x8000000a)`. That is wrap_1_s_ahb with
+    HW_CTL (bit 1) set: hardware clock gating reports CLK_OFF while
+    idle. No I2C access happened.
+  - vote 0x52008 = 0x49bc43c0 (bits 18-21 and 23 set); RCG DFS on
+    (dfs 0x21), level 0 accepted.
+- The watcher restored BOOT with full readback.
+
+Post-V70 /var:
+- capture e55163fc…
+- fsck -fy metadata only, on blocks [0, 6, 9, 23731, 1048575]:
+  directory valence 48→49, bitmap orphan/under-allocation, free count,
+  headers (force-restart leftovers) → c750f1e7…
+- plan storage-data-post-v71-v1, layout f55d75a7…
+
+V71:
+- commit 22b0f45 skips the halt check when a branch has HW_CTL (as Linux
+  does).
+- CI 47506714053 succeeded; verify OK (111 files); kernel 807e29e2…
+- BOOT cbe10763a92ffeb2e2af85a5989e223a62ac75d1ac7ecd4984aefcc5cb538545
+- research/a52q_update_var_blocks_v71.py prepare OK (5 blocks).
+
+NEXT, with approval:
+1. `a52q_update_var_blocks_v71.py install --approved-exact-var-write --approved-var-runtime`
+2. `start_full_userland_trial_v71.py --operator-ready --approved-var-runtime`
+3. Then grep `A52Q TOUCH` (rpmh votes, probe id, raw events).
+
+## V70 trial (2026-12-05 09:46 UTC)
 
 - With user approval: header written, full readback cfe84804… verified;
   BOOT 54385098… installed and read back; recovery left. Watcher PID 13092
