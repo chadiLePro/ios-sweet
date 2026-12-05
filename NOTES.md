@@ -1,4 +1,9 @@
-# V71 READY, AWAITING APPROVAL (2026-12-05): touch clock fix
+# V71 TRIAL RUNNING (2026-12-05 10:20 UTC): touch clock fix
+
+- With user approval: 5 /var blocks written, full readback c750f1e7… verified;
+  BOOT cbe10763… installed and read back; recovery left. Watcher PID 3056.
+
+## V71 preparation
 
 V70 RESULT:
 - User: buttons work (power, volume, and volume+ with volume- as Home,
