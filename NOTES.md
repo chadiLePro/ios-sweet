@@ -1,3 +1,53 @@
+# V69 READY, AWAITING PHONE-WRITE APPROVAL (2026-12-05)
+
+The approach: mark the migration done instead of denying migrator dependencies.
+
+V68 RESULT:
+- Stuck at 100% (user). The watcher died when the PC slept; I re-ran it
+  manually and stock BOOT d6bf… was restored and verified. The V68
+  console was lost.
+- Observed earlier (V68 behaviour): the locationd exec deny works
+  (OS_REASON_EXEC every ~3 s), but launchd keeps the on-demand XPC
+  message queued, so CoreLocationMigrator still waits forever. A deny
+  does not fail the caller.
+- Post-V68 /var:
+  - raw capture f010fab3… (E:/A52-iOS16-var-after-v68)
+  - fsck-repaired bf116835… (E:/A52-iOS16-storage-data-post-v68-native).
+    The repair is a bitmap under-allocation fix (1 block) plus the
+    primary and alternate headers, which I reviewed.
+
+V69 (host side done, nothing written to the phone):
+- DataMigrator reads LastSystemVersion from domain com.apple.migration.
+  On iOS that file is /var/mobile/Library/Preferences/com.apple.migration.plist,
+  which is the same mechanism that got the Redmi port to Setup.
+  V61r3 wrote the wrong file (com.apple.DataMigration.plist).
+- research/set_migration_done_v69.py edits that plist in place to
+  {DMUserDataDisposition unchanged, LastSystemVersion: 20H392}.
+  - It touches 1 data block plus the catalog logicalSize.
+  - Result image: E:/A52-iOS16-storage-data-post-v68-migration-done,
+    sha 863a4755…, fsck -fn clean.
+- Validator marker 'a52q-migration-done-v1' (commit f617817).
+  Plan storage-data-post-v69-v1, layout 8471e18b….
+- Blocks that differ from the phone capture: [0, 7, 24664, 136334, 1048575].
+  research/a52q_update_var_blocks_v69.py `prepare` OK; review JSON at
+  E:/A52-iOS16/var-blocks-v69-review.json.
+- BOOT 9cd1ad715743238fd56ee89ab2dfedf5b586dc9c1e60bbf3a588718311c94a50:
+  - same kernel 870066cc (run 47391988757), 2 GiB, V67 ADT
+  - NO a52qnomigrate
+- Candidate JSON: E:/A52-iOS16/full-userland-v69-candidate.json
+  (source f617817).
+
+NEXT, with fresh user approval and the phone in TWRP:
+1. `research/a52q_update_var_blocks_v69.py install --approved-exact-var-write --approved-var-runtime`
+2. `research/start_full_userland_trial_v69.py --operator-ready --approved-var-runtime`
+3. Afterwards: capture_var_v69 / repair_var_v69 / compare_v69 (E:).
+
+What to look for: no new datamigrator stackshots, the bar finishing, and
+SpringBoard / Setup appearing.
+If the plugins still run, DataMigrator is not reading this plist:
+re-check the CFPreferences path (for example a containerized
+/var/mobile/Library/Preferences/ByHost).
+
 # V68 TRIAL RUNNING (2026-12-04 21:27 UTC): V67 + a52qnomigrate=locationd
 
 - With user approval, the header was written at 21:26:38 UTC; readback
