@@ -1,4 +1,21 @@
-# V80 TRIAL RUNNING (2026-12-05): rdar bar fix via UIKit status bar provider override
+# V80 RESULT (2026-12-05): rdar bar FIXED (Split1080 status bar provider override)
+
+User: "the fix worked".
+- Stock BOOT restored.
+- Capture D:/A52-iOS16-var-after-v80 (7553991b...).
+- Working copy D:/A52-iOS16-storage-data-post-v80-native: fsck -fy
+  repaired it, recheck OK; see header-repair-diff.json.
+- Touch in V79/V80 not yet reported by the user.
+
+User then asked for GPU. Assessment: hardware acceleration is not
+realistic. The A52 4G GPU is an Adreno 618. iOS CoreAnimation/Metal needs
+Apple's AGX userland driver (AGXMetal + Apple GPU ISA compiler) plus the
+IOGPU kernel family and GPU firmware. A Metal driver for Adreno (kernel
+GMU/ringbuffer/IOMMU, a userland Metal implementation, and an AIR to
+Adreno shader compiler) would be a multi-year reverse-engineering project.
+Practical alternative: speed up the existing software rendering path
+(CPU frequency/governor, blit cost, refresh rate).
+
 
 User approved; /var install verified (readback cd27e182...); trial started,
 watcher pid 4344. Next: capture_var_v80 (D:), repair, compare, analyse.
