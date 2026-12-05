@@ -1,4 +1,12 @@
-# V74 READY (2026-12-05): iPhone identity, Setup skip, speed prefs; SAME KERNEL; awaiting approval
+# V74 TRIAL RUNNING (2026-12-05): iPhone identity, Setup skip, speed prefs; SAME KERNEL
+
+- With user approval: 12 /var blocks written, full readback 6172e65f…
+  verified; BOOT 53b8a5bb… installed and read back; recovery left.
+  Watcher PID 5844.
+- Next: ask the user what they saw (home screen? "iPhone"? activation?),
+  then run capture_var_v74 and read the console and a52q-touch.log.
+
+## V74 preparation
 
 User request: "fix the ipod identity and fix wifi and also try to make the
 phone a bit faster ... only fix things that doesnt need an new kernel".
