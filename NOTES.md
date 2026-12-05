@@ -1,4 +1,37 @@
-# V76 RESULT (2026-12-05): black screen, SpringBoard abort loop at 1125x2436
+# V77 READY, AWAITING USER APPROVAL (2026-12-05): native 1080x2400 again
+
+User chose "Native size, safe" (option a below). No new kernel:
+- Kernel: the V76 kernel unchanged.
+  - kernel 6301fad0... (8d1454f, run 47525744437)
+  - 30 Hz push and the covered-clear skip are kept.
+- Host commit 1a20774:
+  - Boot-arg sweetfb_native=1 (the kernel reverts display AND touch to
+    native).
+  - ADT disp0 canvas back to 1080x2400.
+  - The validator requires sweetfb_native=1 for the development UI.
+- BOOT e3ad0766bb619815b170b5a14380986e03d1a2a8b6d8ce1608aa5a549784c56a
+  - shim/out/a52q-full-userland-v77
+  - candidate E:/A52-iOS16/full-userland-v77-candidate.json
+- /var plan E:/A52-iOS16/storage-data-post-v77-v1 (prepare_post_v77_var_plan.py):
+  - Image D:/A52-iOS16-storage-data-post-v76-native/var.hfs.img
+    55e8b796..., the fsck-repaired post-V76 capture.
+  - 259 blocks: metadata, plus fsck copies of 4 overlapped extents (blocks
+    3271-3514).
+  - The touched files' contents were verified byte-identical, so
+    repair_changed_files={} and there is no marker.
+  - disabled.plist still has locationd off.
+  - Rollback: capture 36a525e3... (D:/A52-iOS16-var-after-v76/var.raw.gz).
+- Writer prepare passed: 1060864 bytes.
+- Scripts research/*_v77.py are derived from v76.
+- AFTER APPROVAL (phone in TWRP):
+  - `python research/a52q_update_var_blocks_v77.py install --approved-exact-var-write --approved-var-runtime`
+  - `python research/start_full_userland_trial_v77.py --operator-ready --approved-var-runtime`
+- Expect the V75 picture: gesture UI, the rdar status bar is back.
+  Settings > About should open (locationd off). The 30 Hz feel is new.
+- Tell the user to go straight to TWRP if something fails: a second boot of
+  a trial image always panics (var header CRC).
+
+## (previous) V76 RESULT (2026-12-05): black screen, SpringBoard abort loop at 1125x2436
 
 Observed:
 - The user saw Apple logos, then black, then the phone rebooted.
