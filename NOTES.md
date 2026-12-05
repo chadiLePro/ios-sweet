@@ -1,4 +1,31 @@
-# V77 RESULT (2026-12-05): boots to lock screen; laggy; About freezes; Home-style unlock
+# V78 IN PROGRESS (2026-12-05): IOKit busy diagnostic + CommCenter/fairplayd off
+
+- The user approved building V78 ("Yes, build V78").
+- Kernel: commit 57da345, A52PlatformExpert.cpp.
+  - At 20/45/90/180 s it logs services whose own busy count is non-zero.
+  - Lines start "A52BUSY", go to the console and
+    /private/var/a52q-dev.log, and only run with a52q_ui=1.
+  - CI dispatch run 47559259128 (filesystem=hfs); not verified yet.
+- /var: research/set_dev_prefs_v78.py (a52q-dev-prefs-v3) adds
+  com.apple.CommCenter and com.apple.fairplayd.H2 to launchd
+  disabled.plist.
+  - bluetoothd stays disabled: it serves com.apple.BTAudioHALPlugin.xpc,
+    and re-enabling a crash-respawning daemon risks queued XPC waits.
+  - Source: the repaired post-V77 image
+    D:/A52-iOS16-storage-data-post-v77-native/var.hfs.img, ebe1c1c8...
+    The repair changed blocks [0, 5, 8, 1048575].
+- BLOCKED on disk space: D: is full (20 MB free).
+  - The first run of set_dev_prefs_v78 left a partial
+    D:/A52-iOS16-storage-data-post-v77-devprefs (1.3 GB) after ENOSPC.
+  - rm is blocked by the safety check, so the user must delete it.
+  - D:/A52-iOS16-storage-data-post-v75-devprefs (4.1 GB, the V76 install
+    image, superseded) can go too.
+- TODO after that:
+  - DEV_PREFS v3 pins in tools/a52q_persistent_data.py, plus a test.
+  - prepare_post_v78_var_plan, then verify/package with the CI kernel.
+  - Writer prepare, then ask for approval.
+
+## (previous) V77 RESULT (2026-12-05): boots to lock screen; laggy; About freezes; Home-style unlock
 
 Observed:
 - User: "kinda laggy", "i can unlock using home button", About freezes,
