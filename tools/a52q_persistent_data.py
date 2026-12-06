@@ -68,9 +68,19 @@ A52Q_DEV_PREFS_V5 = {'mobile/Library/Preferences/.GlobalPreferences.plist': {
 A52Q_DEV_PREFS_V6 = {'containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist': {
     'before_sha256': 'd0d2d4d82cd8027b653dabac1f8422597f6caa2ab3260fba9a7712f853afbe65',
     'after_sha256': '7ed2351bb98869bae3c3f2e2c082de69ac11d3a6b85b0bed21104dfa98e751e2'}}
+# V85: both LaunchServices stores invalidated in place (magic bdsl->xdsl) so lsd rebuilds
+# and re-registers system app extensions once the XPC extension-point cache loads.
+A52Q_DEV_PREFS_V7 = {
+    'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/com.apple.LaunchServices-4035-v2.csstore': {
+        'before_sha256': '19cf2314c0cd8f2fedba9b96bfaf4a3ae854fa8231f5e9879a8cf54dfcf3c21e',
+        'after_sha256': '46545acea35b8a490e5aa7fe24e661d1b9615594f845edfd5330fa7aa8dbf503'},
+    'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/SystemDataOnly-com.apple.LaunchServices-4035-v2.csstore': {
+        'before_sha256': '6f2b03f8cf4bd750d64a1a251106e9648539848987a8ee2735cf34442a7e6c35',
+        'after_sha256': '51fae0051bda09003d35eba1746dfaca24b6ff7f2860c859c685813c902b721d'}}
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
              'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4,
-             'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6}
+             'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6,
+             'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
