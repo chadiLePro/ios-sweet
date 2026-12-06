@@ -1,4 +1,44 @@
-# V83 TRIAL RUNNING (2026-12-06 10:34 UTC): iPhone X 375x812 screen + /product ArtworkTraits
+# V83 RESULT (2026-12-06): FAILED, same SpringBoard bounding-path abort; cause = stale MobileGestalt cache
+
+Observed:
+- User: failed. Back in TWRP.
+- Watcher: "original BOOT restored with full readback".
+- Capture D:/A52-iOS16-var-after-v83 (8b215855..., root unchanged). The
+  first attempt died on an adb USB reset during the read-only root hash.
+  Nothing was written; the retry succeeded.
+- repair_var_v83: 7z cannot list a dirty volume, so fsck was run by hand
+  (-fn/-fy/-fn): directory count, bitmap under-allocation, free count.
+  "repaired successfully", recheck OK. Working copy
+  D:/A52-iOS16-storage-data-post-v83-native, 4d99798c...
+  (compare_v83 header_only=false).
+- 7z also shows "Headers Error" and lists only part of the volume. Logs
+  were extracted with the scratch HFS catalog reader hfsx.py (uses
+  tools/a52q_persona_reset.Catalog) into .../files2.
+- a52q-dev.log: SpringBoard SIGABRT loop, pids 402..425.
+- SpringBoard-1969-12-31-160213.0004.ips is identical to V76:
+  UIKitCore+0x306ae8 _loadBitmapForScreen:type: <- initWithScreen <-
+  UIWindow _boundingPath <- SBCoverSheet... lock screen startup.
+  modelCode iPad8,6.
+
+Cause (CONFIRMED from /var):
+- MobileGestalt cache
+  containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist
+  was REBUILT by MG at some boot after V75:
+  - sha d0d2d4d8..., 6860 bytes, cnid 51268
+  - CacheVersion back to "20H392" (the V74 edit to A52Q00 is gone)
+- Its CacheExtra ArtworkTraits (oPeik/9e8lQWMszEjbPzng) is ONLY
+  {ArtworkDeviceScaleFactor: 3.0}, with no ArtworkDeviceIdiom. It was
+  computed when there was no /product node, and MG now serves it from
+  cache, so the new /product node is never read.
+- (ProductType h9jDs... = iPhone10,3; DeviceClass = iPhone.)
+
+Next (needs the user's OK): V84 = V83 BOOT config plus a /var dev-prefs
+edit that invalidates the MG cache again. Same as V74: CacheVersion
+"20H392" -> "A52Q00", the same length, in place. Pin it as a new dev-prefs
+marker and repackage, because the var plan hash is in the ADT. No kernel
+change.
+
+## (previous) V83 TRIAL RUNNING (2026-12-06 10:34 UTC): iPhone X 375x812 screen + /product ArtworkTraits
 
 User approved. The /var install is verified (1 block, full readback
 c9b36d16...). The trial started; watcher pid 6448. The phone left recovery.
