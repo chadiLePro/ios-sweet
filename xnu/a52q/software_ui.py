@@ -141,6 +141,30 @@ def transform(name, source):
             '#else\n\t\t\t\t\trow[x] = step < 6 ? (row[x] >> 1) & 0x7f7f7f7f : 0;\n#endif')
         change('\t\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n\t\treturn;',
             '#if defined(A52Q)\n\t\tif (step<=6) (void)a52q_ui_flush();\n#endif\n\t\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n\t\treturn;')
+        # V88 speed: time every compose (swap) and push; push writes changed rows
+        # through the write-combining mapping once the A52PERF thread enables it.
+        change('AppleCLCD::compose(const uint8_t *rec)\n{\n\tIOLockLock(fShadowLock);',
+            'AppleCLCD::compose(const uint8_t *rec)\n{\n\tIOLockLock(fShadowLock);\n\tuint64_t a52t0 = mach_absolute_time();')
+        change('\t\ts->release();\n\t}\n#if defined(A52Q)\n\tIOLockUnlock(fShadowLock);\n#endif\n}',
+            '\t\ts->release();\n\t}\n#if defined(A52Q)\n\ta52q_ui_perf_compose(a52t0);\n\tIOLockUnlock(fShadowLock);\n#endif\n}')
+        change('\tbool changed = false;\n\tIOLockLock(fShadowLock);\n\tfor (uint32_t y = 0; y < fHeight; y++) {',
+            '\tbool changed = false;\n\tIOLockLock(fShadowLock);\n\tuint64_t a52t0 = mach_absolute_time();\n'
+            '\tuintptr_t a52fast = a52q_ui_push_base();\n\tunsigned a52rows = 0;\n'
+            '\tfor (uint32_t y = 0; y < fHeight; y++) {')
+        change('\t\tvolatile uint64_t *d = (volatile uint64_t *)(fPixels + (uint64_t)y * fRowBytes);\n'
+            '\t\tfor (uint32_t i = 0; i < fWidth / 2; i++) d[i] = s[i];\n',
+            '\t\tif (a52fast) {\n'
+            '\t\t\tmemcpy((void *)(a52fast + (uint64_t)y * fRowBytes), s, fWidth * 4);\n'
+            '\t\t} else {\n'
+            '\t\t\tvolatile uint64_t *d = (volatile uint64_t *)(fPixels + (uint64_t)y * fRowBytes);\n'
+            '\t\t\tfor (uint32_t i = 0; i < fWidth / 2; i++) d[i] = s[i];\n'
+            '\t\t}\n'
+            '\t\ta52rows++;\n')
+        change('\t\tchanged = true;\n\t}\n\tIOLockUnlock(fShadowLock);\n\tif (changed) {',
+            '\t\tchanged = true;\n\t}\n'
+            '\tif (a52fast && changed) __asm__ volatile("dsb sy" ::: "memory");\n'
+            '\ta52q_ui_perf_push(a52t0, a52rows);\n'
+            '\tIOLockUnlock(fShadowLock);\n\tif (changed) {')
     elif name=='SweetWatchdog.cpp':
         change('#include <sys/proc.h>', '#include <sys/proc.h>\n#if defined(A52Q)\n#include <pexpert/pexpert.h>\n#endif')
         change('IOWatchdog::start(IOService *provider)\n{',

@@ -521,6 +521,42 @@ a52q_busy_thread(void *arg __unused, wait_result_t result __unused)
     }
 }
 
+/*
+ * V88 speed experiment, staged inside one boot so a single trial compares:
+ *   stage 0 (0..90 s)    baseline (V87 behaviour)
+ *   stage 1 (90..150 s)  + RPMh BCM max vote for DDR/LLCC (a52qddr=0 skips)
+ *   stage 2 (150 s ..)   + write-combining panel push (a52qfbwc=0 skips)
+ * A52PERF lines (console + /var/a52q-dev.log) every 10 s up to 300 s.
+ */
+extern "C" int sweet_rpmh_bcm_max(void);
+extern "C" int a52q_ui_set_fast(int);
+extern "C" void a52q_ui_perf_report(unsigned, unsigned);
+static void a52q_perf_thread(void *arg, wait_result_t result);
+
+static void
+a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
+{
+    unsigned ddr = 1, wc = 1, stage = 0;
+    PE_parse_boot_argn("a52qddr", &ddr, sizeof(ddr));
+    PE_parse_boot_argn("a52qfbwc", &wc, sizeof(wc));
+    for (unsigned now = 10; now <= 300; now += 10) {
+        IOSleep(10 * 1000);
+        a52q_ui_perf_report(now, stage);
+        if (now == 90 && ddr) {
+            int err = sweet_rpmh_bcm_max();
+            IOLog("A52PERF t=%us DDR/LLCC max vote errno=%d\n", now, err);
+            a52q_devlog("A52PERF t=%us DDR/LLCC max vote errno=%d\n", now, err);
+            stage = 1;
+        }
+        if (now == 150 && wc) {
+            int fast = a52q_ui_set_fast(1);
+            IOLog("A52PERF t=%us write-combining push=%d\n", now, fast);
+            a52q_devlog("A52PERF t=%us write-combining push=%d\n", now, fast);
+            stage = 2;
+        }
+    }
+}
+
 static void
 a52q_busy_start(void)
 {
@@ -529,6 +565,11 @@ a52q_busy_start(void)
     thread_t thread;
     if (kernel_thread_start(a52q_busy_thread, NULL, &thread) != KERN_SUCCESS) {
         IOLog("A52BUSY: diagnostic thread start failed\n");
+        return;
+    }
+    thread_deallocate(thread);
+    if (kernel_thread_start(a52q_perf_thread, NULL, &thread) != KERN_SUCCESS) {
+        IOLog("A52PERF: thread start failed\n");
         return;
     }
     thread_deallocate(thread);

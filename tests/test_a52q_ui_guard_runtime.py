@@ -23,6 +23,7 @@ class UIGuardRuntimeTests(unittest.TestCase):
 #define ARM64_BOARD_CONFIG_A52Q 1
 #define kSuccess 0
 #define VM_WIMG_IO 3
+#define VM_WIMG_WCOMB 4
 #define NSEC_PER_MSEC 1000000ULL
 typedef uintptr_t vm_offset_t;
 typedef size_t vm_size_t;
@@ -37,6 +38,7 @@ static uint64_t ticks;
 static uint32_t flush_reg,diag_regs[64],flush_writes,flush_latch=1;
 static unsigned diag_maps,flush_counted;
 void a52q_fb_console_start(void){assert(frame_maps==1);++console_starts;}
+void a52q_devlog(const char *fmt,...){(void)fmt;}
 static unsigned mapping_fault;
 static uint64_t ml_vtophys(uintptr_t va){if(mapping_fault)return 0;return A52Q_UI_PHYS+va-(uintptr_t)frame;}
 static unsigned tails;

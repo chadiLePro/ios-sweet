@@ -18,6 +18,13 @@ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t, vm_size_t, unsigned int);
 static volatile uint32_t *a52ui_regs[13];
 static volatile uint32_t *a52ui_frame;
+/* V88: second (Normal non-cacheable, write-combining) mapping of the same panel
+ * memory; userland already maps this surface kIOMapWriteCombineCache (V75). */
+static uintptr_t a52ui_frame_wc;
+static uint64_t a52ui_fb_pa, a52ui_fb_len;
+static int a52ui_fast;
+static uint64_t a52perf_comp_n, a52perf_comp_ns, a52perf_comp_max;
+static uint64_t a52perf_push_n, a52perf_push_ns, a52perf_push_max, a52perf_rows;
 static int a52ui_state, a52ui_busy;
 static unsigned a52ui_frames;
 static uint64_t a52ui_nonce;
@@ -381,6 +388,7 @@ int a52q_ui_framebuffer(uint64_t *phys,uint32_t *w,uint32_t *h,uint32_t *stride)
          * uncached Device memory throughout; no WriteCombine/cache aliases. */
         reason=4;index=0xff;observed=0;
         a52ui_frame=(volatile uint32_t *)ml_io_map_unmappable(reg[0],reg[1],VM_WIMG_IO);
+        a52ui_fb_pa=reg[0];a52ui_fb_len=reg[1];
         if (!a52ui_frame) goto reject;
         reason=7;
         if (!a52ui_mapping_valid()) goto reject;
@@ -402,6 +410,68 @@ reject:
 uintptr_t a52q_ui_pixels(void)
 {
     return __atomic_load_n(&a52ui_state,__ATOMIC_ACQUIRE)==1 ? (uintptr_t)a52ui_frame : 0;
+}
+static uint64_t a52perf_ns(uint64_t t0)
+{
+    uint64_t ns=0;
+    absolutetime_to_nanoseconds(mach_absolute_time()-t0,&ns);
+    return ns;
+}
+static void a52perf_max(uint64_t *slot,uint64_t v)
+{
+    uint64_t old=__atomic_load_n(slot,__ATOMIC_RELAXED);
+    while (v>old && !__atomic_compare_exchange_n(slot,&old,v,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED)) {}
+}
+uintptr_t a52q_ui_push_base(void)
+{
+    return __atomic_load_n(&a52ui_fast,__ATOMIC_ACQUIRE) ? a52ui_frame_wc : 0;
+}
+/* Called once from the A52PERF thread; the Device mapping stays for readback. */
+int a52q_ui_set_fast(int on)
+{
+    if (!on) { __atomic_store_n(&a52ui_fast,0,__ATOMIC_RELEASE); return 0; }
+    if (!a52q_ui_pixels() || !a52ui_fb_pa || !a52ui_fb_len) return -1;
+    if (!a52ui_frame_wc)
+        a52ui_frame_wc=(uintptr_t)ml_io_map_unmappable(a52ui_fb_pa,a52ui_fb_len,VM_WIMG_WCOMB);
+    if (!a52ui_frame_wc) return -2;
+    __atomic_store_n(&a52ui_fast,1,__ATOMIC_RELEASE);
+    return 1;
+}
+void a52q_ui_perf_compose(uint64_t t0)
+{
+    uint64_t ns=a52perf_ns(t0);
+    __atomic_fetch_add(&a52perf_comp_n,1,__ATOMIC_RELAXED);
+    __atomic_fetch_add(&a52perf_comp_ns,ns,__ATOMIC_RELAXED);
+    a52perf_max(&a52perf_comp_max,ns);
+}
+void a52q_ui_perf_push(uint64_t t0,unsigned rows)
+{
+    if (!rows) return;
+    uint64_t ns=a52perf_ns(t0);
+    __atomic_fetch_add(&a52perf_push_n,1,__ATOMIC_RELAXED);
+    __atomic_fetch_add(&a52perf_push_ns,ns,__ATOMIC_RELAXED);
+    __atomic_fetch_add(&a52perf_rows,rows,__ATOMIC_RELAXED);
+    a52perf_max(&a52perf_push_max,ns);
+}
+/* One line per window: swaps (compose) and pushes with average/max cost, and
+ * push bandwidth (rows * stride / push time). Counters reset each call. */
+void a52q_ui_perf_report(unsigned seconds,unsigned stage)
+{
+    uint64_t cn=__atomic_exchange_n(&a52perf_comp_n,0,__ATOMIC_RELAXED);
+    uint64_t cns=__atomic_exchange_n(&a52perf_comp_ns,0,__ATOMIC_RELAXED);
+    uint64_t cmax=__atomic_exchange_n(&a52perf_comp_max,0,__ATOMIC_RELAXED);
+    uint64_t pn=__atomic_exchange_n(&a52perf_push_n,0,__ATOMIC_RELAXED);
+    uint64_t pns=__atomic_exchange_n(&a52perf_push_ns,0,__ATOMIC_RELAXED);
+    uint64_t pmax=__atomic_exchange_n(&a52perf_push_max,0,__ATOMIC_RELAXED);
+    uint64_t rows=__atomic_exchange_n(&a52perf_rows,0,__ATOMIC_RELAXED);
+    uint64_t mbps=pns ? (rows*(uint64_t)A52Q_UI_STRIDE*1000ull)/pns : 0;
+    char line[200];
+    snprintf(line,sizeof(line),"A52PERF t=%us stage=%u fast=%d swaps=%llu comp_us=%llu/%llu pushes=%llu push_us=%llu/%llu rows=%llu push_MBps=%llu\n",
+        seconds,stage,__atomic_load_n(&a52ui_fast,__ATOMIC_RELAXED),cn,cn?cns/cn/1000:0,cmax/1000,
+        pn,pn?pns/pn/1000:0,pmax/1000,rows,mbps);
+    printf("%s",line);
+    extern void a52q_devlog(const char *,...);
+    a52q_devlog("%s",line);
 }
 int a52q_ui_physical_allowed(uint64_t phys,uint32_t w,uint32_t h,uint32_t stride)
 {
