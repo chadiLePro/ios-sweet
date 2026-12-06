@@ -172,6 +172,20 @@ class DriverSourceTests(unittest.TestCase):
             self.assertNotIn(banned, self.text.lower().replace('usb', ''))
 
 
+    def test_bpf_for_ipconfiguration_arp(self):
+        # V86r2: IPConfiguration's Manual ARP probe needs BPF on ue0 (bpf_setif ENXIO otherwise).
+        body = re.sub(r'/\*.*?\*/', '', self.text, flags=re.S)
+        self.assertIn('#include <net/bpf.h>', body)
+        attach = body.index('bpfattach(ud.ifp, DLT_EN10MB, sizeof(struct ether_header));')
+        self.assertLess(body.index('ifnet_attach(ud.ifp, NULL)'), attach)
+        self.assertLess(attach, body.index('ifnet_set_flags(ud.ifp, IFF_UP | IFF_RUNNING'))
+        tap_in = body.index('bpf_tap_in(ud.ifp, DLT_EN10MB, m, NULL, 0);')
+        # Tapped with the Ethernet header still in the data, before it is stripped for dlil.
+        self.assertLess(tap_in, body.index('mbuf_pkthdr_adjustlen(m, -ETHER_HDR_LEN)'))
+        out = body[body.index('a52u_if_output(ifnet_t ifp, mbuf_t m)\n{'):]
+        self.assertLess(out.index('bpf_tap_out(ifp, DLT_EN10MB, m, NULL, 0);'), out.index('lck_mtx_lock(ud.lock)'))
+
+
 class OverlayWiringTests(unittest.TestCase):
     def test_apply_and_start_hook(self):
         apply = (A52Q / 'apply.py').read_text(encoding='utf-8')

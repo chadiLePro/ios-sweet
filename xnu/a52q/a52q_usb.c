@@ -52,6 +52,7 @@
 #include <netinet/in.h>
 #include <net/if_media.h>
 #include <net/dlil.h>
+#include <net/bpf.h>
 #include <sys/kern_event.h>
 #include "a52q_ncm.h"
 
@@ -682,6 +683,8 @@ a52u_deliver(void *ctx __unused, const uint8_t *frame, uint32_t len)
 		mbuf_pkthdr_setlen(m, len);
 		void *frame_header = mbuf_data(m);
 		mbuf_pkthdr_setrcvif(m, ud.ifp);
+		/* BPF sees the whole Ethernet frame: IPConfiguration's ARP probe reads it (V86r2). */
+		bpf_tap_in(ud.ifp, DLT_EN10MB, m, NULL, 0);
 		mbuf_pkthdr_setheader(m, frame_header);
 		mbuf_pkthdr_adjustlen(m, -ETHER_HDR_LEN);
 		(void)mbuf_setdata(m, (char *)mbuf_data(m) + ETHER_HDR_LEN, mbuf_len(m) - ETHER_HDR_LEN);
@@ -748,6 +751,8 @@ a52u_tx_kick_locked(void)
 static errno_t
 a52u_if_output(ifnet_t ifp, mbuf_t m)
 {
+	/* Outside ud.lock: bpf takes its own lock. */
+	bpf_tap_out(ifp, DLT_EN10MB, m, NULL, 0);
 	lck_mtx_lock(ud.lock);
 	if (ud.txq_count == UD_TXQ || !ud.configured || ud.data_alt != 1) {
 		lck_mtx_unlock(ud.lock);
@@ -868,6 +873,13 @@ a52u_if_create(void)
 		return;
 	}
 	ifnet_set_lladdr(ud.ifp, a52n_phone_mac, ETHER_ADDR_LEN);
+	/*
+	 * V86r2 unified log: IPConfiguration (Manual) probes its address through BPF and logged
+	 * "arp_client_open_fd: bpf_setif(ue0) failed: Device not configured (6)" forever, so it
+	 * never published the service and apps saw "No network route". Ethernet drivers attach
+	 * BPF themselves (IONetworkingFamily does); dlil does not tap legacy interfaces.
+	 */
+	bpfattach(ud.ifp, DLT_EN10MB, sizeof(struct ether_header));
 
 	errno_t err = proto_plumb(PF_INET, ud.ifp);
 	socket_t so = NULL;
