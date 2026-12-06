@@ -1,4 +1,110 @@
-# V84 TRIAL RUNNING (2026-12-06): V83 + MobileGestalt cache invalidation
+# V84 RESULT (2026-12-06): WORKED (iPhone X 375x812 UI). Wallpaper diagnosed: no app extensions registered
+
+## V84 result
+
+Observed:
+- User: "it worked". Back in TWRP.
+- Watcher: "original BOOT restored with full readback".
+- Capture E:/A52-iOS16-var-after-v84, 51ede5d9..., root unchanged.
+- repair_var_v84: 7z failed again on a dirty volume, so fsck was run by
+  hand: bitmap under-allocation and header. "repaired successfully",
+  recheck OK. Working copy E:/A52-iOS16-storage-data-post-v84-native.
+  - Files extracted with scratch hfsx2.py into .../files2.
+  - Full catalog listing in .../catalog-v84.txt.
+- MG cache was regenerated: CacheVersion 20H392 and ArtworkTraits
+  {ArtworkDeviceSubType: 2436, ArtworkDeviceScaleFactor: 3,
+  ArtworkDeviceIdiom: phone}. The /product node is read as designed.
+- New crash reports, all known issues:
+  - MobileSlideShow x2 and assetsd x1 (TCC)
+  - MobileSMS x2 and Preferences x2 (5 s terminate watchdog)
+  - CommCenter x2
+- No SpringBoard or PosterBoard crash. launchd.log (the V84 boot) shows
+  PosterBoard spawned and stayed up.
+
+## Wallpaper: why there is none (CONFIRMED chain, last link SUSPECTED)
+
+1. com.apple.springboard.plist SBHomeScreenWallpapers and
+   SBLockScreenWallpapers are both "none".
+2. PosterBoard's store
+   mobile/Library/Application Support/PRBPosterExtensionDataStore/59:
+   - Extensions/ is empty.
+   - The GalleryCache plist has 2 sections with 0 items.
+   So PosterBoard knows no poster providers, and can neither make nor pick
+   the default 7400.WWDC_2022 poster.
+3. The LaunchServices DB (InternalDaemon/16ABA3AE.../Library/Caches/
+   com.apple.LaunchServices-4035-v2.csstore) has the apps but almost no app
+   extensions:
+   - 0 of CollectionsPoster, EmojiPoster, PhotosPosterProvider etc.
+   - 7 of 236 framework .appex, 0 of the MobileSMS/AppStore plugins.
+   - Only the 6 ExtensionKit .appexpt points.
+   The provider bundles exist on the root, e.g.
+   WallpaperKit.framework/PlugIns/CollectionsPoster.appex, with
+   EXExtensionPointIdentifier com.apple.posterkit.provider.
+   This is system-wide: widgets, notification content, share and intents
+   extensions are missing too.
+4. installd log (installd/Library/Logs/MobileInstallation/
+   mobile_installation.log.0):
+   "MICopyExtensionCacheEntryWithPlatform: 46: Extension cache does not have
+   an entry for com.apple.widgetkit-extension". The same for
+   usernotifications.content-extension, intents-service and
+   diagnosticextensions-service.
+5. That extension-point cache is
+   /System/Library/xpc/extensions.plist on the root. It defines 150 points,
+   including com.apple.posterkit.provider and widgetkit-extension.
+   - It has a detached code signature, extensions.plist.sig.
+   - It is loaded by ExtensionFoundation
+     -[EXExtensionPointEnumerator initWithSDKDictionary:urls:config:]
+     (0x19373f038).
+   - If -[_EXDefaults enforceXPCCacheCodeSigning] is YES, it goes through
+     +[NSDictionary _EX_dictionaryWithSignedURL:error:] (0x1937353ec). For a
+     caller with com.apple.private.amfi.can-check-trust-cache (installd has
+     it), that path:
+     - runs SecStaticCodeCreateWithPath, then sets the detached signature
+     - runs CheckValidity and copies the signing info
+     - pushes the signature to the kernel ("Unable to push signature to
+       kernel")
+   - If enforcement is NO, it is a plain dictionaryWithContentsOfURL:.
+6. enforceXPCCacheCodeSigning (0x1937419e0) =
+   os_feature_enabled(ExtensionKit, enforce_xpc_cache_code_signing)
+   AND NOT (amfi_interface_query_bootarg_state & 0x86).
+   - The root's FeatureFlags/Domain/ExtensionKit.plist sets it Enabled.
+   - Our kernel has no "AMFI" policy syscall, so the bootarg query fails and
+     enforcement stays on.
+7. SUSPECTED: one step of the signed path fails on our kernel/AMFI shim
+   (trust-cache or signature push). The cache then loads empty, and installd
+   drops every legacy extension. The NSError text is private, so the
+   unified log cannot show which step.
+
+Feature-flag overrides: libsystem_featureflags reads
+/Library/Preferences/FeatureFlags/Domain/<Domain>.plist, which is
+/private/var/preferences/FeatureFlags on iOS. On our /var that directory
+exists and is EMPTY (cnid 9650).
+
+Separate finding for "missing apps": installcoordinationd tries to install
+the staged apps (Calendar, Mail, Shortcuts...) from PromiseStaging. installd
+fails with "Failed to clonefile ... Operation not supported" (POSIX 45)
+because /var is HFS+, which has no clonefile.
+
+## Wallpaper fix options (not built yet)
+
+A. /var only: add
+   /private/var/preferences/FeatureFlags/Domain/ExtensionKit.plist =
+   {enforce_xpc_cache_code_signing: {Enabled: false}}.
+   - This is Apple's own flag, so the Apple extensions.plist is read without
+     the kernel signature push.
+   - It needs a NEW host tool that inserts files and folders into the HFS+
+     catalog (a folder plus a file, 4 catalog records). Today's tools only
+     edit in place, and WSL has no hfsplus driver.
+   - The same tool is needed for staged_system_apps later.
+   - Then: lsd/installd rebuild the extension registrations at the next
+     boot. That may need the LS database invalidated, still to be checked.
+B. Kernel: answer the AMFI bootarg query, or make the signature push
+   succeed. Needs a CI kernel build; bits 0x86 may change other components
+   too.
+Recommendation: A, tested on an image copy with fsck before any phone
+write.
+
+## (previous) V84 TRIAL RUNNING (2026-12-06): V83 + MobileGestalt cache invalidation
 
 User approved. The /var install is verified (9 blocks, 36864 bytes, full
 readback 21097ec1...). The trial started; watcher pid 11600. The phone left
