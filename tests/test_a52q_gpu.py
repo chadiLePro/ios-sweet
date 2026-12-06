@@ -60,6 +60,11 @@ class GpuProbeTests(unittest.TestCase):
         self.assertIn('extern "C" int a52q_gpu_probe_start(void);', pe)
         self.assertIn('(void)a52q_gpu_probe_start();', pe)
 
+    def test_payload_option(self):
+        tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,5)", tool)
+        self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)
+
 
 if __name__ == '__main__':
     unittest.main()
