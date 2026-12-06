@@ -1,4 +1,13 @@
-# V89 KERNEL BUILDING (2026-12-06): commit 7f40ae6, CI run 47686316469 (hfs)
+# V89 KERNEL VERIFIED (2026-12-06): commit 7f40ae6, CI run 47686316469 (hfs)
+
+- verify_v89_build.py OK: run 47686316469 (A52Q_FILESYSTEM: hfs), kernel 6ec6afb1bb8a981ae158e8146b3e2ceb6b2c456aa96c1283a57d9fbe84e2651e,
+  120 overlay files; changed vs V88: bsd/dev/a52q_touch.c, iokit/Kernel/arm/A52PlatformExpert.cpp.
+- capture_var_v88 OK: E:/A52-iOS16-var-after-v88, raw /var e29effb8035a8a998d36a9b646c255420b3560edc7d9e5f70c7e52743a1248d6,
+  root 0f4bcaa7... preserved, original BOOT restored.
+- BLOCKED: repair_var_v88.py hit "No space left" on E: (python writes the 4 GiB image non-sparse). A 2.86 GB
+  partial E:/A52-iOS16-storage-data-post-v88-native/var.hfs.img remains (the rm safety check refused; user asked
+  to delete it plus old post-v68-migration-done and post-v73-devprefs). Then: rerun repair_var_v88 -> WSL fsck
+  (dt/fsck88.sh pattern with v88 paths) -> compare_v88_header_repair -> prepare_post_v89_var_plan -> package V89.
 
 V88 touch follow-up. User: screen still moved when touch stopped (so the renderer/display stayed alive).
 /var/a52q-touch.log (read-only over adb; it uses overflow extents, read via Catalog.allocated) for the
