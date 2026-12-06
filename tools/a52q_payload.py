@@ -567,6 +567,7 @@ def main():
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
     p.add_argument('--no-migrate',default='',help='V65: a52qnomigrate=<comma list>; kernel refuses to exec these images (e.g. migrationpluginwrapper)')
     p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,5),help='GPU phase 1: a52qgpu=N Adreno 618 CX probe level (0 = off, 1 read-only)')
+    p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
     p.add_argument('--qemu-dtb', type=Path, help='QEMU-generated virt DTB; makes a payload that phone packaging rejects')
@@ -742,7 +743,8 @@ def main():
                                        (' a52qscan=backboardd' if a.abort_reason else '')+
                                        (' a52qvarwrite=1' if a.writable_var_development else '')+
                                        (f' a52qnomigrate={a.no_migrate}' if a.no_migrate else '')+
-                                       (f' a52qgpu={a.gpu_probe}' if a.gpu_probe else ''))
+                                       (f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')+
+                                       (' a52qddr=0' if a.no_ddr_vote else ''))
         payload, info = mkpayload.build(str(a.kernel), str(tree_path), boot_args,
                                        ramdisk_path=str(root_path) if root_path else None)
         report = {'target': 'A52Q', 'smp_cpus': a.smp_cpus, 'boot_args': boot_args, 'status': 'bootstrap payload; physical RAM access not yet verified',

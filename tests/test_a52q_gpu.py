@@ -64,6 +64,8 @@ class GpuProbeTests(unittest.TestCase):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
         self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,5)", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)
+        self.assertIn("p.add_argument('--no-ddr-vote',action='store_true'", tool)
+        self.assertIn("(' a52qddr=0' if a.no_ddr_vote else '')", tool)
 
 
 if __name__ == '__main__':
