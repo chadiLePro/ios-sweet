@@ -1,4 +1,9 @@
-# V84 READY, AWAITING USER APPROVAL (2026-12-06): V83 + MobileGestalt cache invalidation
+# V84 TRIAL RUNNING (2026-12-06): V83 + MobileGestalt cache invalidation
+
+User approved. The /var install is verified (9 blocks, 36864 bytes, full
+readback 21097ec1...). The trial started; watcher pid 11600. The phone left
+recovery. Next: the user resets to TWRP, then run capture/repair v84 and
+check the regenerated MG cache.
 
 No new kernel: V82 kernel a8070874 (272a234, run 47576427522).
 Host: V83 db75179, plus 1e9dbcf = dev-prefs v6 (A52Q_DEV_PREFS_V6).
