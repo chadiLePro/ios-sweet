@@ -1,3 +1,78 @@
+# FIX 1 RESEARCH DONE (2026-12-06): why V76 (375x812) crashed, and a host-only fix
+
+All offline: shared cache + .symbols local symbols (D:/A52-dsc-extract, now
+also .07 and .09; scratch tools syms.py, screentypes.py, carparse.py,
+xref.py in the session scratchpad). Nothing written to the phone.
+
+CONFIRMED from code and files:
+- `-[UIScreen _screenType]` = `_UIScreenTypeForScreen` (UIKitCore
+  0x188e80260). It loops over 40 built-in types (table dumped: type 5 =
+  1125x2436 / 375x812 @3x, corner 39 = iPhone X). It matches native pixels,
+  reference points, scale, idiom (MG DeviceClassNumber), "corner radius > 0"
+  and the notch rect. No match gives -1, and then the plain rectangular
+  bounding path is used (that is our 360x800 case today).
+- The corner-shape class is used only when the type's corner radius is
+  nonzero. `_loadBitmapForScreen:type:` builds the name only from the TYPE:
+  `BoundingPathBitmap-<native>-<ref>-<scale>x`, plus "-A" for types
+  0x11..0x16 and 0x24. So V76 (type 5) asked for
+  `BoundingPathBitmap-1125x2436-375x812-3.00x`.
+- That asset EXISTS in UIKitCore BoundingPathData.bundle/Assets.car: a DATA
+  rendition (layout 1000), tagged **idiom = 1 (phone)**. Every iPhone type
+  has its data; the iPad ones have none in this iPhone X build.
+- The V76 abort is UIKitCore+0x306ae8 = "Failed to load bounding path bitmap
+  data from the asset manager". So the lookup missed an existing
+  phone-only asset.
+- CoreUI (`__getDeviceTraits_block_invoke`) takes its idiom from MobileGestalt
+  ArtworkTraits (`oPeik/9e8lQWMszEjbPzng`) -> ArtworkDeviceIdiom /
+  ArtworkDeviceSubType / ...
+- libMobileGestalt builds ArtworkTraits from **IODeviceTree:/product**:
+  - artwork-device-idiom (string)
+  - artwork-device-subtype, artwork-scale-factor (u32, 1-4 bytes)
+  - product-description, artwork-dynamic-displaymode, device-perf-memory-class,
+    graphics-featureset-class/-fallbacks, compatible-device-fallback (each
+    added only if present)
+  - Our A52 ADT has NO /product node, so ArtworkDeviceIdiom is missing,
+    CoreUI's idiom stays 0 (universal) and phone-only renditions never
+    match. **That is the V76 root cause.**
+- DeviceCornerRadius = /product display-corner-radius (8 bytes, u32 num/den).
+  If missing, MG uses a "legacy fixed value". V76 proves it was > 0 (type 5
+  was chosen), so we need no corner property.
+- NEW BUG: every crash report says modelCode **"iPad8,6"**. bsd/kern/kern_mib.c
+  has a macOS-config kludge (`XNU_TARGET_OS_OSX && __arm64__ &&
+  !ARM64_BOARD_CONFIG_SWEET`): hw.machine returns "iPad8,6" to iOS
+  processes. Patch 0059 excluded SWEET, but kern_mib.c is not in the A52
+  COMMON list, so A52Q still gets it. hw.product (MG ProductType) is
+  iPhone10,3 and is fine. Fix = add kern_mib.c to the A52 COMMON guard
+  rewrite. That is a kernel change, so it waits until a kernel rebuild is
+  needed anyway. Effect on UI: unknown (uname -m users).
+
+PLAN V83 (host only, V82 kernel a8070874 unchanged, needs approval to
+build and to trial):
+1. tools/a52q_payload.py: add a minimal /product node to the full-userland
+   ADT, with only these properties:
+   - artwork-device-idiom "phone"
+   - artwork-device-subtype 2436
+   - artwork-scale-factor 3
+   These are the public iPhone X ArtworkTraits; everything else stays
+   absent, as today.
+2. Presented display again: drop sweetfb_native=1 and set the ADT disp0
+   canvas to 1125x2436 (the V76 host settings). The kernel path is still in
+   V82. Caveat: 1125x2436 is centered on 1080x2400, so about 7.5 pt per
+   side and 6 pt top/bottom fall off the panel. Scaling instead would need
+   a kernel change, so it is deferred.
+3. Validator and tests: require the /product node, no sweetfb_native, the
+   1125 canvas.
+4. /var: a fresh plan from the post-V82 image (run compare_v82 first). No
+   file edits. The Split1080 status-bar override stays (it is the 375-pt
+   notched layout anyway).
+5. Expected (to be tested on the phone):
+   - SpringBoard boots with type 5.
+   - No bounding-path abort.
+   - Stock X layouts for keyboard, Control Center, Phone and the
+     375x812 wallpaper.
+   If SpringBoard still aborts, the user resets to TWRP and we go back to
+   V82 (no /var file changes).
+
 # V82 RESULT + AUDIT (2026-12-06): big cores at 2.35 GHz; full audit in docs/audit-v82.md
 
 V82 trial:
