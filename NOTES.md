@@ -1,4 +1,18 @@
-# V86 (2026-12-06): USB networking kernel built in CI; trial packaging pending
+# V86 (2026-12-06): USB networking kernel VERIFIED + PACKAGED; trial awaits approval
+
+- CI run 47663515758 success (hfs). verify_v86_build.py: 119 overlay files, kernel 55cd153b...
+- BOOT candidate dc09a5d6502d4e1ac82bba29d80ea10e40b1850c912e328e76b490025ecf951e
+  (shim/out/a52q-full-userland-v86, E:/A52-iOS16/full-userland-v86-candidate.json). The boot-args do not
+  set a52qusb, so the default 2 (device) applies.
+- /var: research/a52q_update_var_blocks_v86.py prepare OK (block [0], 756b1658..., backup bc79de87...).
+- Next (needs "Yes, write and start"):
+  1. `a52q_update_var_blocks_v86.py install --approved-exact-var-write --approved-var-runtime`
+  2. `start_full_userland_trial_v86.py --operator-ready --approved-var-runtime`
+  3. On the PC, watch Device Manager / Network Connections for "A52 iOS (USB NCM)". Enable ICS, then
+     run tools/a52q_usb_log.py and `ping 192.168.137.2`.
+  4. Back in TWRP: capture_var_v86.py, then check console.txt for "A52Q USB:" lines (warm/cold, PLL,
+     events).
+
 
 Plan: one kernel build for USB internet over the cable (user: "only 1-2 or 3 kernel builds").
 - Commit 0064c80: xnu/a52q/a52q_usb.c + a52q_ncm.h, included from sweet_usb.c on A52Q (apply.py).
