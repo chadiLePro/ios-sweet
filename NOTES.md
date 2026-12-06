@@ -1,4 +1,15 @@
-# V85 IN PROGRESS (2026-12-06): new kernel for wallpaper/extensions + clonefile + hw.machine; /var dev-prefs v7
+# V85 PACKAGED (2026-12-06), awaiting "Yes, write and start": BOOT 60075f96, kernel run 47649080146
+
+## Status
+- verify_v85_build OK: hfs, 116 overlay files, kernel caee6569...; diff vs the V84 kernel is exactly
+  a52q_amfi.c, both policy headers, A52PlatformExpert.cpp, vfs_syscalls.c, kern_mib.c.
+- package_v85_build OK: BOOT 60075f96292af1b60c5075bf22c099935a1bc8b9d383a3674e574dbfbb2055c8
+  (shim/out/a52q-full-userland-v85). Candidate E:/A52-iOS16/full-userland-v85-candidate.json.
+- a52q_update_var_blocks_v85.py prepare OK (6 blocks, review E:/A52-iOS16/var-blocks-v85-review.json).
+- Next, with approval: the phone in TWRP, then
+  a52q_update_var_blocks_v85.py install --approved-exact-var-write --approved-var-runtime
+  and start_full_userland_trial_v85.py --operator-ready --approved-var-runtime.
+  Nothing has been written to the phone for V85 yet.
 
 User asked: "just build an kernel but fix other bugs that need new kernel".
 
