@@ -1,4 +1,7 @@
-# V85r4 PACKAGED (2026-12-06), awaiting "Yes, write and start": BOOT d8c274eb (diagnostic: V85 kernel + original LS stores)
+# V85r4 TRIAL RUNNING (2026-12-06): BOOT d8c274eb, watcher pid 16200 (diagnostic: V85 kernel + original LS stores)
+
+- Approved ("Yes, write and start"). The 7-block /var install is verified (full readback 4bb3c44a...).
+  Temporary BOOT installed and read back, root unchanged, phone left recovery.
 
 - The user said "Yes, build V85r3". The goal is to test whether the invalidated LaunchServices stores
   (dev-prefs v7) are why the UI never drew.
