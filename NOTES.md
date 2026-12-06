@@ -1,4 +1,45 @@
-# V85r4 TRIAL RUNNING (2026-12-06): BOOT d8c274eb, watcher pid 16200 (diagnostic: V85 kernel + original LS stores)
+# V85r4 RESULT (2026-12-06): UI BACK (V85 kernel OK). Next: apps, wallpaper, USB network (planned, not started)
+
+Observed:
+- User: "good". Receipt: original BOOT restored. console: last A52OBS1 frames=11, colour non-zero
+  (V85/V85r2 had frames=2 colour=0). CONFIRMED: the V85 stall was caused by invalidating the LS stores
+  (dev-prefs v7), not by the kernel.
+- On all 3 V85-kernel boots: lsd queried the XPC extension cache ("recognized for lsd"), the signature
+  was admitted, and the clonefile fallback ran 4x per boot.
+- Capture E:/A52-iOS16-var-after-v85r4 (bc79de87..., root unchanged). The repaired copy
+  E:/A52-iOS16-storage-data-post-v85r4-native was already clean (fsck OK). catalog.txt and files/ hold
+  the installd logs, springboard plist and PosterBoard store.
+- installd logs are byte-identical to post-V84: none of the V85-kernel boots logged anything from installd.
+- PosterBoard store 59: Extensions/ still empty, GalleryCache unchanged. No wallpaper.
+
+## Apps: root cause (CONFIRMED from catalogs)
+- The root image has the 32 removable stock apps in os/private/var/staged_system_apps (Calendar, Mail,
+  Notes, Reminders, Music, Shortcuts, Maps, Weather, Contacts, Files, ... ; 510877688 bytes). They
+  are hidden under the /var mount.
+- Our /var has an EMPTY staged_system_apps directory and NO containers/Bundle directory, so installd
+  has nothing to install from and nowhere to install to. Root placeholders are in
+  /System/Library/AppPlaceholders.
+- Plan: copy the 32 apps into /var/staged_system_apps, create containers/Bundle(/Application), then let
+  the system-app migration install them.
+- Blocker: no HFS+ writer. TWRP and WSL kernels have no hfsplus, and 7z cannot write HFS. Option: a
+  Python HFSX catalog rebuild tool (read every record, add the new ones, write a fresh B-tree,
+  allocate extents, update the bitmap and header), checked with fsck.
+
+## Wallpaper
+- The LS DB lacks plugin records. A forced full rebuild (v7) never finished within about 5 min and
+  blocked SpringBoard. The trigger needs another way (find where the rebuild stalls in the post-V85
+  unified log; or let the system-app migration register apps together with their PlugIns).
+
+## USB network (user: "add wifi through usb")
+- The iOS kernel has no USB driver. Linux evidence: DWC3 at 0xa600000 (a600000.dwc3/ssusb),
+  qcom,qusb2phy-v2 and the qcom,usb-ssphy-qmp-dp-combo PHY.
+- Needs: a DWC3 device-mode driver (ABL fastboot may leave the PHY/clocks up), a CDC-NCM (or ECM)
+  function, an ifnet that iOS configd/IPConfiguration accepts, and PC-side internet sharing.
+  Multi-stage; stage 1 = a read-only register probe in a kernel trial.
+
+Disk: C: 5.7 GB, D: 3.4 GB, E: about 0.5 GB free. The HFS work needs a 4 GiB working copy, so free E: first.
+
+# (previous) V85r4 TRIAL RUNNING (2026-12-06): BOOT d8c274eb, watcher pid 16200 (diagnostic: V85 kernel + original LS stores)
 
 - Approved ("Yes, write and start"). The 7-block /var install is verified (full readback 4bb3c44a...).
   Temporary BOOT installed and read back, root unchanged, phone left recovery.
