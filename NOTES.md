@@ -1,3 +1,52 @@
+# V83 READY, AWAITING USER APPROVAL (2026-12-06): iPhone X 375x812 screen + /product ArtworkTraits
+
+No new kernel. The V82 kernel a8070874 (272a234, run 47576427522) is
+unchanged.
+
+Host commit db75179:
+- tools/a52q_payload.py product_node(): /product with artwork-device-idiom
+  "phone", artwork-device-subtype 2436 and artwork-scale-factor 3. The
+  validator requires the node exactly.
+- sweetfb_native=1 dropped; the validator now rejects it for the
+  development UI.
+- tools/a52q_ui_profile.py: disp0 canvas 1125x2436.
+- tests/test_a52q_ui_profile.py covers both. Suite: 169 tests, only the 2
+  known failures (exec_policy, persona_capability).
+
+BOOT 53bfc789128740bea637153a6e89f0afe4947785370f927fae37b59ceded91d9
+- shim/out/a52q-full-userland-v83
+- candidate E:/A52-iOS16/full-userland-v83-candidate.json (source db75179)
+- Checked in the built ADT:
+  - product: phone / 0x984 / 3
+  - disp0: 0x465 x 0x984
+  - boot-args have no sweetfb_native
+
+/var:
+- compare_v82: the fsck pass changed only the volume header (header_only
+  true). Repaired image c9b36d16....
+- prepare_post_v83_var_plan.py makes E:/A52-iOS16/storage-data-post-v83-v1
+  (layout f9967faf...), 1 block (block 0).
+- Dev-prefs v4/v5 kept; no file edits.
+- Writer prepare passed: 4096 bytes.
+- Rollback: capture 47fc1409... (D:/A52-iOS16-var-after-v82/var.raw.gz).
+
+Scripts research/*_v83.py are derived from V82 (generator gen_v83.py in
+the session scratchpad).
+
+AFTER APPROVAL (phone in TWRP):
+- `python research/a52q_update_var_blocks_v83.py install --approved-exact-var-write --approved-var-runtime`
+- `python research/start_full_userland_trial_v83.py --operator-ready --approved-var-runtime`
+
+What to check on the phone:
+- Lock screen and Home look like an iPhone X (375-pt layout; edges about
+  7 pt cropped).
+- Keyboard size and position, Control Center, the Phone app.
+- Default wallpaper.
+- Does SpringBoard boot at all? If it loops, the bounding-path theory is
+  incomplete. Go to TWRP and read the SpringBoard .ips afterwards.
+
+After the trial: capture_var_v83, repair_var_v83, compare_v83.
+
 # FIX 1 RESEARCH DONE (2026-12-06): why V76 (375x812) crashed, and a host-only fix
 
 All offline: shared cache + .symbols local symbols (D:/A52-dsc-extract, now
