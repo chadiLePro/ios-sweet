@@ -61,9 +61,16 @@ A52Q_DEV_PREFS_V4 = {'db/com.apple.xpc.launchd/disabled.plist': {
 A52Q_DEV_PREFS_V5 = {'mobile/Library/Preferences/.GlobalPreferences.plist': {
     'before_sha256': '19d42b4997a58f97e0b6ab3470b2b357ba652e9b8db2300d5b1c3dd1c3a57ec1',
     'after_sha256': '2d133a43d14d62cd76b4f2239c29daf9d48eeac6d4d6dbd8bdaf2dc124785097'}}
+# V84: MobileGestalt cache invalidated again (CacheVersion 20H392 -> A52Q00).
+# MG had rebuilt it without /product, so its cached ArtworkTraits lacked
+# ArtworkDeviceIdiom and hid the V83 /product node (SpringBoard abort in
+# UIKit _loadBitmapForScreen:type:).
+A52Q_DEV_PREFS_V6 = {'containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist': {
+    'before_sha256': 'd0d2d4d82cd8027b653dabac1f8422597f6caa2ab3260fba9a7712f853afbe65',
+    'after_sha256': '7ed2351bb98869bae3c3f2e2c082de69ac11d3a6b85b0bed21104dfa98e751e2'}}
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
              'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4,
-             'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5}
+             'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
