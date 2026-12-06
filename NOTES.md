@@ -1,4 +1,16 @@
-# V85 TRIAL RUNNING (2026-12-06): BOOT 60075f96, kernel run 47649080146, watcher pid 2564
+# V85 TRIAL DONE (2026-12-06): stock BOOT restored; /var DIRTY (not cleanly unmounted); awaiting the user's visual result
+
+## V85 observations (backup/a52q/ios-ufs-v85)
+- Receipt: "original BOOT restored with full readback". The phone is in TWRP.
+- console.txt: "A52Q xpc extension cache: measured original detached signature admitted" (1x) and
+  "A52Q clonefile: HFS data-copy fallback" 4x (1818624, 3864592, 4096, 1038272 bytes). Both new kernel paths ran.
+- /var header read from the phone (read-only): attributes 0x80000000, so the clean-unmount bit 0x100 is
+  clear (DIRTY) and the inconsistent bit 0x800 is clear. Files 3233, folders 3779, free blocks 820148.
+  The phone was reset while /var was mounted, as in every trial.
+- The user asked to boot V85 again. Not done: a second boot of a trial image has always panicked, and it
+  would need a new BOOT write and fresh approval. Next: capture_var_v85, then repair (fsck), then a new candidate.
+
+# (previous) V85 TRIAL RUNNING (2026-12-06): BOOT 60075f96, kernel run 47649080146, watcher pid 2564
 
 ## Status
 - verify_v85_build OK: hfs, 116 overlay files, kernel caee6569...; diff vs the V84 kernel is exactly
