@@ -1,3 +1,33 @@
+# V86 (2026-12-06): USB networking kernel built in CI; trial packaging pending
+
+Plan: one kernel build for USB internet over the cable (user: "only 1-2 or 3 kernel builds").
+- Commit 0064c80: xnu/a52q/a52q_usb.c + a52q_ncm.h, included from sweet_usb.c on A52Q (apply.py).
+  It ports the Redmi stack (patches 0072-0081: ping over USB worked there, see "USB networking works"
+  below) with these changes:
+  - CDC-NCM instead of ECM: IAD, NTB16, MS OS "WINNCM", VID:PID 1209:0001 bcdDevice 0x0085.
+    Windows has an in-box driver for NCM (UsbNcm) but none for ECM.
+  - Cold bring-up (GUESS that it is needed: the Redmi ran after `fastboot boot`, while the A52 boots its
+    flashed BOOT). Steps: GDSC, RCG 0x608/0x1, branch clocks, QUSB2 rails L4A 880 / L11A 1800 / L17A 3075
+    (RPMh allowlist), BCR resets, DT PHY init sequence, UTMI-as-pipe, GCTL device mode. It is skipped
+    when ABL left the controller warm.
+  - ue0 192.168.137.2/24 + default route via 192.168.137.1 (Windows ICS), set from the kernel.
+  - The kernel msgbuf goes as UDP to gw:5140; receive it with `python tools/a52q_usb_log.py`.
+  - Started from A52QInput::start; the thread waits for rootvnode + 3 s.
+  - Boot-args: a52qusb (0/1/2), a52qusbcold, a52qusbip, a52qusbgw, a52qusbroute, a52qusblog, a52qusbdelay.
+- Checks: tests/test_a52q_usb.py (native NTB round-trip, descriptors, wiring). Full suite: 178 tests,
+  only the 2 known failures. Local clang syntax check of sweet_usb.c against the V85 build tree:
+  0 errors.
+- CI: run 47663515758 (dispatch, filesystem=hfs) on 0064c80.
+  - Verify with research/verify_v86_build.py.
+  - Package with research/package_v86_build.py (V86 /var plan: E:/A52-iOS16/storage-data-post-v86-v1).
+- /var basis = the phone's current /var (post-V85r4, capture bc79de87). The native fsck pass changed
+  only the header (block 0): 756b1658... No file data changes.
+- Not yet known: whether configd/apps will use ue0 (the Redmi never got this far; configd wants an
+  IONetworkInterface). There is no DNS yet. Expected from the first trial: PC enumerates "A52 iOS
+  (USB NCM)", ping 192.168.137.2 works, live log arrives on UDP 5140.
+- Windows side: Control Panel > Network Connections. Wi-Fi > Properties > Sharing > share to the new
+  NCM "Ethernet" adapter (ICS gives it 192.168.137.1). Allow UDP 5140 inbound for the log.
+
 # V85r4 RESULT (2026-12-06): UI BACK (V85 kernel OK). Next: apps, wallpaper, USB network (planned, not started)
 
 Observed:
