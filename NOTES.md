@@ -1,4 +1,35 @@
-# V82 TRIAL RUNNING (2026-12-06): big-core (perfcl) OSM vote
+# V82 RESULT + AUDIT (2026-12-06): big cores at 2.35 GHz; full audit in docs/audit-v82.md
+
+V82 trial:
+- User: "noticeably smoother".
+- Stock BOOT restored.
+- Capture D:/A52-iOS16-var-after-v82 (47fc1409...). fsck clean; working
+  copy D:/A52-iOS16-storage-data-post-v82-native.
+- A52OSM perfcl: desired0=12, cycles100ms=234.7M, i.e. 2.35 GHz.
+  CONFIRMED at 20 s and at 180 s.
+
+The user then pasted a large brief: keyboard, Photos, Messages, Home Screen,
+Control Center, original iOS 16 wallpaper, Phone scaling, services,
+performance, polish. They asked for an audit first. The audit is in
+docs/audit-v82.md. Key findings:
+- Photos: assetsd throws "assetsd requires TCCPhotosService access"
+  (assetsd+0x162f0, photosAccessAllowedWithScope:7). tccd runs. The TCC
+  entitlement/DB path is SUSPECTED.
+- Home Screen: /var/staged_system_apps is EMPTY. The root image holds 32
+  genuine bundles there (509.6 MB): Mail, Tips, Reminders, Notes, Calendar,
+  and others. Only placeholders are installed.
+- Wallpaper: 7400.WWDC_2022 (iOS 16 default) is present in
+  /Library/Wallpaper/Collections/iOS_16~iphone, but only for 375x812,
+  393x852 and 430x932 points. The PosterBoard first-run setup trapped once.
+- Keyboard, Control Center and Phone: SUSPECTED common cause, the 360x800
+  point screen. Recommended fix: present 375x812 (V76 path); first research
+  how _loadBitmapForScreen picks the "-A" type.
+- cryptexd crashes on every launch (libimg4 secure-boot chip query); a
+  candidate to disable.
+- Most SpringBoard, locationd and backboardd reports are from old trials,
+  already fixed.
+- Next action: research the display identity (offline), as audit step 1.
+
 
 User approved; /var install verified (readback a7257a4e...); trial started,
 watcher pid 9580. Next: capture_var_v82 (D:), repair, compare, read A52OSM perfcl.
