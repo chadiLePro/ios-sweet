@@ -80,10 +80,16 @@ A52Q_DEV_PREFS_V7 = {
 # V85r3: undo v7 (diagnostic: V85 never drew the UI with invalidated stores); exact reverse pins.
 A52Q_DEV_PREFS_V8 = {k: dict(before_sha256=v['after_sha256'], after_sha256=v['before_sha256'])
                      for k, v in A52Q_DEV_PREFS_V7.items()}
+# V86r2: "USB Ethernet" network service for the kernel's ue0 (Manual 192.168.137.2/24, router
+# .1, DNS 1.1.1.1/8.8.8.8) added to the SystemConfiguration preferences (research/set_dev_prefs_v86r2.py).
+A52Q_DEV_PREFS_V9 = {'preferences/SystemConfiguration/preferences.plist': {
+        'before_sha256': '04307c5d50365e8841fdb9c43325429a5e276af8c8f647c805f64e46ffa4c46a',
+        'after_sha256': '644f14fb7d01e54079e7ac0555f1420ab959e8534fa1e9c03c01e3668aa4d658'}}
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
              'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4,
              'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6,
-             'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8}
+             'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8,
+             'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
