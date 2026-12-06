@@ -1,3 +1,29 @@
+# V89 KERNEL BUILDING (2026-12-06): commit 7f40ae6, CI run 47686316469 (hfs)
+
+V88 touch follow-up. User: screen still moved when touch stopped (so the renderer/display stayed alive).
+/var/a52q-touch.log (read-only over adb; it uses overflow extents, read via Catalog.allocated) for the
+V88 boot, observed:
+- polls 3000..60000 (the 20-beat cap, roughly 10-11 min after touch start at 45 s): read-errors=0,
+  irq-pin=1 at every beat, the thread never stopped.
+- events 4 -> 260 -> 329 (to ~2.5 min), flat 329 until polls 45000, then 478, 558 (polls 48000/51000,
+  about 9-10 min after boot), then flat to the last beat. So the chip delivered touches until about
+  10 min, then I2C reads still succeeded but the FIFO stayed empty and tsp_int stayed high.
+- Guess (unproven): the FTS controller stopped scanning/reporting (internal reset or mode change), OR
+  the user stopped touching after iOS ignored input. V89 separates the two.
+
+V89 changes (xnu/a52q only; tests: 189, only the 2 known failures):
+- a52q_touch.c: every 30 s (uptime-based, up to 240 beats) "A52Q TOUCH: alive t=.. events status
+  hid=down/up read-errors irq-pin probes echoes reinits". When no finger is down it sends scan-on
+  A0 00 01; the chip echoes "43 01 a0 ..." (seen at init). No echo by the next 30 s check -> rerun
+  a52t_fts_init (system reset + types + clear + scan + irq-on; no flash/calibration). Status events
+  are logged separately (first 80) with the uptime. Touch log buffer 32 -> 64 KiB.
+  Risk: if the chip does not echo a repeated scan-on, it re-inits every ~60 s while idle (~1 s each,
+  visible as echoes=0 and reinits climbing).
+- A52PlatformExpert.cpp perf thread: DDR/LLCC vote from t=20 s, retried every 5 s only on EBUSY
+  (max 20); WC push as soon as a52q_ui_set_fast succeeds (give up at 120 s); A52PERF every 30 s to 1 h.
+Next: verify run 47686316469 (filesystem hfs), package V89 against the post-V88 /var. Capture of
+post-V88 /var still needs E: > 4.13 GiB free. Trial needs a fresh "Yes, write and start".
+
 # V88 RESULT (2026-12-06): BCM vote OK, WC push ~2x faster; touch reported dead after ~10 min (cause open)
 
 Trial: boot ~09:58 local (OTAUpdate/SiriSearchFeedback .ips 09:58:4x), watcher restored stock BOOT
