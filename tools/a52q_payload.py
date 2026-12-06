@@ -190,7 +190,19 @@ def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None
         result.props.extend([('target-type', 0, cstr('D22')), ('target-sub-type', 0, cstr('D22AP')),
                              ('manufacturer', 0, cstr('Apple Inc.'))])
         result.children.append(buttons_node())
+        result.children.append(product_node())
     return result
+
+
+def product_node():
+    # V83: MobileGestalt builds ArtworkTraits (CoreUI's device idiom/subtype)
+    # from IODeviceTree:/product. Without it CoreUI's idiom stays universal,
+    # so phone-only catalog renditions never match: V76 aborted in UIKit
+    # _loadBitmapForScreen:type: because BoundingPathBitmap-1125x2436-375x812
+    # (idiom phone) was not found. Only the three iPhone X artwork values;
+    # every other /product property stays absent, as before.
+    return node('product', [('artwork-device-idiom', cstr('phone')),
+                            ('artwork-device-subtype', u32(2436)), ('artwork-scale-factor', u32(3))])
 
 
 def buttons_node():
@@ -356,10 +368,11 @@ def validate_payload(data, manifest):
     if text_flags!=([b'a52q_text_console=1'] if ui and ui.get('text_console') is True else []):
         raise ValueError('bitmap console flag/profile mismatch')
     ui_flags=[v for v in command if v.startswith((b'a52q_ui=',b'a52q_dev_keybag='))]
-    # V77: the development UI presents the native panel size (display and touch).
+    # V83: the development UI presents 1125x2436 (iPhone X) again, so the
+    # V77 native-size flag must be absent.
     native_flags=[v for v in command if v.startswith(b'sweetfb_native=')]
-    if native_flags!=([b'sweetfb_native=1'] if ui else []):
-        raise ValueError('development UI requires sweetfb_native=1 (native 1080x2400)')
+    if native_flags:
+        raise ValueError('development UI presents 1125x2436: sweetfb_native must be absent')
     ui_nodes=[n for n in tree.children if n.name=='a52q-ui-bridge']
     if ui:
         from a52q_ui_profile import adt_node as ui_node, display_node
@@ -383,6 +396,9 @@ def validate_payload(data, manifest):
         buttons=[n for n in tree.children if n.name=='buttons']
         if len(buttons)!=1 or adt.serialize(buttons[0])!=adt.serialize(buttons_node()):
             raise ValueError('development UI requires the gesture /buttons node')
+        products=[n for n in tree.children if n.name=='product']
+        if len(products)!=1 or adt.serialize(products[0])!=adt.serialize(product_node()):
+            raise ValueError('development UI requires the iPhone X /product artwork node')
     elif ui_flags or ui_nodes:
         raise ValueError('undeclared development UI flags or profile')
     var_nodes=[n for n in tree.children if n.name=='a52q-ufs-var']
@@ -720,7 +736,7 @@ def main():
                                        (' unentitled_ios_sim_launch=1' if a.ios_exec_development else '') +
                                        (' ignition_level=1' if a.ios_ignition_level is not None else '') +
                                        (' cs_debug=2' if a.ios_codesign_debug else '') +
-                                       (' a52q_dev_keybag=1 a52q_ui=1 sweetfb_native=1' if ui_profile else '')+
+                                       (' a52q_dev_keybag=1 a52q_ui=1' if ui_profile else '')+
                                        (' a52q_text_console=1' if a.text_console else '')+
                                        (' a52qscan=backboardd' if a.abort_reason else '')+
                                        (' a52qvarwrite=1' if a.writable_var_development else '')+

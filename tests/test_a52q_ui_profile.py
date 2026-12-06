@@ -38,9 +38,9 @@ class UIProfileTests(unittest.TestCase):
         next(n for n in tree.children if n.name=='arm-io').children.append(ui.display_node())
         defaults=next(n for n in tree.children if n.name=='defaults')
         defaults.props.append(('no-effaceable-storage',0,struct.pack('<I',1)))
-        from a52q_payload import buttons_node
+        from a52q_payload import buttons_node, product_node
         buttons=buttons_node()
-        cmd=b'rd=a52ios0 unentitled_ios_sim_launch=1 a52q_dev_keybag=1 a52q_ui=1 sweetfb_native=1'
+        cmd=b'rd=a52ios0 unentitled_ios_sim_launch=1 a52q_dev_keybag=1 a52q_ui=1'
         data[0x48:0x2a8]=cmd+bytes(608-len(cmd))
         manifest.update(environment='SM-A525F/DS hardware candidate',ufs_selftest=base.ufs,
             ufs_ios_root=base.config,kernel_sha256='b'*64,ios_exec_development=True,
@@ -49,7 +49,12 @@ class UIProfileTests(unittest.TestCase):
             b=adt.serialize(tree);data[off:]=b;struct.pack_into('<Q',data,0x28,len(b))
             manifest['payload_sha256']=hashlib.sha256(data).hexdigest();validate_payload(data,manifest)
         with self.assertRaisesRegex(ValueError,'gesture /buttons'):check()
-        tree.children.append(buttons);check()
+        tree.children.append(buttons)
+        with self.assertRaisesRegex(ValueError,'/product artwork'):check()
+        tree.children.append(product_node());check()
+        native=cmd+b' sweetfb_native=1';data[0x48:0x2a8]=native+bytes(608-len(native))
+        with self.assertRaisesRegex(ValueError,'sweetfb_native must be absent'):check()
+        data[0x48:0x2a8]=cmd+bytes(608-len(cmd));check()
         cfg['abort_reason']=True
         with self.assertRaisesRegex(ValueError,'abort-reason'):check()
         oldcmd=cmd;cmd+=b' a52qscan=backboardd'
