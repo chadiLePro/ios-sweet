@@ -1,3 +1,19 @@
+# V88 PACKAGED (2026-12-06): BOOT e39fbb88, /var 3 blocks; trial awaits approval
+
+- User approved moving old kernel builds: 18 runs (before 47649080146) were copied to
+  E:/A52-iOS16-archive-builds with per-file SHA verified, then removed from C:/Users/RyZe/A52-iOS16/builds.
+  Free space: C: 2.6 GB, E: about 4 GB. NOTE: capture_var needs E: > 4 GiB + 128 MiB; free E: before the
+  post-trial capture if needed.
+- package_v88_build.py (run 47679268264, kernel 1df88e36...): BOOT candidate
+  e39fbb88f5686cc8ec03731e8252b785890909c9627633046c43d50f7c1ba52e (shim/out/a52q-full-userland-v88,
+  E:/A52-iOS16/full-userland-v88-candidate.json, source 9f4c15e).
+- a52q_update_var_blocks_v88.py prepare OK: data 4aaf60b3..., backup 6cafdd16..., blocks [0, 24559, 1048575].
+- Next (needs "Yes, write and start"):
+  1. `a52q_update_var_blocks_v88.py install --approved-exact-var-write --approved-var-runtime`
+  2. `start_full_userland_trial_v88.py --operator-ready --approved-var-runtime`
+  The user keeps swiping and opening apps for about 5 minutes. Then TWRP: capture_var_v88, read the A52PERF
+  and "A52 BCM" lines in the console and /var/a52q-dev.log.
+
 # V88 (2026-12-06): speed experiment kernel VERIFIED; packaging blocked by C: full (66 MB free)
 
 User: "try everything to add gpu and make it very fast".
