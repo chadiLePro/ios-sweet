@@ -86,7 +86,7 @@ class RuntimeVarTests(unittest.TestCase):
         pins={'mobile/Library/Preferences/com.apple.purplebuddy.plist':a,'db/com.apple.xpc.launchd/disabled.plist':b}
         saved=dict(data.DEV_PREFS)
         try:
-            for marker in ('a52q-dev-prefs-v1','a52q-dev-prefs-v2','a52q-dev-prefs-v3','a52q-dev-prefs-v4','a52q-dev-prefs-v5','a52q-dev-prefs-v6','a52q-dev-prefs-v7'):
+            for marker in ('a52q-dev-prefs-v1','a52q-dev-prefs-v2','a52q-dev-prefs-v3','a52q-dev-prefs-v4','a52q-dev-prefs-v5','a52q-dev-prefs-v6','a52q-dev-prefs-v7','a52q-dev-prefs-v8'):
                 snap=dict(self.snapshot,development_migration_skip=marker,repair_changed_files=dict(pins))
                 data.DEV_PREFS[marker]={}
                 with self.assertRaises(ValueError):data.validate_runtime_snapshot(snap,'a'*64)  # unpinned: refused
@@ -112,3 +112,7 @@ class RuntimeVarTests(unittest.TestCase):
         self.assertEqual(set(data.A52Q_DEV_PREFS_V6),{'containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist'})
         self.assertEqual(set(data.A52Q_DEV_PREFS_V7),{'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/com.apple.LaunchServices-4035-v2.csstore',
                                                       'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/SystemDataOnly-com.apple.LaunchServices-4035-v2.csstore'})
+        for k,v in data.A52Q_DEV_PREFS_V8.items():
+            self.assertEqual((v['before_sha256'],v['after_sha256']),
+                             (data.A52Q_DEV_PREFS_V7[k]['after_sha256'],data.A52Q_DEV_PREFS_V7[k]['before_sha256']))
+        self.assertEqual(set(data.A52Q_DEV_PREFS_V8),set(data.A52Q_DEV_PREFS_V7))

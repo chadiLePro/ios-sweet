@@ -77,10 +77,13 @@ A52Q_DEV_PREFS_V7 = {
     'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/SystemDataOnly-com.apple.LaunchServices-4035-v2.csstore': {
         'before_sha256': '6f2b03f8cf4bd750d64a1a251106e9648539848987a8ee2735cf34442a7e6c35',
         'after_sha256': '51fae0051bda09003d35eba1746dfaca24b6ff7f2860c859c685813c902b721d'}}
+# V85r3: undo v7 (diagnostic: V85 never drew the UI with invalidated stores); exact reverse pins.
+A52Q_DEV_PREFS_V8 = {k: dict(before_sha256=v['after_sha256'], after_sha256=v['before_sha256'])
+                     for k, v in A52Q_DEV_PREFS_V7.items()}
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
              'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4,
              'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6,
-             'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7}
+             'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
