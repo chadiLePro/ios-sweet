@@ -1,3 +1,12 @@
+# V87 RESULT (2026-12-06): INTERNET FOR iOS APPS OVER USB WORKS (user: "WIFI WORKSSSS")
+
+- User report during the V87 trial: the phone has internet over the USB cable (PC ICS: Wi-Fi shared to
+  Ethernet 3). This is user-reported; logs not yet read.
+- The working pieces: V87 kernel (1bfcb0f, run 47672584533) with USB CDC-NCM ue0 + BPF, plus /var dev-prefs v9
+  (preferences.plist service 5A52A52A-... for ue0: Manual 192.168.137.2/24, router .1, DNS 1.1.1.1/8.8.8.8).
+- Next: back in TWRP, confirm the BOOT restore, run capture_var_v87.py/repair, and read the unified log
+  (IPConfiguration MANUAL ue0, nw_path satisfied). Later work: apps (staged_system_apps) and wallpaper.
+
 # V87 TRIAL RUNNING (2026-12-06): /var 386 blocks written (full readback f5c83348 verified), BOOT 13ca288f installed, watcher started
 
 - User approved "Yes, write and start". Receipts: backup/a52q/ios-var-header-update-v87/receipt.json and
