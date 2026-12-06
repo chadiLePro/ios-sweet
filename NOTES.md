@@ -1,7 +1,7 @@
-# V82 PACKAGED (2026-12-06): big-core (perfcl) OSM vote. AWAITING APPROVAL
+# V82 TRIAL RUNNING (2026-12-06): big-core (perfcl) OSM vote
 
-Next action: ask the user "Yes, write and start" for V82. Nothing has been
-written to the phone for V82 yet.
+User approved; /var install verified (readback a7257a4e...); trial started,
+watcher pid 9580. Next: capture_var_v82 (D:), repair, compare, read A52OSM perfcl.
 
 - Kernel 272a234, CI run 47576427522 (hfs, success). The gh watch exit 4
   was only the watcher.
