@@ -1,3 +1,30 @@
+# V82 PACKAGED (2026-12-06): big-core (perfcl) OSM vote. AWAITING APPROVAL
+
+Next action: ask the user "Yes, write and start" for V82. Nothing has been
+written to the phone for V82 yet.
+
+- Kernel 272a234, CI run 47576427522 (hfs, success). The gh watch exit 4
+  was only the watcher.
+  - verify_v82 OK: 115 files, kernel a8070874...
+  - Change: a52q_osm_start votes perfcl (d == 2) even when ENABLE bit 0 is
+    clear. Boot-arg a52qosmbig=0 restores the V81 behaviour.
+- Expect: A52OSM t=20s perfcl desired0=12 and cycles100ms of about 232M if
+  OSM honours the vote. If it stays at about 66M, perfcl OSM is really
+  off (possible next step: work out the enable/sequence).
+- /var: plain post-V81 metadata repair, a7257a4e... (keeps dev-prefs
+  v4/v5).
+  - Plan: E:/A52-iOS16/storage-data-post-v82-v1, 5 blocks
+    [0, 5, 8, 9, 1048575].
+  - prepare_post_v82_var_plan.py checks that only META blocks changed, so
+    there is no raw decompress.
+- BOOT 4522343e...; candidate E:/A52-iOS16/full-userland-v82-candidate.json.
+  Writer prepare OK.
+- Free space after the user's cleanup: D: 15 GB, E: 20 GB.
+- Trial commands (after approval, phone in TWRP):
+  1. research/a52q_update_var_blocks_v82.py install --approved-exact-var-write --approved-var-runtime
+  2. research/start_full_userland_trial_v82.py --operator-ready --approved-var-runtime
+- After the trial: capture_var_v82 / repair_var_v82 / compare_v82 (D:).
+
 # V81 RESULT (2026-12-05): "very smooth, everything works"; OSM vote verified
 
 User: "its very smooth everythung works". They then asked for a GPU via
