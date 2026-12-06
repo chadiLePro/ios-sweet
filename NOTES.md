@@ -1,4 +1,58 @@
-# V84 RESULT (2026-12-06): WORKED (iPhone X 375x812 UI). Wallpaper diagnosed: no app extensions registered
+# V85 IN PROGRESS (2026-12-06): new kernel for wallpaper/extensions + clonefile + hw.machine; /var dev-prefs v7
+
+User asked: "just build an kernel but fix other bugs that need new kernel".
+
+## Kernel (commit c238af4, CI run 47649080146, -f filesystem=hfs)
+Ignore run 47649080799 (duplicate dispatch).
+1. XPC extension-point cache (wallpaper root cause, see V84 section below):
+   - New pin xnu/a52q/ios16-20H392-xpc-extensions-cache-pin.json for
+     /System/Library/xpc/extensions.plist (104731 B) + .sig (1852 B).
+     cdhashes ca206699... (SHA1 CD) and d7b2a44a... (SHA256 CD), page hashes
+     all match.
+   - AMFI selector 6 query now also answers these 2 cdhashes, only for a
+     catalog-verified platform client with
+     com.apple.private.amfi.can-check-trust-cache (installd), and only when
+     both files on the read-only root measure exactly.
+   - The detached signature is admitted like the launchd.plist one: no
+     platform status, no entitlements.
+2. clonefile(2) on HFS: VNOP_CLONEFILE ENOTSUP for a regular file falls back
+   to create + 64 KiB data copy (xnu/a52q/hfs_clone_copy.py, A52Q only).
+   Fixes installd "clonefile failed ... (45)" when staging system apps.
+3. hw.machine: bsd/kern/kern_mib.c is now in COMMON, so the macOS "iPad8,6"
+   kludge is guarded off for A52Q. hw.machine comes from the ADT (iPhone10,3).
+Tests: tests/test_a52q_v85_kernel.py. Full suite: 174 tests, only the 2 known
+failures (exec_policy, persona_capability).
+
+## /var (commit ad78570, a52q-dev-prefs-v7)
+- research/set_dev_prefs_v85.py flips the CSStore magic bdsl->xdsl in both
+  LaunchServices-4035-v2 csstores, so lsd rebuilds them and re-registers
+  every app and its PlugIns. This is needed because system app migration is
+  already recorded as done.
+- Source E:/A52-iOS16-storage-data-post-v84-native/var.hfs.img (6b2db8a0...,
+  fsck repaired). Output E:/A52-iOS16-storage-data-post-v84-devprefs-v7
+  (918c1525...). fsck -fn OK.
+- Plan E:/A52-iOS16/storage-data-post-v85-v1. Changed blocks vs the post-V84
+  capture: [0, 5, 11, 153495, 163713, 1048575].
+- Scripts: research/*_v85.py (verify, package, update_var_blocks,
+  start/watch/device_test, capture/repair/compare).
+  BOOT_SHA_PENDING and HOST_SOURCE_PENDING are filled after packaging.
+
+## Disk
+E: has 3.7 GB free. capture_var_v85 needs more than 4.1 GiB, so free some
+old post-v6x/v7x working images (they can be rebuilt from their var-after
+gzip captures) before capturing after the trial.
+
+## Expected after the V85 trial (SUSPECTED until tested)
+- Console: "A52Q xpc extension cache:" lines and "measured original detached
+  signature admitted".
+- installd no longer logs "Extension cache does not have an entry".
+- The LS DB is rebuilt with posterkit/widgetkit extensions.
+- PosterBoard Extensions/ is populated and the wallpaper is set
+  (7400.WWDC_2022).
+- Staged apps install, with "A52Q clonefile: HFS data-copy fallback".
+- Crash reports show iPhone10,3.
+
+# (previous) V84 RESULT (2026-12-06): WORKED (iPhone X 375x812 UI). Wallpaper diagnosed: no app extensions registered
 
 ## V84 result
 
