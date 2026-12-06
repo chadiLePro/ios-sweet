@@ -1,4 +1,4 @@
-# V85 PACKAGED (2026-12-06), awaiting "Yes, write and start": BOOT 60075f96, kernel run 47649080146
+# V85 TRIAL RUNNING (2026-12-06): BOOT 60075f96, kernel run 47649080146, watcher pid 2564
 
 ## Status
 - verify_v85_build OK: hfs, 116 overlay files, kernel caee6569...; diff vs the V84 kernel is exactly
@@ -9,7 +9,11 @@
 - Next, with approval: the phone in TWRP, then
   a52q_update_var_blocks_v85.py install --approved-exact-var-write --approved-var-runtime
   and start_full_userland_trial_v85.py --operator-ready --approved-var-runtime.
-  Nothing has been written to the phone for V85 yet.
+- Approved ("Yes, write and start"). The /var 6-block install is verified (full readback 918c1525...).
+  The trial started: temporary BOOT installed and read back, root unchanged, phone left recovery.
+  The restore watcher (pid 2564) puts the stock BOOT back when the phone returns to TWRP.
+  After the trial run capture_var_v85, repair_var_v85, compare_v85_header_repair
+  (E: had 16 GB free).
 
 User asked: "just build an kernel but fix other bugs that need new kernel".
 
