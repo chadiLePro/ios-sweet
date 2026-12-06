@@ -1,3 +1,38 @@
+# V88 RESULT (2026-12-06): BCM vote OK, WC push ~2x faster; touch reported dead after ~10 min (cause open)
+
+Trial: boot ~09:58 local (OTAUpdate/SiriSearchFeedback .ips 09:58:4x), watcher restored stock BOOT
+(receipt original_boot_restored true). Phone now in TWRP. /var NOT captured yet (E: ~4 GB free < 4.13 GiB);
+read read-only over adb instead: /var/a52q-dev.log (201804 B) and mobile/Library/Logs/CrashReporter.
+
+Observed (A52PERF, dev log; console identical up to ~180 s where ramoops ends):
+- "A52 BCM: DDR/LLCC max vote complete (errno=0)": MC0 0x50000, SH0 0x5003c, ACV 0x5000c,
+  cmd-status 0x10101 x3. No hang, no RPMh quarantine.
+- stage 0 (baseline): comp_us 8637/16977, push 50826 us for 2400 rows (~203 MB/s, Device mapping).
+- stage 1 (DDR max, t=90 s): comp 3.2-7 ms avg (about 2x better); push unchanged (~51 ms full frame).
+- stage 2 (WC alias, t=150 s): push 26-31 ms for full-ish frames (about 2x better); comp ~3.5 ms.
+- Swap counts are low (0-22 per 10 s); t=180..300 s all swaps=0 (nothing rendered; unknown whether the
+  user was touching then).
+- Guess: the remaining push cost is the full-frame memcmp vs fPrev + fPrev copy, not the panel write.
+
+Touch ("after 10 mins touch crashed", user):
+- Console: last touch lines ~t=180 s are healthy ("alive polls=9000 events=260 read-errors=0 irq-pin=1",
+  then touch down/up). Kernel touch logs go only to console/ramoops (not a52q-dev.log), so nothing after
+  ~180 s is visible. NOTE: the "alive" heartbeat is capped at 20 beats (~10 min) by design; its absence
+  later would not mean touch died.
+- CrashReporter today: NO SpringBoard, backboardd or watchdog report. Late reports: PosterBoard
+  EXC_BREAKPOINT 10:05:18, assetsd abort() x7 10:08:01-10:11:30, mediaserverd 10:02:14,
+  SiriSearchFeedback 10:07/10:13. mediaserverd (SIGSEGV) and CommCenter crash loops run all the time
+  (91 / 67 crashes after t=150 s in the dev log), same as V87.
+- assetsd abort at ~10:08 matches "~10 min" in time; unverified whether related (Photos/wallpaper?).
+- Earlier history: V64 "userland goes quiet about 10 min after boot" (fixed/explained by RAM 255 MB in
+  V65m -> V66 2 GiB). Not shown to be the same now.
+
+Next:
+- Ask the user what exactly stopped: did the screen still change (clock), did buttons/home still work.
+- V89 idea: DDR vote + WC push from boot (no staging); write touch heartbeat + HID delivery counters and
+  A52PERF every 30 s, uncapped, into a52q-dev.log so a late touch failure is visible; consider
+  disabling the mediaserverd/CommCenter respawn loops (CPU/memory churn).
+
 # V88 TRIAL RUNNING (2026-12-06): /var 3 blocks written (readback 4aaf60b3 verified), BOOT e39fbb88 installed, watcher started
 
 - User approved "Yes, write and start". Receipts: backup/a52q/ios-var-header-update-v88/receipt.json and
