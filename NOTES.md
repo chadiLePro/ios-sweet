@@ -1,4 +1,9 @@
-# V83 READY, AWAITING USER APPROVAL (2026-12-06): iPhone X 375x812 screen + /product ArtworkTraits
+# V83 TRIAL RUNNING (2026-12-06 10:34 UTC): iPhone X 375x812 screen + /product ArtworkTraits
+
+User approved. The /var install is verified (1 block, full readback
+c9b36d16...). The trial started; watcher pid 6448. The phone left recovery.
+Next: the user resets to TWRP, then run capture_var_v83, repair_var_v83 and
+compare_v83, and read the SpringBoard .ips files and a52q-dev.log.
 
 No new kernel. The V82 kernel a8070874 (272a234, run 47576427522) is
 unchanged.
