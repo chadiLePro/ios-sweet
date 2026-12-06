@@ -1,3 +1,18 @@
+# GPU INVESTIGATION (2026-12-06): docs/A52Q-GPU.md; genuine Adreno 618 acceleration IS feasible
+
+- User asked for real Adreno 618 acceleration (not CPU tricks). Correction: earlier sessions (V80/V81/V88)
+  said the Adreno cannot run iOS's renderer. Wrong as stated: ios-flame (Pixel 4, A640, MIT, same iOS 16.7.16
+  iPhone X userland, ios-sweet fork) renders backboardd/SpringBoard/apps with Metal via metal2vulkan + Mesa
+  Turnip on its own XNU A6xx kernel driver. Only Apple's AGX driver stack is unusable; it gets replaced.
+- A52 facts (LineageOS sm7125 f6bbda4): A618 chip id 0x06010800, regs 0x05000000, GMU 0x0506a000
+  (a618_gmu.bin), SQE a630_sqe.fw, zap a615_zap PAS 13 region 0x93b15000, GPUCC 0x05090000, GPU SMMU
+  0x05040000 (SID 0 user, 4/5 GMU), IRQ 300, GMEM 512K.
+- Phone (read-only, TWRP): a615_zap.mdt/.b00-.b02 present on /firmware (sda22). GMU/SQE on /vendor: not
+  checked yet (not mounted).
+- Reference patches downloaded to research/gpu-ref (flame-0095 A640 core, flame-0115 v2 Turnip client).
+- Plan: phases 0-9 in docs/A52Q-GPU.md, each behind boot-arg a52qgpu=N (default off), on branch gpu/a618.
+  Phase 1 (CX power probe) is the next step and needs a kernel build: approval asked.
+
 # V89 KERNEL VERIFIED (2026-12-06): commit 7f40ae6, CI run 47686316469 (hfs)
 
 - verify_v89_build.py OK: run 47686316469 (A52Q_FILESYSTEM: hfs), kernel 6ec6afb1bb8a981ae158e8146b3e2ceb6b2c456aa96c1283a57d9fbe84e2651e,
