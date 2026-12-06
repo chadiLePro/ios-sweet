@@ -1,3 +1,42 @@
+# V84 READY, AWAITING USER APPROVAL (2026-12-06): V83 + MobileGestalt cache invalidation
+
+No new kernel: V82 kernel a8070874 (272a234, run 47576427522).
+Host: V83 db75179, plus 1e9dbcf = dev-prefs v6 (A52Q_DEV_PREFS_V6).
+
+/var:
+- research/set_dev_prefs_v84.py on a copy of the post-V83 fsck-repaired
+  image (4d99798c...). Output: E:/A52-iOS16-storage-data-post-v83-devprefs
+  (D: only had 3.9 GB free), 21097ec1....
+- The edit: MG cache CacheVersion 20H392 -> A52Q00, in place.
+  - plist d0d2d4d8... -> 7ed2351b..., 6860 -> 6847 bytes
+  - data blocks 145212-145213, catalog block 23653
+- fsck -fn OK.
+- prepare_post_v84_var_plan.py makes E:/A52-iOS16/storage-data-post-v84-v1
+  (layout 2c6651e8...).
+- 9 blocks vs the post-V83 capture: 0, 5, 11, 12, 23653, 24559, 145212,
+  145213, 1048575.
+- Writer prepare passed: 36864 bytes.
+- Rollback: capture 8b215855... (D:/A52-iOS16-var-after-v83/var.raw.gz).
+- Not cleaned up: E:/A52-iOS16-storage-data-post-v83-native-meta (2 small
+  copied files, unused).
+
+BOOT f807ef4651cd9e4e09c447d2842a446ff53f3b5697cc3abe94fb98a112fbb3ff
+- shim/out/a52q-full-userland-v84
+- candidate E:/A52-iOS16/full-userland-v84-candidate.json (source 1e9dbcf)
+- Same /product node and 1125x2436 canvas as V83; no sweetfb_native.
+
+Scripts research/*_v84.py, derived from V83.
+
+AFTER APPROVAL (phone in TWRP):
+- `python research/a52q_update_var_blocks_v84.py install --approved-exact-var-write --approved-var-runtime`
+- `python research/start_full_userland_trial_v84.py --operator-ready --approved-var-runtime`
+
+After the trial:
+- capture_var_v84 and repair_var_v84. If 7z fails, run fsck by hand, then
+  extract with scratch hfsx.py.
+- Check the regenerated MG cache: CacheExtra ArtworkTraits should now have
+  ArtworkDeviceIdiom "phone" and SubType 2436.
+
 # V83 RESULT (2026-12-06): FAILED, same SpringBoard bounding-path abort; cause = stale MobileGestalt cache
 
 Observed:
