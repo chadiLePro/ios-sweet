@@ -71,6 +71,7 @@ IOReturn A52HIDDigitizer::newUserClient(task_t task, void *securityID, UInt32 ty
  */
 extern "C" void a52q_keys_init(void);
 extern "C" void a52q_touch_init(void);
+extern "C" void a52q_usb_init(void);
 
 class A52QInput : public IOService {
     OSDeclareDefaultStructors(A52QInput);
@@ -85,5 +86,7 @@ bool A52QInput::start(IOService *provider)
     IOLog("A52Q INPUT: starting keys and touch\n");
     a52q_keys_init();
     a52q_touch_init();
+    /* V86: USB NCM network; its thread waits for the root mount. */
+    a52q_usb_init();
     return true;
 }

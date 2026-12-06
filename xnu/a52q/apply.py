@@ -110,13 +110,24 @@ def apply(root, filesystem='mockfs'):
         replace(f'bsd/dev/sweet_{name}.c', '#if defined(ARM64_BOARD_CONFIG_SWEET)',
                 f'#if defined(ARM64_BOARD_CONFIG_A52Q)\n#include "a52q_{name}.c"\n#endif\n#if defined(ARM64_BOARD_CONFIG_SWEET)')
         changes[f'bsd/dev/a52q_{name}.c']=(HERE/f'a52q_{name}.c').read_text()
+    # V86 USB networking: CDC-NCM device on the DWC3 (a52q_usb.c, a52q_ncm.h),
+    # included ahead of the SWEET-guarded Redmi body like keys/touch.
+    replace('bsd/dev/sweet_usb.c', '#if defined(ARM64_BOARD_CONFIG_SWEET)',
+            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n#include "a52q_usb.c"\n#endif\n#if defined(ARM64_BOARD_CONFIG_SWEET)')
+    for name in ('a52q_usb.c', 'a52q_ncm.h'):
+        changes['bsd/dev/'+name]=(HERE/name).read_text()
     replace('bsd/dev/sweet_rpmh.c', '#if defined(ARM64_BOARD_CONFIG_SWEET)',
             '#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_A52Q)')
     # A52 touch rails (live DT): avdd PM6150L L7C 3.0 V, dvdd PM6150 L10A 1.8 V.
     replace('bsd/dev/sweet_rpmh.c', '\tif (!res || strcmp(res, "ldoc11") || mv < 2950 || mv > 3400) {',
             '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'
             '\tif (!res || !((!strcmp(res, "ldoc7") && mv >= 2950 && mv <= 3100) ||\n'
-            '\t    (!strcmp(res, "ldoa10") && mv >= 1750 && mv <= 1850))) {\n'
+            '\t    (!strcmp(res, "ldoa10") && mv >= 1750 && mv <= 1850) ||\n'
+            # V86 QUSB2 PHY rails (live DT qusb@88e3000): vdd L4A 0.88-0.9 V,
+            # vdda18 L11A 1.8 V, vdda33 L17A 3.075 V.
+            '\t    (!strcmp(res, "ldoa4") && mv >= 870 && mv <= 900) ||\n'
+            '\t    (!strcmp(res, "ldoa11") && mv >= 1750 && mv <= 1850) ||\n'
+            '\t    (!strcmp(res, "ldoa17") && mv >= 3000 && mv <= 3100))) {\n'
             '#else\n'
             '\tif (!res || strcmp(res, "ldoc11") || mv < 2950 || mv > 3400) {\n'
             '#endif')
