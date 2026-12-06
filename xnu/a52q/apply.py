@@ -22,6 +22,7 @@ import data_fstab
 import text_console
 import graphics_trace
 import hfs_atomic_write
+import hfs_clone_copy
 
 HERE = Path(__file__).resolve().parent
 
@@ -42,6 +43,10 @@ COMMON = [
     # transition (-[SBToAppsWorkspaceTransaction _didComplete]); the macOS
     # config made it nosys, so SIGSYS killed SpringBoard (3/3 V74 reports).
     'bsd/kern/syscalls.master', 'bsd/vm/vm_unix.c',
+    # V85: hw.machine. The macOS-config kludge answered "iPad8,6" to every iOS
+    # process (crash reports' modelCode); 0059 already excluded SWEET, so A52Q
+    # now also reads the ADT model (iPhone10,3) / compatible (D22AP).
+    'bsd/kern/kern_mib.c',
 ] + ['libkern/crypto/sweet_' + name + '.c' for name in (
     'aes', 'aes_ct', 'aes_ct_enc', 'aes_ct_dec', 'aes_ct_cbcenc', 'aes_ct_cbcdec',
     'md5', 'sha1', 'sha2big', 'enc32le', 'enc32be', 'enc64be',
@@ -77,6 +82,8 @@ def apply(root, filesystem='mockfs'):
     changes[exit_trace.TARGET] = exit_trace.transform(read(exit_trace.TARGET))
     changes[exit_trace.REGISTER_TARGET] = exit_trace.exception(read(exit_trace.REGISTER_TARGET))
     changes[keybag_trace.VFS] = keybag_trace.vfs(read(keybag_trace.VFS))
+    # V85: clonefile fallback for regular files on HFS (installd staging).
+    changes[hfs_clone_copy.TARGET] = hfs_clone_copy.transform(read(hfs_clone_copy.TARGET))
     changes[hfs_atomic_write.TARGET]=hfs_atomic_write.transform(read(hfs_atomic_write.TARGET))
     changes[keybag_trace.IOKIT] = keybag_trace.iokit(read(keybag_trace.IOKIT))
     changes[keybag_trace.IOKIT] = graphics_trace.iokit(read(keybag_trace.IOKIT))

@@ -35,6 +35,39 @@ static inline int a52q_boot_cache_measurements_match(const uint8_t *code,
     }
     return !difference;
 }
+/* V85: the 20H392 XPC extension-point cache (ios16-20H392-xpc-extensions-cache-pin.json).
+ * ExtensionFoundation queries AMFI selector 6 for its detached-signature cdhash and
+ * then registers that signature; both are admitted only for these exact identities. */
+#define A52Q_XPC_EXT_BYTES 104731U
+#define A52Q_XPC_EXT_SIGNATURE_BYTES 1852U
+static inline int a52q_xpc_ext_hash_index(const uint8_t *hash, size_t bytes)
+{
+    static const uint8_t pins[2][20] = {
+        {0xca,0x20,0x66,0x99,0x3e,0x9b,0x4b,0xbd,0x90,0xe4,0xbf,0xc9,0x4b,0x97,0xc5,0x79,0x04,0xd2,0x78,0x74},
+        {0xd7,0xb2,0xa4,0x4a,0xbd,0x20,0x45,0x71,0xf3,0xf8,0xa8,0xfa,0xc2,0x8a,0xc9,0xcd,0x9b,0x4a,0x65,0x9f}
+    };
+    if (!hash || bytes != 20) return -1;
+    for (unsigned i=0;i<2;i++) {
+        unsigned difference=0;
+        for (unsigned j=0;j<20;j++) difference |= hash[j]^pins[i][j];
+        if (!difference) return (int)i;
+    }
+    return -1;
+}
+static inline int a52q_xpc_ext_measurements_match(const uint8_t *code,
+    size_t code_bytes, const uint8_t *signature, size_t signature_bytes)
+{
+    static const uint8_t expected_code[32] = {0xe9,0x2e,0xe2,0xb8,0x5c,0xea,0x78,0xe1,0x7f,0x95,0x11,0x69,0xc6,0x74,0xa5,0x5d,0x71,0x7b,0xe5,0x3e,0x33,0x1a,0x4b,0x0a,0x5a,0x26,0xde,0x82,0x21,0xc0,0x95,0xa4};
+    static const uint8_t expected_signature[32] = {0x39,0xa8,0x94,0x87,0x7f,0x31,0xd0,0x18,0x15,0x75,0x81,0x84,0x31,0x7b,0x90,0xd2,0x1a,0xd3,0x07,0x91,0xec,0x0d,0x81,0x8c,0x78,0xd0,0x0a,0x74,0xd8,0x70,0xad,0x73};
+    if (!code || !signature || code_bytes != A52Q_XPC_EXT_BYTES ||
+        signature_bytes != A52Q_XPC_EXT_SIGNATURE_BYTES) return 0;
+    unsigned difference=0;
+    for (unsigned i=0;i<32;i++) {
+        difference |= code[i]^expected_code[i];
+        difference |= signature[i]^expected_signature[i];
+    }
+    return !difference;
+}
 static inline int a52q_boot_cache_request_valid(uint32_t selector,
     uint32_t scalar_count, uint64_t scalar, size_t hash_bytes,
     uint32_t output_scalars, size_t output_bytes, int descriptors, int asynchronous)

@@ -32,6 +32,10 @@
 #include "a52q_root_code_catalog.h"
 
 static int a52q_readonly_root_vnode(vnode_t vp, vnode_t root);
+static int a52q_xpc_ext_files_verified(vnode_t required);
+static int a52q_xpc_ext_client_allowed(void);
+static int a52q_xpc_ext_query(const uint8_t *hash, size_t bytes);
+static int a52q_verified_catalog_blob(struct cs_blob *blob);
 
 /* Hash ordinary read-only vnode data, never a write or a trust-cache upload.
  * ubc_cs_blob_add invokes this policy before taking vnode_lock. */
@@ -90,6 +94,27 @@ static int a52q_boot_cache_files_verified(vnode_t required)
     int matches = a52q_boot_cache_measurements_match(code, A52Q_BOOT_CACHE_BYTES,
         signature, A52Q_BOOT_CACHE_SIGNATURE_BYTES);
     if (!matches) printf("A52Q boot cache: cache/signature SHA256 mismatch; rejected\n");
+    return matches;
+}
+
+/* V85: the exact 20H392 XPC extension-point cache and its detached signature. */
+static int a52q_xpc_ext_files_verified(vnode_t required)
+{
+    uint8_t code[32] = {0}, signature[32] = {0};
+    vfs_context_t context = vfs_context_create(NULL);
+    if (!context) return 0;
+    int error = a52q_measure_boot_file("/System/Library/xpc/extensions.plist",
+        A52Q_XPC_EXT_BYTES, code, context, required);
+    if (!error) error = a52q_measure_boot_file("/System/Library/xpc/extensions.plist.sig",
+        A52Q_XPC_EXT_SIGNATURE_BYTES, signature, context, NULL);
+    vfs_context_rele(context);
+    if (error) {
+        printf("A52Q xpc extension cache: read-only measurement failed error=%d\n", error);
+        return 0;
+    }
+    int matches = a52q_xpc_ext_measurements_match(code, A52Q_XPC_EXT_BYTES,
+        signature, A52Q_XPC_EXT_SIGNATURE_BYTES);
+    if (!matches) printf("A52Q xpc extension cache: cache/signature SHA256 mismatch; rejected\n");
     return matches;
 }
 
@@ -400,9 +425,44 @@ int a52q_boot_cache_client_allowed(void)
         (blob->csb_flags & (CS_SIGNED | CS_PLATFORM_BINARY)) == (CS_SIGNED | CS_PLATFORM_BINARY);
 }
 
+/* V85: ExtensionFoundation callers holding their own signed
+ * com.apple.private.amfi.can-check-trust-cache Boolean (installd and peers) ask the
+ * same selector-6 question for the XPC extension-point cache. Only a measured
+ * root-catalog platform process may connect; only the exact cache cdhash answers. */
+static int a52q_xpc_ext_client_allowed(void)
+{
+    proc_t proc = current_proc();
+    if (!proc || (proc_getcsflags(proc) & (CS_VALID | CS_SIGNED)) != (CS_VALID | CS_SIGNED)) return 0;
+    struct cs_blob *blob = csproc_get_blob(proc);
+    if (!blob || a52q_verified_catalog_blob(blob) < 0 || !blob->csb_platform_binary ||
+        (blob->csb_flags & (CS_SIGNED | CS_PLATFORM_BINARY)) != (CS_SIGNED | CS_PLATFORM_BINARY)) return 0;
+    return sweet_entitlements_bool(csblob_os_entitlements_get(blob),
+        "com.apple.private.amfi.can-check-trust-cache") ? 1 : 0;
+}
+
+static int a52q_xpc_ext_query(const uint8_t *hash, size_t bytes)
+{
+    static unsigned lines;
+    if (!a52q_xpc_ext_client_allowed() || a52q_xpc_ext_hash_index(hash, bytes) < 0) return 0;
+    if (!a52q_xpc_ext_files_verified(NULL)) return 0;
+    if (__atomic_fetch_add(&lines, 1U, __ATOMIC_RELAXED) < 8) {
+        char name[32];
+        proc_selfname(name, sizeof(name));
+        printf("A52Q local AMFI: measured 20H392 xpc extension cache recognized for %s; not Apple CMS trust\n", name);
+    }
+    return 1;
+}
+
+int a52q_amfi_query_client_allowed(void);
+int a52q_amfi_query_client_allowed(void)
+{
+    return a52q_boot_cache_client_allowed() || a52q_xpc_ext_client_allowed();
+}
+
 int a52q_boot_cache_query(const uint8_t *hash, size_t bytes);
 int a52q_boot_cache_query(const uint8_t *hash, size_t bytes)
 {
+    if (a52q_xpc_ext_hash_index(hash, bytes) >= 0) return a52q_xpc_ext_query(hash, bytes);
     if (!a52q_boot_cache_client_allowed()) return 0;
     if (a52q_boot_cache_hash_index(hash, bytes) < 0) {
         printf("A52Q local AMFI: unapproved boot-cache hash/length rejected\n");
@@ -467,6 +527,15 @@ static kern_return_t a52q_without_monitor(void *ent, struct cs_blob *blob)
             a52q_readonly_root_vnode(blob->csb_vnode, rootvnode) &&
             a52q_boot_cache_files_verified(blob->csb_vnode)) {
             printf("A52Q boot cache: measured original detached signature admitted; no platform status or entitlements\n");
+            return KERN_SUCCESS;
+        }
+        /* V85: the same treatment for the exact XPC extension-point cache. */
+        if ((blob->csb_flags & CS_VALID) && !blob->csb_entitlements &&
+            !blob->csb_entitlements_blob && !blob->csb_der_entitlements_blob &&
+            a52q_xpc_ext_hash_index(blob->csb_cdhash, CS_CDHASH_LEN) >= 0 &&
+            a52q_readonly_root_vnode(blob->csb_vnode, rootvnode) &&
+            a52q_xpc_ext_files_verified(blob->csb_vnode)) {
+            printf("A52Q xpc extension cache: measured original detached signature admitted; no platform status or entitlements\n");
             return KERN_SUCCESS;
         }
         /* Actual launchd boot task checks CS_OPS_STATUS bit26. This exact

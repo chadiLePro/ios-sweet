@@ -1,0 +1,54 @@
+{
+  "master_sha256": "0f4bcaa7c1a6f0a531c8b4d4d67b0dd8843b5ab58c2c31a005e07b1bde312149",
+  "path": "/System/Library/xpc/extensions.plist",
+  "bytes": 104731,
+  "sha256": "e92ee2b85cea78e17f951169c674a55d717be53e331a4b0a5a26de8221c095a4",
+  "signature_path": "/System/Library/xpc/extensions.plist.sig",
+  "signature_bytes": 1852,
+  "signature_sha256": "39a894877f31d01815758184317b90d21ad30791ec0d818c78d00a74d870ad73",
+  "directories": [
+    {
+      "slot": 0,
+      "identifier": "extensions-da9e66f80e4769ed40ec1be04415be79187a4ee8",
+      "version": "0x20500",
+      "flags": "0x10002",
+      "hash_type": 1,
+      "platform": 0,
+      "page_bytes": 4096,
+      "pages": 26,
+      "executable_page_hashes_match": true,
+      "cdhash": "ca2066993e9b4bbd90e4bfc94b97c57904d27874"
+    },
+    {
+      "slot": 4096,
+      "identifier": "extensions-da9e66f80e4769ed40ec1be04415be79187a4ee8",
+      "version": "0x20500",
+      "flags": "0x10002",
+      "hash_type": 2,
+      "platform": 0,
+      "page_bytes": 4096,
+      "pages": 26,
+      "executable_page_hashes_match": true,
+      "cdhash": "d7b2a44abd204571f3f8a8fac28ac9cd9b4a659f"
+    }
+  ],
+  "cms_present": true,
+  "cms_trust_authenticated": false,
+  "entitlements_granted": false,
+  "platform_status_granted": false,
+  "query": {
+    "service": "AppleMobileFileIntegrity",
+    "client": "AppleMobileFileIntegrityUserClient",
+    "type": 0,
+    "selector": 6,
+    "scalar_input": [
+      1
+    ],
+    "structure_input": "exact 20-byte SHA1 or SHA256 CodeDirectory cdhash",
+    "output_scalars": 0,
+    "output_structure_bytes": 0,
+    "client_requirement": "measured root-catalog platform process holding com.apple.private.amfi.can-check-trust-cache"
+  },
+  "source_of_measurement": "ios16-source-transfer-v9.ext4 os/System/Library/xpc; kernel re-measures the live read-only root at every query",
+  "development_role": "V85: ExtensionFoundation +[NSDictionary _EX_dictionaryWithSignedURL:error:] queries AMFI selector 6 and pushes this detached signature; without it the extension-point cache loads empty and no legacy app extensions register (no wallpaper providers). Local measured identity only; not Apple trust authentication"
+}

@@ -12,7 +12,8 @@
 #include "a52q_boot_cache_policy.h"
 #include "A52DevelopmentPower.cpp"
 
-extern "C" int a52q_boot_cache_client_allowed(void);
+/* V85: launchd_cache_loader, or a measured caller of the XPC extension cache query. */
+extern "C" int a52q_amfi_query_client_allowed(void);
 extern "C" int a52q_boot_cache_query(const uint8_t *, size_t);
 
 /* Compatibility name requested by the measured 20H392 loader. This is not
@@ -34,7 +35,7 @@ bool AppleMobileFileIntegrityUserClient::initWithTask(task_t task, void *securit
     UInt32 type, OSDictionary *properties __unused)
 {
     if (type != 0 || task == TASK_NULL || task != current_task() ||
-        !a52q_boot_cache_client_allowed()) return false;
+        !a52q_amfi_query_client_allowed()) return false;
     /* Ignore caller-supplied properties; no user-controlled dispatch/entitlements. */
     if (!IOUserClient::initWithTask(task, security, type)) return false;
     ownerTask = task;
@@ -61,7 +62,7 @@ IOReturn AppleMobileFileIntegrityUserClient::externalMethod(uint32_t selector,
     IOExternalMethodArguments *arguments, IOExternalMethodDispatch *dispatch __unused,
     OSObject *target __unused, void *reference __unused)
 {
-    if (current_task() != ownerTask || !a52q_boot_cache_client_allowed())
+    if (current_task() != ownerTask || !a52q_amfi_query_client_allowed())
         return kIOReturnNotPrivileged;
     if (selector != A52Q_BOOT_CACHE_SELECTOR) return kIOReturnUnsupported;
     if (!arguments || arguments->scalarInputCount != 1 || !arguments->scalarInput ||
@@ -97,7 +98,7 @@ IOReturn AppleMobileFileIntegrity::newUserClient(task_t task, void *security,
     if (!handler) return kIOReturnBadArgument;
     *handler = nullptr;
     if (type != 0) return kIOReturnUnsupported;
-    if (task != current_task() || !a52q_boot_cache_client_allowed()) {
+    if (task != current_task() || !a52q_amfi_query_client_allowed()) {
         IOLog("A52Q local AMFI: connection identity/owner rejected\n");
         return kIOReturnNotPrivileged;
     }
@@ -113,7 +114,7 @@ IOReturn AppleMobileFileIntegrity::newUserClient(task_t task, void *security,
         return kIOReturnNoResources;
     }
     *handler = client;
-    IOLog("A52Q local AMFI: exact cache-loader connection opened\n");
+    IOLog("A52Q local AMFI: measured cache-query connection opened\n");
     return kIOReturnSuccess;
 }
 
