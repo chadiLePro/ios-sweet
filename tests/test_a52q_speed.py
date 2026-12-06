@@ -42,10 +42,42 @@ class BcmVoteTests(unittest.TestCase):
 class StagedExperimentTests(unittest.TestCase):
     def test_platform_expert_stages(self):
         pe = (A52Q / 'A52PlatformExpert.cpp').read_text(encoding='utf-8')
-        for needed in ('"a52qddr"', '"a52qfbwc"', 'now == 90 && ddr', 'now == 150 && wc',
+        for needed in ('"a52qddr"', '"a52qfbwc"', 'ddr == 1 && now >= 20', 'wc == 1 && now >= 20',
                        'sweet_rpmh_bcm_max()', 'a52q_ui_set_fast(1)', 'a52q_ui_perf_report(now, stage)',
                        'kernel_thread_start(a52q_perf_thread'):
             self.assertIn(needed, pe)
+
+    def test_v89_ddr_vote_retries_only_on_busy(self):
+        pe = (A52Q / 'A52PlatformExpert.cpp').read_text(encoding='utf-8')
+        body = pe[pe.index('a52q_perf_thread(void *arg __unused'):pe.index('a52q_busy_start(void)\n{')]
+        # Only lock/TCS contention (EBUSY=16) is retried; any other error stops for good.
+        self.assertIn('err != 16 /* EBUSY */ || ddr_tries >= 20', body)
+        self.assertIn('ddr = 0;', body)
+        self.assertIn('now <= 3600', body)
+        self.assertNotIn('\n", now', body)  # no format string broken across lines
+
+
+class TouchHealthTests(unittest.TestCase):
+    text = (A52Q / 'a52q_touch.c').read_text(encoding='utf-8')
+
+    def test_probe_and_reinit(self):
+        body = strip(self.text)
+        h = body[body.index('a52t_health(unsigned now)\n{'):]
+        self.assertIn('if (a52t.active) {', h)
+        self.assertLess(h.index('if (a52t.active) {'), h.index('a52t_fts_init()'))
+        self.assertIn('a52t.probe_pending && a52t.echoes == a52t.echo_base', h)
+        self.assertIn('{0xa0, 0x00, 0x01}', h)
+        self.assertIn('ev[0] == 0x43 && ev[1] == 0x01 && ev[2] == 0xa0', body)
+
+    def test_heartbeat_time_based_and_declared(self):
+        body = strip(self.text)
+        self.assertIn('static unsigned a52t_uptime_s(void);', body)
+        self.assertIn('static void a52t_health(unsigned now);', body)
+        self.assertLess(body.index('static void a52t_health(unsigned now);'), body.index('a52t_health(now);'))
+        self.assertIn('a52t.beats < 240', body)
+        self.assertNotIn('beats < 20', body)
+        self.assertIn('#define A52T_LOG_BYTES (64u * 1024u)', body)
+        self.assertIn('#include <mach/mach_time.h>', self.text)
 
     def test_bridge_fast_path(self):
         c = (A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8')

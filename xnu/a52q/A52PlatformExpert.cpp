@@ -536,24 +536,37 @@ static void a52q_perf_thread(void *arg, wait_result_t result);
 static void
 a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
 {
+    /* V89: both V88 speed steps as early as they can succeed (DDR/LLCC vote
+     * retried while RPMh is busy or not yet mapped; WC alias once the panel
+     * mapping exists), then a report every 30 s for one hour. */
     unsigned ddr = 1, wc = 1, stage = 0;
+    unsigned ddr_tries = 0;
     PE_parse_boot_argn("a52qddr", &ddr, sizeof(ddr));
     PE_parse_boot_argn("a52qfbwc", &wc, sizeof(wc));
-    for (unsigned now = 10; now <= 300; now += 10) {
-        IOSleep(10 * 1000);
-        a52q_ui_perf_report(now, stage);
-        if (now == 90 && ddr) {
+    for (unsigned now = 5; now <= 3600; now += 5) {
+        IOSleep(5 * 1000);
+        if (ddr == 1 && now >= 20) {
             int err = sweet_rpmh_bcm_max();
-            IOLog("A52PERF t=%us DDR/LLCC max vote errno=%d\n", now, err);
-            a52q_devlog("A52PERF t=%us DDR/LLCC max vote errno=%d\n", now, err);
-            stage = 1;
+            ddr_tries++;
+            IOLog("A52PERF t=%us DDR/LLCC max vote errno=%d try=%u\n", now, err, ddr_tries);
+            a52q_devlog("A52PERF t=%us DDR/LLCC max vote errno=%d try=%u\n", now, err, ddr_tries);
+            if (!err) {
+                ddr = 2;
+                stage |= 1;
+            } else if (err != 16 /* EBUSY */ || ddr_tries >= 20) {
+                ddr = 0; /* a real failure: never retry an uncertain RPMh transaction */
+            }
         }
-        if (now == 150 && wc) {
+        if (wc == 1 && now >= 20) {
             int fast = a52q_ui_set_fast(1);
-            IOLog("A52PERF t=%us write-combining push=%d\n", now, fast);
-            a52q_devlog("A52PERF t=%us write-combining push=%d\n", now, fast);
-            stage = 2;
+            if (fast == 1 || now >= 120) {
+                IOLog("A52PERF t=%us write-combining push=%d\n", now, fast);
+                a52q_devlog("A52PERF t=%us write-combining push=%d\n", now, fast);
+                wc = fast == 1 ? 2 : 0;
+                if (fast == 1) stage |= 2;
+            }
         }
+        if (now % 30 == 0) a52q_ui_perf_report(now, stage);
     }
 }
 

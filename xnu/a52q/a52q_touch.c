@@ -23,6 +23,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <kern/clock.h>
+#include <mach/mach_time.h>
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
 #include <machine/machine_routines.h>
@@ -62,6 +63,8 @@ static int a52t_poll(void);
 static bool a52t_se_init(void);
 static bool a52t_fts_init(void);
 static void a52t_thread(void *arg, wait_result_t result);
+static unsigned a52t_uptime_s(void);
+static void a52t_health(unsigned now);
 
 #define A52T_SE_PA       0x00a84000u
 #define A52T_GCC_PA      0x00100000u
@@ -124,6 +127,10 @@ static struct {
 	uint32_t irq_status, irq_last, active;
 	int x[A52T_MAX], y[A52T_MAX];
 	unsigned logged;
+	/* V89: delivery counters and the controller health probe. */
+	unsigned hid_down, hid_up, status_events, status_logged;
+	unsigned probes, echoes, echo_base, reinits, beats;
+	bool probe_pending;
 } a52t;
 static int a52t_sleep_chan;
 
@@ -134,7 +141,7 @@ static int a52t_sleep_chan;
  * 30 s) appends to /private/var/a52q-touch.log. One producer (this thread),
  * one consumer; the published length is the only shared state.
  */
-#define A52T_LOG_BYTES (32u * 1024u)
+#define A52T_LOG_BYTES (64u * 1024u)
 static char a52t_logbuf[A52T_LOG_BYTES];
 static size_t a52t_log_len, a52t_log_taken;
 
@@ -566,8 +573,10 @@ a52t_report(uint32_t mask)
 	for (unsigned id = 0; id < A52T_MAX; ++id) {
 		uint32_t bit = 1u << id;
 		if (mask & bit) {
+			a52t.hid_down++;
 			sweet_hid_touch((int)id, 1, a52t.x[id], a52t.y[id]);
 		} else if (a52t.active & bit) {
+			a52t.hid_up++;
 			sweet_hid_touch((int)id, 0, a52t.x[id], a52t.y[id]);
 		}
 	}
@@ -611,10 +620,18 @@ a52t_poll(void)
 				mask &= ~(1u << tid);
 				changed = true;
 			}
-		} else if (a52t.logged < 40) {
-			a52t.logged++;
-			a52t_log("A52Q TOUCH: event %02x %02x %02x %02x %02x %02x %02x %02x\n",
-			    ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7]);
+		} else {
+			/* Status/echo events: counted always, logged (first 80) apart
+			 * from the coordinate cap so a late controller reset shows. */
+			a52t.status_events++;
+			if (ev[0] == 0x43 && ev[1] == 0x01 && ev[2] == 0xa0) {
+				a52t.echoes++;
+			}
+			if (a52t.status_logged < 80) {
+				a52t.status_logged++;
+				a52t_log("A52Q TOUCH: t=%us event %02x %02x %02x %02x %02x %02x %02x %02x\n",
+				    a52t_uptime_s(), ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7]);
+			}
 		}
 		if (!left) {
 			break;
@@ -786,28 +803,25 @@ a52t_thread(void *arg, wait_result_t result)
 		goto out;
 	}
 	a52t_log("A52Q TOUCH: polling FTS5CU56A every 10 ms\n");
-	unsigned errors = 0, beats = 0;
+	unsigned errors = 0;
 	unsigned idle = 0;
+	unsigned next_beat = a52t_uptime_s() + 30;
 	while (!a52t.dead) {
+		unsigned now = a52t_uptime_s();
+		if (now >= next_beat) {
+			next_beat = now + 30;
+			a52t_health(now);
+		}
 		/* Bitbang reads cost ~2 ms of CPU: read only while tsp_int (level
 		 * low) is asserted, plus every 200 ms in case the IRQ is never driven. */
 		if (a52t.bitbang && a52t_bb_in(A52T_IRQ_PIN) && ++idle < 20) {
-			if ((++a52t.polls % 3000u) == 0 && beats < 20) {
-				beats++;
-				a52t_log("A52Q TOUCH: alive polls=%u events=%u read-errors=%u active=%#x irq-pin=1\n",
-				    a52t.polls, a52t.events, a52t.read_errors, a52t.active);
-			}
+			++a52t.polls;
 			a52t_wait(10);
 			continue;
 		}
 		idle = 0;
 		int err = a52t_poll();
-		/* Heartbeat about every 30 s for the first ~10 min. */
-		if ((++a52t.polls % 3000u) == 0 && beats < 20) {
-			beats++;
-			a52t_log("A52Q TOUCH: alive polls=%u events=%u read-errors=%u active=%#x\n",
-			    a52t.polls, a52t.events, a52t.read_errors, a52t.active);
-		}
+		++a52t.polls;
 		if (err) {
 			a52t.read_errors++;
 			if ((errors++ % 100u) == 0) {
@@ -825,6 +839,54 @@ a52t_thread(void *arg, wait_result_t result)
 out:
 	(void)thread_terminate(current_thread());
 	thread_block(THREAD_CONTINUE_NULL);
+}
+
+static unsigned
+a52t_uptime_s(void)
+{
+	uint64_t ns = 0;
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	return (unsigned)(ns / NSEC_PER_SEC);
+}
+
+/*
+ * V89. V88: touch input stopped about 10 min after boot while the reads kept
+ * succeeding (read-errors=0, FIFO empty, tsp_int high). Every 30 s: a
+ * heartbeat line (uncapped for two hours) and, while no finger is down, a
+ * controller health probe. The scan-on command A0 00 01 (already sent at
+ * init) makes the FTS echo "43 01 a0 ..." into its event FIFO. If the
+ * previous probe got no echo, the controller stopped responding: run the
+ * same system reset + init sequence again (no flash or calibration writes).
+ */
+static void
+a52t_health(unsigned now)
+{
+	if (a52t.beats < 240) {
+		a52t.beats++;
+		a52t_log("A52Q TOUCH: alive t=%us polls=%u events=%u status=%u hid=%u/%u read-errors=%u active=%#x irq-pin=%d probes=%u echoes=%u reinits=%u\n",
+		    now, a52t.polls, a52t.events, a52t.status_events, a52t.hid_down, a52t.hid_up,
+		    a52t.read_errors, a52t.active, a52t.bitbang ? (int)a52t_bb_in(A52T_IRQ_PIN) : -1,
+		    a52t.probes, a52t.echoes, a52t.reinits);
+	}
+	if (a52t.active) {
+		return; /* never disturb a touch in progress */
+	}
+	if (a52t.probe_pending && a52t.echoes == a52t.echo_base) {
+		a52t.reinits++;
+		a52t.probe_pending = false;
+		bool ok = a52t_fts_init() && !a52t.dead;
+		a52t_log("A52Q TOUCH: t=%us no echo to scan-on probe; controller re-init %d (#%u)\n",
+		    now, ok, a52t.reinits);
+		return;
+	}
+	static const uint8_t scan[3] = {0xa0, 0x00, 0x01};
+	a52t.echo_base = a52t.echoes;
+	int err = a52t_write(scan, sizeof(scan));
+	a52t.probes++;
+	a52t.probe_pending = !err;
+	if (err) {
+		a52t_log("A52Q TOUCH: t=%us scan-on probe write err=%d\n", now, err);
+	}
 }
 
 void
