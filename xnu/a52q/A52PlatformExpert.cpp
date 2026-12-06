@@ -531,6 +531,7 @@ a52q_busy_thread(void *arg __unused, wait_result_t result __unused)
 extern "C" int sweet_rpmh_bcm_max(void);
 extern "C" int a52q_ui_set_fast(int);
 extern "C" void a52q_ui_perf_report(unsigned, unsigned);
+extern "C" int a52q_gpu_probe_start(void); /* GPU phase 1; no-op unless a52qgpu=N */
 static void a52q_perf_thread(void *arg, wait_result_t result);
 
 static void
@@ -622,6 +623,7 @@ bool A52PlatformExpert::start(IOService *provider)
     a52q_register_development_power(this);
     a52q_osm_start();
     a52q_busy_start();
+    (void)a52q_gpu_probe_start();
     IOLog("A52Q platform: registered\n");
     return true;
 }

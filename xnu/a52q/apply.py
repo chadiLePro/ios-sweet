@@ -120,8 +120,10 @@ def apply(root, filesystem='mockfs'):
             '#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_A52Q)')
     # V88 speed: DDR/LLCC BCM max vote (sweet_rpmh_bcm_max), reusing the RSC helpers.
     replace('bsd/dev/sweet_rpmh.c', '#endif /* ARM64_BOARD_CONFIG_SWEET */',
-            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n#include "a52q_rpmh_bcm.c"\n#endif\n#endif /* ARM64_BOARD_CONFIG_SWEET */')
+            '#if defined(ARM64_BOARD_CONFIG_A52Q)\n#include "a52q_rpmh_bcm.c"\n#include "a52q_gpu.c"\n#endif\n#endif /* ARM64_BOARD_CONFIG_SWEET */')
     changes['bsd/dev/a52q_rpmh_bcm.c']=(HERE/'a52q_rpmh_bcm.c').read_text()
+    # GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 CX power probe, off unless a52qgpu=N.
+    changes['bsd/dev/a52q_gpu.c']=(HERE/'a52q_gpu.c').read_text()
     # A52 touch rails (live DT): avdd PM6150L L7C 3.0 V, dvdd PM6150 L10A 1.8 V.
     replace('bsd/dev/sweet_rpmh.c', '\tif (!res || strcmp(res, "ldoc11") || mv < 2950 || mv > 3400) {',
             '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'
