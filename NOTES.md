@@ -1,4 +1,27 @@
-# V85r2 TRIAL RUNNING (2026-12-06): same V85 kernel, repaired /var; BOOT 32be1a1d, watcher 16968
+# V85/V85r2 RESULT (2026-12-06): NO UI (stuck before the home screen). No kernel panic logged. LS stores never rebuilt
+
+Observed:
+- User: "In TWRP, it panicked" (V85r2). The receipt says the stock BOOT was restored with full readback.
+- console.txt V85r2 has no "panic(". The kernel kept running, handling touch and keys, until the
+  user reset it (vol+/vol- at the end).
+- Both V85 boots end with A52OBS1 frames=2 colour=0 (V84: frames=112), so the UI never drew.
+- In the post-V85 /var (E:/A52-iOS16-storage-data-post-v85-native, fsck-clean b2b54c54...):
+  - Both LaunchServices csstores are still "xdsl" (byte-identical to the dev-prefs v7 output), so lsd
+    never wrote a rebuilt database.
+  - launchd.log (one boot, 16:00:39-16:03:35): SpringBoard pid 27 was spawned and never exited, lsd 97
+    was spawned, datamigrator ran 16:01:19-16:01:38 and exited 0. No SpringBoard or lsd crash.
+  - The installd logs are byte-identical to post-V84: no installd output from V85 reached disk.
+  - 2 new CommCenter crash reports with modelCode iPhone10,3: the hw.machine fix WORKS.
+  - console.txt (V85): XPC cache signature admitted, 3 AMFI cache-query connections, clonefile fallback 4x.
+- The old datamigrator "hung" stackshots (locationd, LaunchServices migrators, iPad8,6) are from
+  earlier trials.
+SUSPECTED: with an invalid LS database, SpringBoard waits for a full lsd rebuild that never
+finishes (or never starts, since installd logged nothing), so the UI never draws.
+Next (diagnostic, needs approval): V85r3 = same kernel, put the two csstore first blocks back to "bdsl"
+(blocks 153495, 163713, plus the header). If the UI comes back, the kernel is fine and the
+re-registration needs another approach.
+
+# (previous) V85r2 TRIAL RUNNING (2026-12-06): same V85 kernel, repaired /var; BOOT 32be1a1d, watcher 16968
 
 - The user asked "repair var and reboot the V85".
 - Capture: the first attempt was interrupted, and a partial E:/A52-iOS16-var-after-v85 is left over.
