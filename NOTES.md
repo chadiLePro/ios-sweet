@@ -1,4 +1,25 @@
-# V85/V85r2 RESULT (2026-12-06): NO UI (stuck before the home screen). No kernel panic logged. LS stores never rebuilt
+# V85r4 PACKAGED (2026-12-06), awaiting "Yes, write and start": BOOT d8c274eb (diagnostic: V85 kernel + original LS stores)
+
+- The user said "Yes, build V85r3". The goal is to test whether the invalidated LaunchServices stores
+  (dev-prefs v7) are why the UI never drew.
+- dev-prefs v8 (commit 6a30e87) is the exact reverse of v7 (pins = swapped v7 hashes).
+- V85r3 (BOOT 2463fb30, built on the post-V85 /var) is SUPERSEDED and must not be used: V85r2 changed
+  /var at runtime, so its install check would refuse. Its folders (storage-data-post-v85r3-v1,
+  post-v85-devprefs-v8, shim/out/...-v85r3) can be deleted.
+- Post-V85r2 capture E:/A52-iOS16-var-after-v85r2 (7e4384d0..., root unchanged). fsck -fy: bitmap
+  orphaned/under-allocation and header, "repaired successfully", recheck OK. Repaired ba2b1575...,
+  changed blocks 0, 5, 10, 12, alt header.
+- Disk: E: and D: are both nearly full (about 1 GB and 3.4 GB). A second copy did not fit on D:; that
+  partial file was deleted. dev-prefs v8 was therefore applied IN PLACE on
+  E:/A52-iOS16-storage-data-post-v85r2-native/var.hfs.img (research/set_dev_prefs_v85r4.py; the report
+  is in E:/A52-iOS16-storage-data-post-v85r2-devprefs-v8). Result 4bb3c44a..., fsck -fn OK. The
+  csstores matched the v8 pins, so V85r2 never touched them.
+- Plan E:/A52-iOS16/storage-data-post-v85r4-v1, 7 blocks [0, 5, 10, 12, 153495, 163713, 1048575].
+  package_v85r4 BOOT d8c274eb0d258748efb5d8aca4630d7bed836ffdbc80cb45e55bcd73e874a3d2, same kernel run
+  47649080146. update_var_blocks_v85r4 prepare OK.
+- Before capturing after V85r4, free space on E: (capture_var needs more than 4.1 GiB).
+
+# (previous) V85/V85r2 RESULT (2026-12-06): NO UI (stuck before the home screen). No kernel panic logged. LS stores never rebuilt
 
 Observed:
 - User: "In TWRP, it panicked" (V85r2). The receipt says the stock BOOT was restored with full readback.
