@@ -1,3 +1,10 @@
+# V86 TRIAL RUNNING (2026-12-06): /var block 0 written+verified (readback 756b1658), BOOT dc09a5d6 installed, watcher started
+
+- User approved "Yes, write and start". Receipts: backup/a52q/ios-var-header-update-v86/receipt.json,
+  backup/a52q/ios-ufs-v86/receipt.json. The watcher restores the stock BOOT when the phone is back in TWRP.
+- Next: check the PC for the NCM adapter and try ping 192.168.137.2. Then, in TWRP: confirm the restore,
+  run capture_var_v86.py, and read the "A52Q USB:" console lines.
+
 # V86 (2026-12-06): USB networking kernel VERIFIED + PACKAGED; trial awaits approval
 
 - CI run 47663515758 success (hfs). verify_v86_build.py: 119 overlay files, kernel 55cd153b...
