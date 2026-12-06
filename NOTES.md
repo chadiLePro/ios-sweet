@@ -1,4 +1,21 @@
-# V85 TRIAL DONE (2026-12-06): stock BOOT restored; /var DIRTY (not cleanly unmounted); awaiting the user's visual result
+# V85r2 TRIAL RUNNING (2026-12-06): same V85 kernel, repaired /var; BOOT 32be1a1d, watcher 16968
+
+- The user asked "repair var and reboot the V85".
+- Capture: the first attempt was interrupted, and a partial E:/A52-iOS16-var-after-v85 is left over.
+  It is incomplete; delete it by hand (rm of E: directories is blocked for the agent).
+  The full capture is E:/A52-iOS16-var-after-v85b (d8646310..., root unchanged).
+- repair_var_v85: 7z fails on a dirty volume, so fsck was run by hand. -fn reported OK (only the
+  clean-unmount bit was clear). -fy set the bit (attributes 0x80000100, lastMountedVersion "fsck").
+  Recheck OK. compare_v85: header_only, 5 bytes in block 0. Repaired copy b2b54c54...
+- V85r2 = the same kernel run 47649080146. Repackaged because the BOOT payload binds the /var hash.
+  BOOT 32be1a1d618d63438570c7838b26da33088171c5ef3be18a7da03d6874497488.
+  Scripts research/*_v85r2.py (generator scratch gen_v85r2.py).
+- Block 0 install verified (full readback b2b54c54...). The trial started: phone left recovery,
+  watcher pid 16968.
+- This is the first test of booting a trial image again on a CLEAN /var. The second-boot panics
+  seen before may have come from the dirty /var; still unknown.
+
+# (previous) V85 TRIAL DONE (2026-12-06): stock BOOT restored; /var DIRTY (not cleanly unmounted); awaiting the user's visual result
 
 ## V85 observations (backup/a52q/ios-ufs-v85)
 - Receipt: "original BOOT restored with full readback". The phone is in TWRP.
