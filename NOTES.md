@@ -1,3 +1,31 @@
+# V88 (2026-12-06): speed experiment kernel VERIFIED; packaging blocked by C: full (66 MB free)
+
+User: "try everything to add gpu and make it very fast".
+- GPU: same assessment as V80/V81. The Adreno 618 cannot run iOS's renderer: CoreAnimation needs Metal on
+  Apple AGX (driver + compiler + firmware). The UI stays on the CoreAnimation software renderer (CPU).
+- Facts from code: CPU clocks are already at max (big 2.35 GHz, little 1.8, L3 1.46). Per swap, compose()
+  copies the frame into the cached shadow. Then push() memcmp's rows and writes changed rows into the panel
+  memory through a52q_ui_pixels(), a VM_WIMG_IO Device (nGnRnE) mapping, with 64-bit volatile stores, at
+  30 Hz (a52qfbhz). Nothing votes DDR/LLCC bandwidth (guess: DDR may sit at its floor).
+- V88 kernel 0b9b706, CI run 47679268264 success (hfs). verify_v88_build.py: 120 files, kernel 1df88e36...
+  Changed: a52q_rpmh_bcm.c (new, included at the end of sweet_rpmh.c), sweet_rpmh.c, a52q_ui_bridge.c/.h,
+  SweetFramebuffer.cpp (software_ui.py hooks), A52PlatformExpert.cpp.
+  - A52PERF thread: a line every 10 s to 300 s (swaps, comp_us avg/max, pushes, push_us avg/max, rows,
+    push_MBps).
+  - t=90 s: sweet_rpmh_bcm_max(). MC0/SH0 BCM_TCS_CMD(x=y=0x3fff), ACV y=BIT(3), one AMC TCS. a52qddr=0
+    skips it.
+  - t=150 s: a WC alias of the panel memory, memcpy rows + dsb. a52qfbwc=0 skips it.
+- Tests: 186 tests, only the 2 known failures. test_a52q_speed.py added. The guard runtime stubs gained
+  VM_WIMG_WCOMB and a52q_devlog.
+- /var for V88: capture_var_v87 (6cafdd16..., root preserved, BOOT restored), WSL fsck (directory item
+  count only), compare: 4aaf60b3..., 3 blocks [0, 24559, 1048575].
+  research/prepare_post_v88_var_plan.py: E:/A52-iOS16/storage-data-post-v88-v1 (var-layout 44b5e0f0...).
+- package_v88_build.py FAILED: C: ran out of space (package_a52q_diag exit 1). The failed outputs and the
+  derived v88 scripts were removed. The generator is scratch dt/gen_v88.py (package RUN | scripts BOOT SRC).
+- Next: free C: (the old kernel builds in C:/Users/RyZe/A52-iOS16/builds are about 175 MB each), then
+  `gen_v88.py package 47679268264`, package_v88_build.py, gen_v88.py scripts, candidate json, prepare, trial.
+  During the trial the user keeps swiping/scrolling for about 4 minutes. Afterwards, read the A52PERF lines.
+
 # V87 RESULT (2026-12-06): INTERNET FOR iOS APPS OVER USB WORKS (user: "WIFI WORKSSSS")
 
 - User report during the V87 trial: the phone has internet over the USB cable (PC ICS: Wi-Fi shared to
