@@ -1,3 +1,10 @@
+# V88 TRIAL RUNNING (2026-12-06): /var 3 blocks written (readback 4aaf60b3 verified), BOOT e39fbb88 installed, watcher started
+
+- User approved "Yes, write and start". Receipts: backup/a52q/ios-var-header-update-v88/receipt.json and
+  backup/a52q/ios-ufs-v88/receipt.json.
+- Next: the user swipes for about 5 min, then TWRP. Then capture_var_v88 (needs E: > 4.13 GiB free), and
+  read the A52PERF / "A52 BCM" lines.
+
 # V88 PACKAGED (2026-12-06): BOOT e39fbb88, /var 3 blocks; trial awaits approval
 
 - User approved moving old kernel builds: 18 runs (before 47649080146) were copied to
