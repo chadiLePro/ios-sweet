@@ -36,10 +36,16 @@ class GpuProbeTests(unittest.TestCase):
         for forbidden in ('scm', 'zap', 'sqe', 'gmu.bin'):
             self.assertNotIn(forbidden, self.body.lower().replace('gpucc_gmu', '').replace('cx_gmu', ''))
 
-    def test_cx_gdsc_only_after_bus_clocks(self):
+    def test_cx_gdsc_before_gpu_clocks_linux_order(self):
+        # V89r3: memnoc_gfx stays CLK_OFF while the CX GDSC is collapsed; Linux
+        # (kgsl GMU) enables vddcx first, then gmu/cxo/axi/memnoc clocks.
         cx = self.body[self.body.index('a52g_cx_power(void)\n{'):]
-        self.assertLess(cx.index('GCC_GPU_SNOC_DVM'), cx.index('GPUCC_CX_GDSCR'))
-        self.assertLess(cx.index('if (!ok) {'), cx.index('GPUCC_CX_GDSCR'))
+        cx = cx[:cx.index('\n}\n')]
+        self.assertLess(cx.index('GPUCC_CX_GDSCR'), cx.index('GPUCC_GMU_RCG'))
+        self.assertLess(cx.index('if (!on) {'), cx.index('GPUCC_CX_GMU'))
+        self.assertLess(cx.index('GPUCC_CX_GMU'), cx.index('GCC_DDRSS_GPU_AXI'))
+        self.assertLess(cx.index('GCC_DDRSS_GPU_AXI'), cx.index('GCC_GPU_MEMNOC_GFX'))
+        self.assertNotIn('GCC_GPU_SNOC_DVM', cx)
 
     def test_steps_logged_and_paused_before_writes(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]

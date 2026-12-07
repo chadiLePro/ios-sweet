@@ -5,8 +5,9 @@
  *   1  read-only snapshot of the GCC GPU branch clocks; GPUCC registers are
  *      read only if gcc_gpu_cfg_ahb_clk is already running (else stop).
  *   2  enable gcc_gpu_cfg_ahb_clk if needed, then the GPUCC snapshot.
- *   3  GPU bus branches (DDR AXI, MEMNOC, SNOC DVM), CX GDSC on, GMU RCG on
- *      CXO, GPUCC ahb/cxo/cx_gmu branches; snapshot again.
+ *   3  CX GDSC on, GMU RCG on CXO, GPUCC ahb/cxo/cx_gmu branches, then the
+ *      GPU memory path (DDR AXI, MEMNOC) in the Linux GMU order; snapshot
+ *      again. SNOC DVM is never enabled (Linux does not use it for the GPU).
  *   4  read-only GPU SMMU (0x05040000) identification and stream-match /
  *      context-bank occupancy (which banks the hypervisor or bootloader use).
  * Nothing executes on the GPU; GX power, GMU firmware, zap and SQE are later
@@ -138,16 +139,16 @@ a52g_gpucc_snapshot(const char *when)
 	    a52g_rd(a52g.gpucc, GPUCC_AHB), a52g_rd(a52g.gpucc, GPUCC_CXO), a52g_rd(a52g.gpucc, GPUCC_CX_GMU));
 }
 
+/*
+ * Linux order (kgsl GMU / msm a6xx_gmu): the CX GDSC ("vddcx") is enabled
+ * first, then gmu_clk, cxo_clk, axi_clk (gcc_ddrss_gpu_axi) and memnoc_clk
+ * (gcc_gpu_memnoc_gfx). V89r3 (bus clocks first, GDSC collapsed) observed
+ * memnoc_gfx and snoc_dvm staying CLK_OFF. Linux never enables
+ * gcc_gpu_snoc_dvm_gfx_clk for the GPU, GMU or GPU SMMU, so it is not touched.
+ */
 static bool
 a52g_cx_power(void)
 {
-	bool ok = a52g_branch("gcc ddrss_gpu_axi", a52g.gcc, GCC_DDRSS_GPU_AXI) &
-	    a52g_branch("gcc gpu_memnoc_gfx", a52g.gcc, GCC_GPU_MEMNOC_GFX) &
-	    a52g_branch("gcc gpu_snoc_dvm", a52g.gcc, GCC_GPU_SNOC_DVM);
-	if (!ok) {
-		a52g_log("A52GPU: bus branch did not start; not touching the CX GDSC\n");
-		return false;
-	}
 	uint32_t gdsc = a52g_rd(a52g.gpucc, GPUCC_CX_GDSCR);
 	a52g_wr(a52g.gpucc, GPUCC_CX_GDSCR, gdsc & ~1u); /* clear SW_COLLAPSE */
 	bool on = a52g_wait(a52g.gpucc, GPUCC_CX_GDSCR, GDSC_PWR_ON, GDSC_PWR_ON, 100000);
@@ -162,10 +163,16 @@ a52g_cx_power(void)
 	bool latched = a52g_wait(a52g.gpucc, GPUCC_GMU_RCG, 1u, 0, 1000);
 	a52g_log("A52GPU: gmu rcg cfg %#x -> %#x %s\n", cfg, a52g_rd(a52g.gpucc, GPUCC_GMU_RCG + 4),
 	    latched ? "latched" : "UPDATE TIMEOUT");
-	ok = a52g_branch("gpucc ahb", a52g.gpucc, GPUCC_AHB) &
+	bool ok = a52g_branch("gpucc ahb", a52g.gpucc, GPUCC_AHB) &
 	    a52g_branch("gpucc cxo", a52g.gpucc, GPUCC_CXO) &
 	    a52g_branch("gpucc cx_gmu", a52g.gpucc, GPUCC_CX_GMU);
-	return ok && latched;
+	/* GPU memory path last, as the GMU driver does after vddcx. */
+	bool bus = a52g_branch("gcc ddrss_gpu_axi", a52g.gcc, GCC_DDRSS_GPU_AXI) &
+	    a52g_branch("gcc gpu_memnoc_gfx", a52g.gcc, GCC_GPU_MEMNOC_GFX);
+	if (!bus) {
+		a52g_log("A52GPU: GPU memory path clock did not start with CX on\n");
+	}
+	return ok && latched && bus;
 }
 
 /* ARM SMMUv2 global space: IDR0..2 at 0x20..0x28, SMR at 0x800, S2CR at 0xc00,
@@ -233,7 +240,7 @@ a52g_thread(void *arg, wait_result_t result)
 	}
 	a52g_gpucc_snapshot("boot");
 	if (a52g.level >= 3) {
-		a52g_log("A52GPU: step 3 next: GPU bus clocks + CX GDSC + GMU clocks\n");
+		a52g_log("A52GPU: step 3 next: CX GDSC, GMU clocks, then GPU memory path clocks\n");
 		a52g_sleep(31000);
 		bool cx = a52g_cx_power();
 		a52g_gcc_snapshot("after-cx");
