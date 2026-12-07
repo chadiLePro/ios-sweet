@@ -1,7 +1,7 @@
 /*
  * A52 GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 clock/CX power probe.
  * Included at the end of sweet_rpmh.c on A52 only. Does nothing unless the
- * boot-arg a52qgpu=N (1..6) is set; levels are cumulative:
+ * boot-arg a52qgpu=N (1..7) is set; levels are cumulative:
  *   1  read-only snapshot of the GCC GPU branch clocks; GPUCC registers are
  *      read only if gcc_gpu_cfg_ahb_clk is already running (else stop).
  *   2  enable gcc_gpu_cfg_ahb_clk if needed, then the GPUCC snapshot.
@@ -22,6 +22,9 @@
  *      INIT/FW_VER the v1 perf table, the A618 bw table and TEST; then
  *      OOB_GPU (gate: GX GDSC on and kgsl gx_is_on) and the default DCVS
  *      level (180 MHz). GPUCC_GX_GDSCR is only read: the GMU switches GX.
+ *   7  phase 4: with OOB_GPU still held after DCVS and GX re-checked on, map the
+ *      GPU registers (0x05000000) and read RBBM/CP/GBIF/SECVID state twice, 1 s
+ *      apart (gate: the CP always-on counter advances). No GX register writes.
  * Nothing executes on the GPU core yet; zap and SQE are later phases. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
@@ -90,6 +93,9 @@ static bool a52g_gx_state(const char *when);
 static bool a52g_gfx_rail_on(void);
 static bool a52g_hfi_tables(void);
 static bool a52g_phase3(void);
+static void a52g_gx_regs(const char *when);
+static uint64_t a52g_gx_always_on(void);
+static bool a52g_phase4(void);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -229,9 +235,34 @@ static bool a52g_phase3(void);
 #define A52G_GMU_LEVELS         2u
 #define A52G_DEFAULT_PERF       1u         /* kgsl: num_pwrlevels - default_pwrlevel - 1 = 180 MHz */
 
+/* ---- phase 4 (read-only GX registers): sdmmagpie-gpu.dtsi kgsl_3d0_reg_memory, kgsl a6xx_reg.h ---- */
+#define A52G_GPU_PA                 0x05000000u
+#define A52G_GPU_LEN                0x40000u
+#define A6XX_RBBM_GBIF_HALT         0x00016u
+#define A6XX_RBBM_GBIF_HALT_ACK     0x00017u
+#define A6XX_RBBM_SW_RESET_CMD      0x00043u
+#define A6XX_RBBM_CLOCK_CNTL        0x000aeu
+#define A6XX_RBBM_INT_0_STATUS      0x00201u
+#define A6XX_RBBM_STATUS            0x00210u
+#define A6XX_RBBM_STATUS3           0x00213u
+#define A6XX_RBBM_PERFCTR_CP_0_LO   0x00400u
+#define A6XX_CP_RB_BASE             0x00800u
+#define A6XX_CP_SQE_CNTL            0x00808u
+#define A6XX_CP_HW_FAULT            0x00821u
+#define A6XX_CP_PROTECT_STATUS      0x00824u
+#define A6XX_CP_STATUS_1            0x00825u
+#define A6XX_CP_SQE_INSTR_BASE_LO   0x00830u
+#define A6XX_CP_MISC_CNTL           0x00840u
+#define A6XX_CP_ALWAYS_ON_COUNTER_LO 0x00980u
+#define A6XX_CP_ALWAYS_ON_COUNTER_HI 0x00981u
+#define A6XX_GBIF_HALT              0x03c45u
+#define A6XX_GBIF_HALT_ACK          0x03c46u
+#define A6XX_RBBM_SECVID_TRUST_CNTL 0x0f400u
+#define A6XX_RBBM_SECVID_TSB_CNTL   0x0f803u
+
 static struct {
 	vm_offset_t gcc, gpucc, smmu;
-	vm_offset_t gmu, pdc_cfg, pdc_seq, pool;
+	vm_offset_t gmu, pdc_cfg, pdc_seq, pool, gpu;
 	uint64_t pool_pa;
 	int smr, cb;
 	uint32_t hfi_seq, hfi_major;
@@ -1021,6 +1052,72 @@ a52g_hfi_tables(void)
 	return perf == 0 && bw == 0 && test == 0;
 }
 
+/* Read-only GX register snapshot (kgsl a6xx_reg.h dword offsets from 0x05000000). */
+static void
+a52g_gx_regs(const char *when)
+{
+	static const struct { uint32_t dw; const char *name; } regs[] = {
+		{ A6XX_RBBM_STATUS, "rbbm_status" }, { A6XX_RBBM_STATUS3, "rbbm_status3" },
+		{ A6XX_RBBM_INT_0_STATUS, "rbbm_int0" }, { A6XX_RBBM_CLOCK_CNTL, "rbbm_clock_cntl" },
+		{ A6XX_RBBM_SW_RESET_CMD, "rbbm_sw_reset" }, { A6XX_RBBM_GBIF_HALT, "rbbm_gbif_halt" },
+		{ A6XX_RBBM_GBIF_HALT_ACK, "rbbm_gbif_halt_ack" }, { A6XX_GBIF_HALT, "gbif_halt" },
+		{ A6XX_GBIF_HALT_ACK, "gbif_halt_ack" }, { A6XX_RBBM_SECVID_TRUST_CNTL, "secvid_trust_cntl" },
+		{ A6XX_RBBM_SECVID_TSB_CNTL, "secvid_tsb_cntl" }, { A6XX_CP_SQE_CNTL, "cp_sqe_cntl" },
+		{ A6XX_CP_SQE_INSTR_BASE_LO, "cp_sqe_base_lo" }, { A6XX_CP_SQE_INSTR_BASE_LO + 1u, "cp_sqe_base_hi" },
+		{ A6XX_CP_RB_BASE, "cp_rb_base" }, { A6XX_CP_HW_FAULT, "cp_hw_fault" },
+		{ A6XX_CP_PROTECT_STATUS, "cp_protect_status" }, { A6XX_CP_STATUS_1, "cp_status_1" },
+		{ A6XX_CP_MISC_CNTL, "cp_misc_cntl" }, { A6XX_RBBM_PERFCTR_CP_0_LO, "perfctr_cp0_lo" },
+	};
+	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i += 4u) {
+		a52g_log("A52GPU: gxreg %s %s %#x %s %#x %s %#x %s %#x\n", when,
+		    regs[i].name, a52g_rd(a52g.gpu, regs[i].dw * 4u), regs[i + 1u].name, a52g_rd(a52g.gpu, regs[i + 1u].dw * 4u),
+		    regs[i + 2u].name, a52g_rd(a52g.gpu, regs[i + 2u].dw * 4u), regs[i + 3u].name, a52g_rd(a52g.gpu, regs[i + 3u].dw * 4u));
+	}
+}
+
+static uint64_t
+a52g_gx_always_on(void)
+{
+	uint32_t hi = a52g_rd(a52g.gpu, A6XX_CP_ALWAYS_ON_COUNTER_HI * 4u), lo, hi2;
+	for (unsigned i = 0; i < 4u; ++i) {
+		lo = a52g_rd(a52g.gpu, A6XX_CP_ALWAYS_ON_COUNTER_LO * 4u);
+		hi2 = a52g_rd(a52g.gpu, A6XX_CP_ALWAYS_ON_COUNTER_HI * 4u);
+		if (hi2 == hi) {
+			break;
+		}
+		hi = hi2;
+	}
+	return ((uint64_t)hi << 32) | lo;
+}
+
+/* Phase 4 (level 7): with OOB_GPU still held and GX confirmed on, map the GPU
+ * register space and read it only (no GX register writes). Gate: the CP
+ * always-on counter (19.2 MHz) advances across a 1 s sleep. */
+static bool
+a52g_phase4(void)
+{
+	a52g_log("A52GPU: step 12 next: read-only GX register snapshot (OOB_GPU held)\n");
+	a52g_sleep(31000);
+	if (!a52g_gx_state("before-gx-read")) {
+		a52g_log("A52GPU: GX not on; no GX register read\n");
+		return false;
+	}
+	a52g.gpu = ml_io_map(A52G_GPU_PA, A52G_GPU_LEN);
+	if (!a52g.gpu) {
+		a52g_log("A52GPU: GPU register mapping failed\n");
+		return false;
+	}
+	uint64_t t0 = a52g_gx_always_on();
+	a52g_gx_regs("first");
+	a52g_sleep(1000);
+	uint64_t t1 = a52g_gx_always_on();
+	a52g_gx_regs("second");
+	(void)a52g_gx_state("after-gx-read");
+	a52g_log("A52GPU: gx always-on counter %#llx -> %#llx (+%llu in ~1 s; 19.2 MHz expected ~19200000)\n",
+	    (unsigned long long)t0, (unsigned long long)t1, (unsigned long long)(t1 - t0));
+	return t1 > t0 && t0 != 0xffffffffffffffffull;
+}
+
 /* Phase 3: after phase 2 (GMU booted with the GX rail voted, HFI up). Gate:
  * GX GDSC on and kgsl's gx_is_on after OOB_GPU. GPUCC_GX_GDSCR is only read. */
 static bool
@@ -1047,7 +1144,12 @@ a52g_phase3(void)
 		bool dcvs = a52g_oob(OOB_DCVS, "dcvs");
 		a52g_log("A52GPU: dcvs %s return %#x\n", dcvs ? "ACKED" : "TIMEOUT", a52g_gmu_rd(GMU_DCVS_RETURN));
 		a52g_oob_clear(OOB_DCVS);
-		(void)a52g_gx_state("after-dcvs");
+		bool gx_dcvs = a52g_gx_state("after-dcvs");
+		if (a52g.level >= 7) {
+			bool regs = gx_dcvs && a52g_phase4();
+			a52g_log("A52GPU: PHASE 4 %s\n", regs ? "GATE MET: GX registers readable, always-on counter running" :
+			    "stopped before the gate");
+		}
 		a52g_oob_clear(OOB_GPU);
 		a52g_sleep(2000);
 		(void)a52g_gx_state("after-oob-gpu-clear");
@@ -1179,7 +1281,7 @@ a52q_gpu_probe_start(void)
 		return 0;
 	}
 	a52g.started = true;
-	a52g.level = level > 6 ? 6 : level;
+	a52g.level = level > 7 ? 7 : level;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;

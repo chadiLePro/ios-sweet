@@ -323,9 +323,9 @@ def validate_payload(data, manifest):
     gpu_fw = manifest.get('gpu_firmware')
     if gpu_nodes or gpu_fw:
         if (len(gpu_nodes) != 1 or not gpu_fw or gpu_fw.get('sha256') != GMU_FW_SHA256 or
-                not any(f' a52qgpu={n}' in manifest.get('boot_args', '') for n in (5, 6)) or
+                not any(f' a52qgpu={n}' in manifest.get('boot_args', '') for n in (5, 6, 7)) or
                 adt.serialize(gpu_nodes[0]) != adt.serialize(gpu_fw_node(gpu_nodes[0].prop('gmu') or b''))):
-            raise ValueError('GPU firmware node differs from the pinned GMU image or GPU level 5/6')
+            raise ValueError('GPU firmware node differs from the pinned GMU image or GPU level 5-7')
     tests = [c for c in tree.children if c.name == 'a52q-ufs-selftest']
     ufs_test = manifest.get('ufs_selftest')
     if tests or ufs_test:
@@ -585,8 +585,8 @@ def main():
     p.add_argument('--text-console',action='store_true',help='opt-in bitmap mirror of the existing console; requires guarded hardware UI profile')
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
     p.add_argument('--no-migrate',default='',help='V65: a52qnomigrate=<comma list>; kernel refuses to exec these images (e.g. migrationpluginwrapper)')
-    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,7),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU)')
-    p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-6: directory holding the pinned a618_gmu.bin (kept outside git)')
+    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,8),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers)')
+    p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-7: directory holding the pinned a618_gmu.bin (kept outside git)')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
@@ -744,7 +744,7 @@ def main():
             ui_profile['var_write_development']=True
         gpu_fw = None
         if (a.gpu_probe >= 5) != bool(a.gpu_firmware):
-            raise ValueError('GPU levels 5-6 and --gpu-firmware go together')
+            raise ValueError('GPU levels 5-7 and --gpu-firmware go together')
         if a.gpu_firmware:
             if b'A52GPU: no GMU firmware in the ADT' not in kernel:
                 raise ValueError('kernel lacks the GPU phase 2 GMU loader')

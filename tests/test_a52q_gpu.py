@@ -1,4 +1,4 @@
-"""GPU phases 1-3: Adreno 618 CX power probe, GMU boot, GX via the GMU (docs/A52Q-GPU.md)."""
+"""GPU phases 1-4: Adreno 618 CX power probe, GMU boot, GX via the GMU, read-only GX registers (docs/A52Q-GPU.md)."""
 import hashlib
 import re
 import sys
@@ -43,13 +43,14 @@ class GpuProbeTests(unittest.TestCase):
         self.assertNotIn('a52g_wr(a52g.smmu', self.phase1)  # SMMU scan is read-only
         self.assertNotIn('GX_GDSCR,', self.body.replace('#define GPUCC_GX_GDSCR', ''))
         self.assertNotIn('a52g_wr(a52g.gpucc, GPUCC_GX_GDSCR', self.body)
-        for forbidden in ('scm', 'zap', 'sqe', 'vn_open', 'vnode'):
+        for forbidden in ('scm', 'zap', 'sqe.fw', 'a630_sqe', 'vn_open', 'vnode'):
             self.assertNotIn(forbidden, self.body.lower())
+        self.assertNotIn('a52g_wr(a52g.gpu,', self.body)  # GX registers are only read
 
     def test_phase2_gated_and_paused(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
         self.assertIn('if (a52g.level >= 5) {\n\t\tbool gate = a52g_phase2();', th)
-        self.assertIn('a52g.level = level > 6 ? 6 : level;', self.body)
+        self.assertIn('a52g.level = level > 7 ? 7 : level;', self.body)
         p2 = self.func('a52g_phase2')
         order = [p2.index(s) for s in ('a52g_gmu_firmware()', 'a52g_gmu_memory()', 'a52g_smmu_gmu_bank()',
                                        'a52g_rpmh_ucode()', 'a52g_gmu_start(fw)', 'a52g_hfi()')]
@@ -114,6 +115,23 @@ class GpuProbeTests(unittest.TestCase):
         for name in ('"gfx.lvl"', '"cx.lvl"', '"mx.lvl"', '"CN0"', '"MC0"', '"SH0"', '"ACV"'):
             self.assertIn(name, self.func('a52g_votes'))
 
+    def test_phase4_read_only_under_oob_gpu(self):
+        p3 = self.func('a52g_phase3')
+        # GX registers are read only while OOB_GPU is held and GX was just confirmed on.
+        self.assertIn('if (a52g.level >= 7) {\n\t\t\tbool regs = gx_dcvs && a52g_phase4();', p3)
+        self.assertLess(p3.index('a52g_oob(OOB_GPU'), p3.index('a52g_phase4()'))
+        self.assertLess(p3.index('a52g_phase4()'), p3.index('a52g_oob_clear(OOB_GPU)'))
+        p4 = self.func('a52g_phase4')
+        i = p4.index('step 12 next')
+        self.assertIn('a52g_sleep(31000);', p4[i:i + 140])
+        self.assertLess(p4.index('a52g_gx_state("before-gx-read")'), p4.index('ml_io_map(A52G_GPU_PA'))
+        for needed in ('#define A52G_GPU_PA                 0x05000000u', '#define A52G_GPU_LEN                0x40000u',
+                       '#define A6XX_CP_ALWAYS_ON_COUNTER_LO 0x00980u', '#define A6XX_RBBM_STATUS            0x00210u',
+                       '#define A6XX_RBBM_SECVID_TRUST_CNTL 0x0f400u'):
+            self.assertIn(needed, self.body)
+        self.assertNotIn('a52g_wr(a52g.gpu,', self.body)
+        self.assertNotIn('*(volatile uint32_t *)(a52g.gpu', self.body)
+
     def test_cx_gdsc_before_gpu_clocks_linux_order(self):
         # V89r3: memnoc_gfx stays CLK_OFF while the CX GDSC is collapsed; Linux
         # (kgsl GMU) enables vddcx first, then gmu/cxo/axi/memnoc clocks.
@@ -146,7 +164,7 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_payload_option(self):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,7)", tool)
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,8)", tool)
         self.assertIn("p.add_argument('--gpu-firmware',type=Path", tool)
         self.assertIn("if (a.gpu_probe >= 5) != bool(a.gpu_firmware):", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)
