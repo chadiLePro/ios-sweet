@@ -43,14 +43,19 @@ class GpuProbeTests(unittest.TestCase):
         self.assertNotIn('a52g_wr(a52g.smmu', self.phase1)  # SMMU scan is read-only
         self.assertNotIn('GX_GDSCR,', self.body.replace('#define GPUCC_GX_GDSCR', ''))
         self.assertNotIn('a52g_wr(a52g.gpucc, GPUCC_GX_GDSCR', self.body)
-        for forbidden in ('scm', 'zap', 'sqe.fw', 'a630_sqe', 'vn_open', 'vnode'):
+        for forbidden in ('sqe.fw', 'a630_sqe', 'vn_open', 'vnode', 'cp_set_secure_mode'):
             self.assertNotIn(forbidden, self.body.lower())
+        # Phase 1 itself never talks to TrustZone or the zap shader.
+        th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
+        for code in (self.func('a52g_cx_power'), th[:th.index('if (a52g.level >= 5)')]):
+            self.assertNotIn('a52g_scm(', code)
+            self.assertNotIn('a52g_phase5(', code)
         self.assertNotIn('a52g_wr(a52g.gpu,', self.body)  # GX registers are only read
 
     def test_phase2_gated_and_paused(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
         self.assertIn('if (a52g.level >= 5) {\n\t\tbool gate = a52g_phase2();', th)
-        self.assertIn('a52g.level = level > 7 ? 7 : level;', self.body)
+        self.assertIn('a52g.level = level > 8 ? 8 : level;', self.body)
         p2 = self.func('a52g_phase2')
         order = [p2.index(s) for s in ('a52g_gmu_firmware()', 'a52g_gmu_memory()', 'a52g_smmu_gmu_bank()',
                                        'a52g_rpmh_ucode()', 'a52g_gmu_start(fw)', 'a52g_hfi()')]
@@ -132,6 +137,33 @@ class GpuProbeTests(unittest.TestCase):
         self.assertNotIn('a52g_wr(a52g.gpu,', self.body)
         self.assertNotIn('*(volatile uint32_t *)(a52g.gpu', self.body)
 
+    def test_phase5_zap_via_pas_only(self):
+        p3 = self.func('a52g_phase3')
+        self.assertIn('if (regs && a52g.level >= 8) {\n\t\t\t\tbool zap = a52g_phase5();', p3)
+        self.assertLess(p3.index('a52g_phase5()'), p3.index('a52g_oob_clear(OOB_GPU)'))
+        # One SMC site, PIL service only, PAS id 13 only.
+        self.assertEqual(self.body.count('"smc #0"'), 1)
+        self.assertIn('"smc #0"', self.func('a52g_smc'))
+        self.assertEqual(len(re.findall(r'a52g_smc\(x\);', self.body)), 1)
+        self.assertIn('a52g_smc(x);', self.func('a52g_scm'))
+        self.assertIn('uint64_t a0 = SCM_SIP_STD(SCM_SVC_PIL, cmd)', self.func('a52g_scm'))
+        calls = re.findall(r'a52g_scm\((\w+), [^,]+, (\w+)', self.body)
+        self.assertEqual(sorted({c for c, _ in calls}), ['PAS_AUTH_AND_RESET', 'PAS_INIT_IMAGE', 'PAS_IS_SUPPORTED',
+                                                         'PAS_MEM_SETUP', 'PAS_SHUTDOWN'])
+        self.assertTrue(all(pas == 'PAS_GPU' for _, pas in calls), calls)
+        for needed in ('#define PAS_GPU                 13u', '#define ZAP_REGION_PA           0x93b15000u',
+                       '#define SCM_SVC_PIL             2u', '#define POOL_ZAP_META   0x14000u',
+                       '#define POOL_LEN        0x16000u', 'a52g_scm(PAS_INIT_IMAGE, 2u | (2u << 6), PAS_GPU'):
+            self.assertIn(needed, self.body)
+        p5 = self.func('a52g_phase5')
+        i = p5.index('step 13 next')
+        self.assertIn('a52g_sleep(31000);', p5[i:i + 160])
+        order = [p5.index(s) for s in ('a52g_zap_firmware(', 'PAS_IS_SUPPORTED', 'PAS_INIT_IMAGE', 'PAS_MEM_SETUP',
+                                       'ml_io_map(ZAP_REGION_PA', 'PAS_AUTH_AND_RESET', 'PAS_SHUTDOWN')]
+        self.assertEqual(order, sorted(order))
+        # The zap region is outside XNU RAM (0x106000000..) and is the only new write target.
+        self.assertEqual(self.body.count('ml_io_map(ZAP_REGION_PA'), 1)
+
     def test_cx_gdsc_before_gpu_clocks_linux_order(self):
         # V89r3: memnoc_gfx stays CLK_OFF while the CX GDSC is collapsed; Linux
         # (kgsl GMU) enables vddcx first, then gmu/cxo/axi/memnoc clocks.
@@ -164,7 +196,7 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_payload_option(self):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,8)", tool)
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,9)", tool)
         self.assertIn("p.add_argument('--gpu-firmware',type=Path", tool)
         self.assertIn("if (a.gpu_probe >= 5) != bool(a.gpu_firmware):", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)
@@ -186,6 +218,15 @@ class GpuFirmwareNodeTests(unittest.TestCase):
             n = a52q_payload.gpu_fw_node(data)
             self.assertEqual(n.prop('gmu'), data)
             self.assertEqual(n.prop('sha256'), hashlib.sha256(data).digest())
+            self.assertIsNone(n.prop('zap-mdt'))
+            d = fw.parent
+            zap = ((d / 'a615_zap.mdt').read_bytes(), (d / 'a615_zap.b02').read_bytes())
+            z = a52q_payload.gpu_fw_node(data, zap)
+            self.assertEqual((z.prop('zap-mdt'), z.prop('zap-b02')), zap)
+            with self.assertRaises(ValueError):
+                a52q_payload.gpu_fw_node(data, (zap[0], zap[1][:-4] + bytes(4)))
+        self.assertEqual(a52q_payload.ZAP_MDT_SHA256, 'c4c1b3d9c461e7c6985a4fa3f25ba39d6f31e3298382cee6e9810609ed95eb91')
+        self.assertEqual(a52q_payload.ZAP_B02_SHA256, '61be42f041eb6051eb9f56beb1f98ed97ab21faf2ef2df6b9151ba1a46aae878')
 
 
 if __name__ == '__main__':

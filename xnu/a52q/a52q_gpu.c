@@ -1,7 +1,7 @@
 /*
  * A52 GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 clock/CX power probe.
  * Included at the end of sweet_rpmh.c on A52 only. Does nothing unless the
- * boot-arg a52qgpu=N (1..7) is set; levels are cumulative:
+ * boot-arg a52qgpu=N (1..8) is set; levels are cumulative:
  *   1  read-only snapshot of the GCC GPU branch clocks; GPUCC registers are
  *      read only if gcc_gpu_cfg_ahb_clk is already running (else stop).
  *   2  enable gcc_gpu_cfg_ahb_clk if needed, then the GPUCC snapshot.
@@ -25,7 +25,10 @@
  *   7  phase 4: with OOB_GPU still held after DCVS and GX re-checked on, map the
  *      GPU registers (0x05000000) and read RBBM/CP/GBIF/SECVID state twice, 1 s
  *      apart (gate: the CP always-on counter advances). No GX register writes.
- * Nothing executes on the GPU core yet; zap and SQE are later phases. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
+ *   8  phase 5: still under OOB_GPU, hand the pinned a615_zap (ADT zap-mdt/zap-b02)
+ *      to TrustZone PAS 13 (is_supported, init_image, mem_setup into the
+ *      reserved pil_gpu_mem 0x93b15000, auth_and_reset; gate: TZ accepts it).
+ * Nothing executes on the GPU core yet; SQE, CP and leaving secure mode are later phases. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
  * ios-flame sweet_a6xx.c (MIT, Copyright the ios-flame authors). Offsets: LineageOS android_kernel_samsung_sm7125 f6bbda4
@@ -96,6 +99,10 @@ static bool a52g_phase3(void);
 static void a52g_gx_regs(const char *when);
 static uint64_t a52g_gx_always_on(void);
 static bool a52g_phase4(void);
+static void a52g_smc(uint64_t *x);
+static int64_t a52g_scm(uint32_t cmd, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *res);
+static bool a52g_zap_firmware(const uint8_t **mdt, unsigned *mlen, const uint8_t **b02, unsigned *blen);
+static bool a52g_phase5(void);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -183,7 +190,23 @@ static bool a52g_phase4(void);
 #define POOL_LOG        0x07000u
 #define POOL_HFI        0x08000u   /* 0x5000: kgsl HFIMEM_SIZE page aligned */
 #define POOL_DUMP       0x10000u   /* 16 KiB */
-#define POOL_LEN        0x14000u
+#define POOL_ZAP_META   0x14000u   /* phase 5: zap .mdt for TrustZone (8 KiB, never GMU-mapped) */
+#define POOL_LEN        0x16000u
+
+/* ---- phase 5 (zap shader via TrustZone PAS; Linux qcom_scm / mdt_loader,
+ * modelled on ios-flame sweet_gpu.c zap_load, MIT) ---- */
+#define SCM_SIP_STD(svc, cmd)   (0x42000000ull | ((uint64_t)(svc) << 8) | (cmd))  /* SMCCC std, SMC64, SiP */
+#define SCM_SVC_PIL             2u
+#define PAS_INIT_IMAGE          1u
+#define PAS_MEM_SETUP           2u
+#define PAS_AUTH_AND_RESET      5u
+#define PAS_SHUTDOWN            6u
+#define PAS_IS_SUPPORTED        7u
+#define PAS_GPU                 13u        /* sdmmagpie-gpu.dtsi qcom,pas-id */
+#define SCM_INTERRUPTED         1
+#define SCM_EBUSY               (-12)
+#define ZAP_REGION_PA           0x93b15000u  /* atoll.dtsi pil_gpu_mem, no-map, outside XNU RAM */
+#define ZAP_REGION_LEN          0x2000u
 #define CACHES_LEN      (2u * GVA_CACHE_LEN)
 
 /* HFI (kgsl_hfi.h): 4 queues of 4 KiB after a 16-byte aligned table. */
@@ -1118,6 +1141,154 @@ a52g_phase4(void)
 	return t1 > t0 && t0 != 0xffffffffffffffffull;
 }
 
+/* SMCCC call with the QCOM A6 quirk: x0..x6 in, x0..x3 and x6 out. */
+static void
+a52g_smc(uint64_t *x)
+{
+	register uint64_t x0 __asm__("x0") = x[0];
+	register uint64_t x1 __asm__("x1") = x[1];
+	register uint64_t x2 __asm__("x2") = x[2];
+	register uint64_t x3 __asm__("x3") = x[3];
+	register uint64_t x4 __asm__("x4") = x[4];
+	register uint64_t x5 __asm__("x5") = x[5];
+	register uint64_t x6 __asm__("x6") = x[6];
+	__asm__ volatile ("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "+r"(x6) : :
+	    "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory");
+	x[0] = x0;
+	x[1] = x1;
+	x[2] = x2;
+	x[3] = x3;
+	x[6] = x6;
+}
+
+/* Linux qcom_scm-smc: resubmit on INTERRUPTED (x0 = 1, session in x6), retry
+ * EBUSY. Returns x0 (0 = call done); *res = x1 (the service's result). */
+static int64_t
+a52g_scm(uint32_t cmd, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *res)
+{
+	uint64_t x[7];
+	for (unsigned busy = 0; busy < 20u; ++busy) {
+		uint64_t a0 = SCM_SIP_STD(SCM_SVC_PIL, cmd), a6 = 0;
+		for (unsigned i = 0; i < 100000u; ++i) {
+			x[0] = a0;
+			x[1] = arginfo;
+			x[2] = a;
+			x[3] = b;
+			x[4] = c;
+			x[5] = 0;
+			x[6] = a6;
+			a52g_smc(x);
+			if ((int64_t)x[0] != SCM_INTERRUPTED) {
+				break;
+			}
+			a0 = x[0];
+			a6 = x[6];
+		}
+		if ((int64_t)x[0] != SCM_EBUSY) {
+			break;
+		}
+		a52g_sleep(30);
+	}
+	*res = x[1];
+	return (int64_t)x[0];
+}
+
+static bool
+a52g_zap_firmware(const uint8_t **mdt, unsigned *mlen, const uint8_t **b02, unsigned *blen)
+{
+	DTEntry node;
+	void const *m = NULL, *s = NULL;
+	unsigned int ms = 0, ss = 0;
+	if (SecureDTLookupEntry(NULL, "/a52q-gpu-fw", &node) != kSuccess ||
+	    SecureDTGetProperty(node, "zap-mdt", &m, &ms) != kSuccess ||
+	    SecureDTGetProperty(node, "zap-b02", &s, &ss) != kSuccess) {
+		a52g_log("A52GPU: no zap shader in the ADT (/a52q-gpu-fw zap-mdt/zap-b02); phase 5 stops\n");
+		return false;
+	}
+	const uint8_t *e = m;
+	/* ELF32 header + 3 program headers; segment 2 is the one relocatable load segment. */
+	uint32_t phoff = a52g_le32(e + 28), seg_filesz = ms >= 0x94u ? a52g_le32(e + phoff + 2u * 32u + 16u) : 0;
+	a52g_log("A52GPU: zap mdt %u bytes b02 %u bytes phoff %#x seg2 filesz %#x\n", ms, ss, phoff, seg_filesz);
+	if (ms < 0x94u || ms > 0x2000u || (ms & 3u) || e[0] != 0x7f || e[1] != 'E' || e[4] != 1u || phoff != 0x34u ||
+	    ss == 0 || ss > ZAP_REGION_LEN || (ss & 3u) || seg_filesz != ss) {
+		a52g_log("A52GPU: zap shader layout unexpected; phase 5 stops\n");
+		return false;
+	}
+	*mdt = m;
+	*mlen = ms;
+	*b02 = s;
+	*blen = ss;
+	return true;
+}
+
+/* Phase 5 (level 8): with OOB_GPU held and GX on, hand the zap shader to
+ * TrustZone the way Linux qcom_mdt_load + qcom_scm_pas_* do for PAS 13:
+ * metadata (.mdt) by physical address, the load segment into the reserved
+ * pil_gpu_mem region, then auth-and-reset. The CP does not run yet, so the
+ * GPU stays in secure mode here (CP_SET_SECURE_MODE is phase 6); the gate is
+ * TrustZone accepting the image. On a failure after init, PAS shutdown. */
+static bool
+a52g_phase5(void)
+{
+	const uint8_t *mdt, *b02;
+	unsigned mlen, blen;
+	uint64_t res = 0;
+	a52g_log("A52GPU: step 13 next: zap shader through TrustZone PAS 13 (supported, init image, mem setup, auth)\n");
+	a52g_sleep(31000);
+	if (!a52g_zap_firmware(&mdt, &mlen, &b02, &blen) || !a52g_gx_state("before-zap")) {
+		return false;
+	}
+	int64_t rc = a52g_scm(PAS_IS_SUPPORTED, 1u, PAS_GPU, 0, 0, &res);
+	a52g_log("A52GPU: scm pas is_supported(13) rc %lld res %llu\n", (long long)rc, (unsigned long long)res);
+	if (rc != 0 || res != 1u) {
+		return false;
+	}
+	for (unsigned i = 0; i < mlen; i += 4u) {
+		a52g_pw(POOL_ZAP_META + i, a52g_le32(mdt + i));
+	}
+	__asm__ volatile ("dsb sy" ::: "memory");
+	rc = a52g_scm(PAS_INIT_IMAGE, 2u | (2u << 6), PAS_GPU, a52g.pool_pa + POOL_ZAP_META, 0, &res);
+	a52g_log("A52GPU: scm pas init_image(13, meta pa %#llx) rc %lld res %#llx\n",
+	    (unsigned long long)(a52g.pool_pa + POOL_ZAP_META), (long long)rc, (unsigned long long)res);
+	if (rc != 0 || res != 0) {
+		return false;
+	}
+	/* Linux __qcom_mdt_load (relocatable): mem_setup(start, ALIGN(end, 4K) - start), then copy. */
+	uint32_t setup_len = (blen + 0xfffu) & ~0xfffu;
+	rc = a52g_scm(PAS_MEM_SETUP, 3u, PAS_GPU, ZAP_REGION_PA, setup_len, &res);
+	a52g_log("A52GPU: scm pas mem_setup(13, %#x, %#x) rc %lld res %#llx\n", ZAP_REGION_PA, setup_len,
+	    (long long)rc, (unsigned long long)res);
+	bool ok = rc == 0 && res == 0;
+	vm_offset_t zap = ok ? ml_io_map(ZAP_REGION_PA, ZAP_REGION_LEN) : 0;
+	if (ok && !zap) {
+		a52g_log("A52GPU: zap region mapping failed\n");
+		ok = false;
+	}
+	if (ok) {
+		for (unsigned i = 0; i < setup_len; i += 4u) {
+			a52g_wr(zap, i, i < blen ? a52g_le32(b02 + i) : 0);
+		}
+		unsigned bad = 0;
+		for (unsigned i = 0; i < blen; i += 4u) {
+			bad += a52g_rd(zap, i) != a52g_le32(b02 + i);
+		}
+		a52g_log("A52GPU: zap segment %u bytes at %#x, %u readback mismatches\n", blen, ZAP_REGION_PA, bad);
+		ok = bad == 0;
+	}
+	if (ok) {
+		rc = a52g_scm(PAS_AUTH_AND_RESET, 1u, PAS_GPU, 0, 0, &res);
+		a52g_log("A52GPU: scm pas auth_and_reset(13) rc %lld res %#llx\n", (long long)rc, (unsigned long long)res);
+		ok = rc == 0 && res == 0;
+	}
+	if (!ok) {
+		rc = a52g_scm(PAS_SHUTDOWN, 1u, PAS_GPU, 0, 0, &res);
+		a52g_log("A52GPU: scm pas shutdown(13) rc %lld res %#llx\n", (long long)rc, (unsigned long long)res);
+	}
+	(void)a52g_gx_state("after-zap");
+	a52g_gx_regs("after-zap");
+	return ok;
+}
+
 /* Phase 3: after phase 2 (GMU booted with the GX rail voted, HFI up). Gate:
  * GX GDSC on and kgsl's gx_is_on after OOB_GPU. GPUCC_GX_GDSCR is only read. */
 static bool
@@ -1149,6 +1320,11 @@ a52g_phase3(void)
 			bool regs = gx_dcvs && a52g_phase4();
 			a52g_log("A52GPU: PHASE 4 %s\n", regs ? "GATE MET: GX registers readable, always-on counter running" :
 			    "stopped before the gate");
+			if (regs && a52g.level >= 8) {
+				bool zap = a52g_phase5();
+				a52g_log("A52GPU: PHASE 5 %s\n", zap ? "GATE MET: TrustZone authenticated the zap shader (PAS 13)" :
+				    "stopped before the gate");
+			}
 		}
 		a52g_oob_clear(OOB_GPU);
 		a52g_sleep(2000);
@@ -1281,7 +1457,7 @@ a52q_gpu_probe_start(void)
 		return 0;
 	}
 	a52g.started = true;
-	a52g.level = level > 7 ? 7 : level;
+	a52g.level = level > 8 ? 8 : level;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;

@@ -25,12 +25,23 @@ A52Q_ECID = 0x4135325100000001  # 'A52Q' + 1, synthetic (never the phone's ECID)
 # in git). The payload embeds exactly this image in ADT /a52q-gpu-fw.
 GMU_FW_NAME, GMU_FW_LEN = 'a618_gmu.bin', 32768
 GMU_FW_SHA256 = '9ef10b2b179054fb57af25008e29feb24300c2eaaeabf907bd741786bbacbf2e'
+# GPU phase 5 (level 8): the A615-family zap shader for TrustZone PAS 13, also from
+# the phone's /vendor/firmware and never in git. a615_zap.mdt = ELF header + hash
+# segment (= b00 + b01); a615_zap.b02 = the one relocatable load segment.
+ZAP_MDT_NAME, ZAP_MDT_SHA256 = 'a615_zap.mdt', 'c4c1b3d9c461e7c6985a4fa3f25ba39d6f31e3298382cee6e9810609ed95eb91'
+ZAP_B02_NAME, ZAP_B02_SHA256 = 'a615_zap.b02', '61be42f041eb6051eb9f56beb1f98ed97ab21faf2ef2df6b9151ba1a46aae878'
 
 
-def gpu_fw_node(data):
+def gpu_fw_node(data, zap=None):
     if len(data) != GMU_FW_LEN or hashlib.sha256(data).hexdigest() != GMU_FW_SHA256:
         raise ValueError('GMU firmware is not the pinned a618_gmu.bin')
-    return node('a52q-gpu-fw', [('gmu', data), ('sha256', bytes.fromhex(GMU_FW_SHA256))])
+    props = [('gmu', data), ('sha256', bytes.fromhex(GMU_FW_SHA256))]
+    if zap is not None:
+        mdt, b02 = zap
+        if (hashlib.sha256(mdt).hexdigest() != ZAP_MDT_SHA256 or hashlib.sha256(b02).hexdigest() != ZAP_B02_SHA256):
+            raise ValueError('zap shader is not the pinned a615_zap.mdt/.b02')
+        props += [('zap-mdt', mdt), ('zap-b02', b02)]
+    return node('a52q-gpu-fw', props)
 
 
 def qemu_placement(banks, total, excluded):
@@ -95,7 +106,7 @@ def validate_bootstrap_init(data):
 
 
 def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None, display_test=None, ufs_root=None,
-             local_boot_manifest=None, development_ui_profile=None, smp_mpidrs=None, gpu_fw=None):
+             local_boot_manifest=None, development_ui_profile=None, smp_mpidrs=None, gpu_fw=None, gpu_zap=None):
     if base % BLOCK or total < 4 * BLOCK or total % BLOCK or not 16 <= intid < 32:
         raise ValueError('unsupported bootstrap memory/timer geometry')
     memory = total - PANIC
@@ -159,7 +170,7 @@ def make_adt(base, total, gic, frequency, intid, mpidr, seed=None, ufs_test=None
         from a52q_ufs_selftest import adt_node
         result.children.append(adt_node(ufs_test))
     if gpu_fw is not None:
-        result.children.append(gpu_fw_node(gpu_fw))
+        result.children.append(gpu_fw_node(gpu_fw, gpu_zap))
     if display_test:
         from a52q_display_selftest import adt_node
         result.children.append(adt_node(display_test))
@@ -323,9 +334,11 @@ def validate_payload(data, manifest):
     gpu_fw = manifest.get('gpu_firmware')
     if gpu_nodes or gpu_fw:
         if (len(gpu_nodes) != 1 or not gpu_fw or gpu_fw.get('sha256') != GMU_FW_SHA256 or
-                not any(f' a52qgpu={n}' in manifest.get('boot_args', '') for n in (5, 6, 7)) or
-                adt.serialize(gpu_nodes[0]) != adt.serialize(gpu_fw_node(gpu_nodes[0].prop('gmu') or b''))):
-            raise ValueError('GPU firmware node differs from the pinned GMU image or GPU level 5-7')
+                not any(f' a52qgpu={n}' in manifest.get('boot_args', '') for n in ((8,) if gpu_nodes[0].prop('zap-mdt') else (5, 6, 7))) or
+                bool(gpu_nodes[0].prop('zap-mdt')) != (gpu_fw.get('zap_mdt_sha256') == ZAP_MDT_SHA256) or
+                adt.serialize(gpu_nodes[0]) != adt.serialize(gpu_fw_node(gpu_nodes[0].prop('gmu') or b'',
+                    (gpu_nodes[0].prop('zap-mdt'), gpu_nodes[0].prop('zap-b02') or b'') if gpu_nodes[0].prop('zap-mdt') else None))):
+            raise ValueError('GPU firmware node differs from the pinned GMU/zap images or GPU level 5-8')
     tests = [c for c in tree.children if c.name == 'a52q-ufs-selftest']
     ufs_test = manifest.get('ufs_selftest')
     if tests or ufs_test:
@@ -585,8 +598,8 @@ def main():
     p.add_argument('--text-console',action='store_true',help='opt-in bitmap mirror of the existing console; requires guarded hardware UI profile')
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
     p.add_argument('--no-migrate',default='',help='V65: a52qnomigrate=<comma list>; kernel refuses to exec these images (e.g. migrationpluginwrapper)')
-    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,8),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers)')
-    p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-7: directory holding the pinned a618_gmu.bin (kept outside git)')
+    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,9),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers, 8 = phase 5 zap shader via TrustZone)')
+    p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-8: directory holding the pinned a618_gmu.bin (kept outside git)')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
@@ -742,14 +755,18 @@ def main():
             if ui_profile is None or not ui_profile.get('var_plan') or b'A52W1 ' not in kernel:
                 raise ValueError('var writes need the guarded full-root profile, var extent and compiled bounded writer')
             ui_profile['var_write_development']=True
-        gpu_fw = None
+        gpu_fw = gpu_zap = None
         if (a.gpu_probe >= 5) != bool(a.gpu_firmware):
-            raise ValueError('GPU levels 5-7 and --gpu-firmware go together')
+            raise ValueError('GPU levels 5-8 and --gpu-firmware go together')
         if a.gpu_firmware:
             if b'A52GPU: no GMU firmware in the ADT' not in kernel:
                 raise ValueError('kernel lacks the GPU phase 2 GMU loader')
             gpu_fw = (a.gpu_firmware / GMU_FW_NAME).read_bytes()
-            gpu_fw_node(gpu_fw)
+            if a.gpu_probe >= 8:
+                if b'A52GPU: no zap shader in the ADT' not in kernel:
+                    raise ValueError('kernel lacks the GPU phase 5 zap loader')
+                gpu_zap = ((a.gpu_firmware / ZAP_MDT_NAME).read_bytes(), (a.gpu_firmware / ZAP_B02_NAME).read_bytes())
+            gpu_fw_node(gpu_fw, gpu_zap)
         tree_path = a.out.with_suffix('.adt')
         smp_mpidrs = None
         if a.no_migrate and (len(a.no_migrate) > 95 or not re.fullmatch(r'[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*', a.no_migrate)):
@@ -760,7 +777,7 @@ def main():
             smp_mpidrs = smp_topology(a.evidence, a.smp_cpus)
         tree_path.write_bytes(adt.serialize(make_adt(base, total, gic, hz, intid, mpidr,
             ufs_test=ufs_test, display_test=display_test, ufs_root=ufs_root, local_boot_manifest=local_manifest, development_ui_profile=ui_profile,
-            smp_mpidrs=smp_mpidrs, gpu_fw=gpu_fw)))
+            smp_mpidrs=smp_mpidrs, gpu_fw=gpu_fw, gpu_zap=gpu_zap)))
         boot_args = (f'debug=0xc serial=3 cpus={a.smp_cpus} keepsyms=1 -v -noprogress rd=' +
                                        ('a52ios0' if a.ufs_ios_root_plan else 'a52root0' if ufs_root else 'md0') +
                                        (' unentitled_ios_sim_launch=1' if a.ios_exec_development else '') +
@@ -813,6 +830,8 @@ def main():
         if gpu_fw is not None:
             report['gpu_firmware'] = {'file': GMU_FW_NAME, 'bytes': len(gpu_fw), 'sha256': GMU_FW_SHA256,
                                       'source': 'phone /vendor/firmware; embedded in ADT /a52q-gpu-fw, not in git'}
+            if gpu_zap is not None:
+                report['gpu_firmware'].update(zap_mdt_sha256=ZAP_MDT_SHA256, zap_b02_sha256=ZAP_B02_SHA256)
         validate_payload(payload, report)
         a.out.write_bytes(payload)
         a.out.with_suffix(a.out.suffix + '.json').write_text(json.dumps(report, indent=2) + '\n')
