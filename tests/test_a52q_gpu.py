@@ -1,9 +1,12 @@
-"""GPU phase 1: Adreno 618 CX power probe (docs/A52Q-GPU.md)."""
+"""GPU phases 1-2: Adreno 618 CX power probe and GMU boot (docs/A52Q-GPU.md)."""
+import hashlib
 import re
+import sys
 import unittest
 from pathlib import Path
 
 A52Q = Path(__file__).resolve().parents[1] / 'xnu' / 'a52q'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 
 
 def strip(text):
@@ -13,6 +16,12 @@ def strip(text):
 class GpuProbeTests(unittest.TestCase):
     text = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
     body = strip(text)
+    phase1 = body[:body.index('static uint32_t\na52g_gmu_rd(')]
+
+    def func(self, name):
+        f = self.body[self.body.index(name + '(void)\n{') if name + '(void)\n{' in self.body else
+                      self.body.index('\n' + name + '(') + 1:]
+        return f[:f.index('\n}\n')]
 
     def test_off_unless_boot_arg(self):
         start = self.body[self.body.index('a52q_gpu_probe_start(void)\n{'):]
@@ -27,14 +36,46 @@ class GpuProbeTests(unittest.TestCase):
             self.assertIn(needed, self.body)
 
     def test_phase1_never_powers_gx_or_runs_gpu(self):
-        writes = re.findall(r'a52g_wr\(a52g\.(\w+), (\w+)', self.body)
+        writes = re.findall(r'a52g_wr\(a52g\.(\w+), (\w+)', self.phase1)
         self.assertTrue(writes)
         for base, reg in writes:
             self.assertIn(base, ('gpucc',), (base, reg))
-            self.assertNotEqual(reg, 'GPUCC_GX_GDSCR')
-        self.assertNotIn('a52g_wr(a52g.smmu', self.body)  # SMMU scan is read-only
-        for forbidden in ('scm', 'zap', 'sqe', 'gmu.bin'):
-            self.assertNotIn(forbidden, self.body.lower().replace('gpucc_gmu', '').replace('cx_gmu', ''))
+        self.assertNotIn('a52g_wr(a52g.smmu', self.phase1)  # SMMU scan is read-only
+        self.assertNotIn('GX_GDSCR,', self.body.replace('#define GPUCC_GX_GDSCR', ''))
+        self.assertNotIn('a52g_wr(a52g.gpucc, GPUCC_GX_GDSCR', self.body)
+        for forbidden in ('scm', 'zap', 'sqe', 'vn_open', 'vnode'):
+            self.assertNotIn(forbidden, self.body.lower())
+
+    def test_phase2_gated_and_paused(self):
+        th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
+        self.assertIn('if (a52g.level >= 5) {\n\t\tbool gate = a52g_phase2();', th)
+        self.assertIn('a52g.level = level > 5 ? 5 : level;', self.body)
+        p2 = self.func('a52g_phase2')
+        order = [p2.index(s) for s in ('a52g_gmu_firmware()', 'a52g_gmu_memory()', 'a52g_smmu_gmu_bank()',
+                                       'a52g_rpmh_ucode()', 'a52g_gmu_start(fw)', 'a52g_hfi()')]
+        self.assertEqual(order, sorted(order))
+        for step in ('step 5 next', 'step 6 next', 'step 7 next', 'step 8 next'):
+            i = p2.index(step)
+            self.assertIn('a52g_sleep(31000);', p2[i:i + 140])
+        # SMMU writes only in the GMU bank setup; firmware only from the ADT.
+        smmu_writes = [m.start() for m in re.finditer(r'a52g_wr\(a52g\.smmu', self.body)]
+        bank = self.body.index('a52g_smmu_gmu_bank(void)\n{')
+        self.assertTrue(smmu_writes)
+        self.assertTrue(all(bank < i < bank + len(self.func('a52g_smmu_gmu_bank')) for i in smmu_writes))
+        self.assertIn('SecureDTLookupEntry(NULL, "/a52q-gpu-fw", &node)', self.body)
+
+    def test_phase2_a618_values(self):
+        for needed in ('{ 0x15df, 2 }', '{ 0x157e, 0x30090 }', '{ 0x1140, 0x80000001u }',
+                       '#define GMU_CHIPID              0x06018000u', '#define GMU_FENCE_RANGE_MASK    0x80a008a0u',
+                       '#define GMU_ITCM_START          0x1b400u', '#define GMU_BOOTED              0xbabeface',
+                       '4u | (10u << 8), 5u | (40u << 8)', '#define GMU_SID         5u',
+                       'a52g_gmu_wr(GMU_CM3_BOOT_CONFIG, 2u);', '#define GVA_HFI         0x60100000u'):
+            self.assertIn(needed, self.body)
+        start = self.func('a52g_gmu_start')
+        self.assertLess(start.index('GMU_ITCM_START + i'), start.index('GMU_CM3_SYSRESET, 0)'))
+        self.assertLess(start.index('GMU_HFI_QTBL_ADDR'), start.index('GMU_CM3_SYSRESET, 0)'))
+        self.assertIn('ios-flame', self.text)
+        self.assertIn('MIT', self.text)
 
     def test_cx_gdsc_before_gpu_clocks_linux_order(self):
         # V89r3: memnoc_gfx stays CLK_OFF while the CX GDSC is collapsed; Linux
@@ -49,7 +90,7 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_steps_logged_and_paused_before_writes(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
-        for step in ('step 2 next', 'step 3 next', 'step 4 next'):
+        for step in ('step 2 next', 'step 3 next', 'step 4 next'):  # phase 1
             i = th.index(step)
             self.assertIn('a52g_sleep(31000);', th[i:i + 120])
         self.assertIn('level 1 stops before GPUCC', th)
@@ -68,10 +109,28 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_payload_option(self):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,5)", tool)
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,6)", tool)
+        self.assertIn("p.add_argument('--gpu-firmware',type=Path", tool)
+        self.assertIn("if (a.gpu_probe == 5) != bool(a.gpu_firmware):", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)
         self.assertIn("p.add_argument('--no-ddr-vote',action='store_true'", tool)
         self.assertIn("(' a52qddr=0' if a.no_ddr_vote else '')", tool)
+
+
+
+class GpuFirmwareNodeTests(unittest.TestCase):
+    def test_only_pinned_image(self):
+        import a52q_payload
+        self.assertEqual(a52q_payload.GMU_FW_SHA256,
+                         '9ef10b2b179054fb57af25008e29feb24300c2eaaeabf907bd741786bbacbf2e')
+        with self.assertRaises(ValueError):
+            a52q_payload.gpu_fw_node(b'\0' * 32768)
+        fw = Path('E:/A52-iOS16/firmware-gpu/a618_gmu.bin')
+        if fw.exists():
+            data = fw.read_bytes()
+            n = a52q_payload.gpu_fw_node(data)
+            self.assertEqual(n.prop('gmu'), data)
+            self.assertEqual(n.prop('sha256'), hashlib.sha256(data).digest())
 
 
 if __name__ == '__main__':
