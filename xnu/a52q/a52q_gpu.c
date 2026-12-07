@@ -1,7 +1,7 @@
 /*
  * A52 GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 clock/CX power probe.
  * Included at the end of sweet_rpmh.c on A52 only. Does nothing unless the
- * boot-arg a52qgpu=N (1..5) is set; levels are cumulative:
+ * boot-arg a52qgpu=N (1..6) is set; levels are cumulative:
  *   1  read-only snapshot of the GCC GPU branch clocks; GPUCC registers are
  *      read only if gcc_gpu_cfg_ahb_clk is already running (else stop).
  *   2  enable gcc_gpu_cfg_ahb_clk if needed, then the GPUCC snapshot.
@@ -16,8 +16,13 @@
  *      ADT node /a52q-gpu-fw by the payload tool, never in git), CM3 start
  *      (gate: CM3_FW_INIT_RESULT 0xBABEFACE), then HFI queues and the first
  *      two legacy HFI messages (INIT, FW_VER) must be acknowledged.
- * GX stays collapsed: nothing executes on the GPU core; zap and SQE are later
- * phases. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
+ *   6  phase 3 (GX through the GMU): read-only cmd-db gfx/cx/mx ARC tables and
+ *      BCM addresses first; after CM3 boot the kgsl hfi-use-reg GX rail vote
+ *      (BOOT_SLUMBER_OPTION, GX/MX vote index, OOB boot_slumber); after
+ *      INIT/FW_VER the v1 perf table, the A618 bw table and TEST; then
+ *      OOB_GPU (gate: GX GDSC on and kgsl gx_is_on) and the default DCVS
+ *      level (180 MHz). GPUCC_GX_GDSCR is only read: the GMU switches GX.
+ * Nothing executes on the GPU core yet; zap and SQE are later phases. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
  * ios-flame sweet_a6xx.c (MIT, Copyright the ios-flame authors). Offsets: LineageOS android_kernel_samsung_sm7125 f6bbda4
@@ -75,6 +80,16 @@ static int a52g_hfi_drain(uint32_t q, uint32_t seq, uint32_t *ack_err, uint32_t 
 static int a52g_hfi_send(uint32_t id, uint32_t *msg, uint32_t ndw, uint32_t *ack_val);
 static bool a52g_hfi(void);
 static bool a52g_phase2(void);
+static int a52g_arc(const char *res, uint16_t *val, unsigned *num);
+static bool a52g_arc_votes(const char *what, const uint16_t *pri, unsigned npri, const uint16_t *sec, unsigned nsec,
+    const uint16_t *vlvl, unsigned n, uint32_t *votes);
+static bool a52g_votes(void);
+static bool a52g_oob(unsigned req, const char *name);
+static void a52g_oob_clear(unsigned req);
+static bool a52g_gx_state(const char *when);
+static bool a52g_gfx_rail_on(void);
+static bool a52g_hfi_tables(void);
+static bool a52g_phase3(void);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -193,12 +208,35 @@ static bool a52g_phase2(void);
 #define GMU_SID         5u
 #define GMU_SID_MASK    0x400u
 
+/* ---- phase 3 (GX through the GMU): kgsl a6xx_reg.h, kgsl_gmu.c/hfi.c ---- */
+#define GMU_BOOT_SLUMBER_OPTION 0x1cbf8u
+#define GMU_GX_VOTE_IDX         0x1cbf9u
+#define GMU_MX_VOTE_IDX         0x1cbfau
+#define GMU_DCVS_ACK_OPTION     0x1cbfcu
+#define GMU_DCVS_PERF_SETTING   0x1cbfdu
+#define GMU_DCVS_BW_SETTING     0x1cbfeu
+#define GMU_DCVS_RETURN         0x1cbffu
+#define GMU_SPTPRAC_PWR_CLK_STATUS 0x1f8d0u
+#define GMU_AO_HOST_INTR_STATUS 0x23b05u
+#define GMU_CX_BUSY_STATUS      0x23b0cu
+#define GPU_CC_GX_DOMAIN_MISC   0x24542u
+#define GX_OFF_BITS             0xc0u      /* GX_GDSC_POWER_OFF | GX_CLK_OFF */
+#define OOB_GPU                 0u         /* A615 family: set BIT(req+16), ack BIT(req+24) */
+#define OOB_BOOT_SLUMBER        6u
+#define OOB_DCVS                7u
+#define A52G_ARC_SLAVE          3u
+#define A52G_GX_LEVELS          9u         /* off + 8 sdmmagpie-gpu.dtsi pwrlevels */
+#define A52G_GMU_LEVELS         2u
+#define A52G_DEFAULT_PERF       1u         /* kgsl: num_pwrlevels - default_pwrlevel - 1 = 180 MHz */
+
 static struct {
 	vm_offset_t gcc, gpucc, smmu;
 	vm_offset_t gmu, pdc_cfg, pdc_seq, pool;
 	uint64_t pool_pa;
 	int smr, cb;
 	uint32_t hfi_seq, hfi_major;
+	uint32_t gx_votes[A52G_GX_LEVELS], cx_votes[A52G_GMU_LEVELS];
+	uint32_t bcm_cn0, bcm_mc0, bcm_sh0, bcm_acv;
 	unsigned level;
 	bool started;
 } a52g;
@@ -758,11 +796,278 @@ a52g_hfi(void)
 	return init == 0 && ver == 0;
 }
 
+/* Read one ARC (slave 3) rail level table from cmd-db: aux data is a
+ * zero-padded little-endian u16 list (kgsl rpmh_arc_cmds counting rule). */
+static int
+a52g_arc(const char *res, uint16_t *val, unsigned *num)
+{
+	uint32_t key[2] = { 0, 0 };
+	for (unsigned i = 0; i < 8 && res[i]; ++i) {
+		key[i / 4] |= (uint32_t)(uint8_t)res[i] << (8u * (i % 4));
+	}
+	unsigned matches = 0;
+	for (unsigned i = 0; i < 8; ++i) {
+		uint32_t h = 8u + 16u * i;
+		unsigned slave = rh_db16(h);
+		if (!slave) {
+			break;
+		}
+		uint32_t entries = RH_DB_HEADER + rh_db16(h + 2), aux = RH_DB_HEADER + rh_db16(h + 4);
+		unsigned count = rh_db16(h + 6);
+		if (slave < 3 || slave > 5 || (entries & 3u) || !rh_range(entries, count * RH_DB_ENTRY) || !rh_range(aux, 0)) {
+			a52g_log("A52GPU: malformed cmd-db slave header %u\n", i);
+			return EINVAL;
+		}
+		if (slave != A52G_ARC_SLAVE) {
+			continue;
+		}
+		for (unsigned j = 0; j < count; ++j) {
+			uint32_t e = entries + RH_DB_ENTRY * j;
+			if (rh_read(rh_db, e) != key[0] || rh_read(rh_db, e + 4) != key[1]) {
+				continue;
+			}
+			uint32_t addr = rh_read(rh_db, e + 16), off = aux + rh_db16(e + 22), len = rh_db16(e + 20);
+			if ((addr >> 16) != A52G_ARC_SLAVE || len < 4u || len > 32u || (len & 1u) || (off & 1u) || !rh_range(off, len)) {
+				a52g_log("A52GPU: invalid ARC entry %s addr %#x aux %#x len %u\n", res, addr, off, len);
+				return EINVAL;
+			}
+			for (unsigned k = 0; k < 16u; ++k) {
+				val[k] = k < len / 2u ? rh_db16(off + 2u * k) : 0;
+			}
+			unsigned n = 1;
+			for (; n < len / 2u; ++n) {
+				if (val[n - 1] != 0 && val[n] == 0) {
+					break;
+				}
+			}
+			*num = n;
+			++matches;
+			a52g_log("A52GPU: arc %s addr %#x %u levels: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n", res, addr, n,
+			    val[0], val[1], val[2], val[3], val[4], val[5], val[6], val[7], val[8], val[9], val[10], val[11],
+			    val[12], val[13], val[14], val[15]);
+		}
+	}
+	if (matches != 1) {
+		a52g_log("A52GPU: arc %s lookup matches=%u; refusing\n", res, matches);
+		return ENODEV;
+	}
+	return 0;
+}
+
+/* kgsl setup_volt_dependency_tbl: ARC_VOTE_SET(pri idx, sec idx, pri vlvl). */
+static bool
+a52g_arc_votes(const char *what, const uint16_t *pri, unsigned npri, const uint16_t *sec, unsigned nsec,
+    const uint16_t *vlvl, unsigned n, uint32_t *votes)
+{
+	if (n > npri || nsec == 0) {
+		a52g_log("A52GPU: %s: %u levels but rail has %u (sec %u)\n", what, n, npri, nsec);
+		return false;
+	}
+	for (unsigned i = 0; i < n; ++i) {
+		unsigned k = 0, j = 0;
+		while (k < npri && pri[k] < vlvl[i]) {
+			++k;
+		}
+		if (k == npri) {
+			a52g_log("A52GPU: %s level %u vlvl %u above the rail table\n", what, i, vlvl[i]);
+			return false;
+		}
+		while (j + 1u < nsec && sec[j] < pri[k]) {
+			++j;
+		}
+		votes[i] = ((uint32_t)pri[k] << 16) | (j << 8) | k;
+		a52g_log("A52GPU: %s vote[%u] vlvl %u -> %#x\n", what, i, vlvl[i], votes[i]);
+	}
+	return true;
+}
+
+/* Read-only: cmd-db ARC tables and BCM addresses for the perf/bw tables. */
+static bool
+a52g_votes(void)
+{
+	/* RPMh VLVL per GPU level (gpucc-sdmmagpie gfx3d rate_max, sdmmagpie-gpu.dtsi
+	 * 180..825 MHz) with kgsl's off level first; GMU levels off and 200 MHz. */
+	static const uint16_t gx_vlvl[A52G_GX_LEVELS] = { 0, 48, 64, 128, 192, 256, 320, 384, 416 };
+	static const uint16_t cx_vlvl[A52G_GMU_LEVELS] = { 0, 48 };
+	uint16_t gfx[16], cx[16], mx[16];
+	unsigned ngfx = 0, ncx = 0, nmx = 0;
+	if (__atomic_exchange_n(&rh_lock, 1, __ATOMIC_ACQUIRE)) {
+		a52g_log("A52GPU: RPMh busy; no cmd-db read\n");
+		return false;
+	}
+	int err = rh_map();
+	if (!err) {
+		err = a52g_arc("gfx.lvl", gfx, &ngfx);
+	}
+	if (!err) {
+		err = a52g_arc("cx.lvl", cx, &ncx);
+	}
+	if (!err) {
+		err = a52g_arc("mx.lvl", mx, &nmx);
+	}
+	if (!err) {
+		err = a52bcm_lookup("CN0", &a52g.bcm_cn0);
+	}
+	if (!err) {
+		err = a52bcm_lookup("MC0", &a52g.bcm_mc0);
+	}
+	if (!err) {
+		err = a52bcm_lookup("SH0", &a52g.bcm_sh0);
+	}
+	if (!err) {
+		err = a52bcm_lookup("ACV", &a52g.bcm_acv);
+	}
+	__atomic_store_n(&rh_lock, 0, __ATOMIC_RELEASE);
+	a52g_log("A52GPU: cmd-db read %s (errno %d): bcm CN0 %#x MC0 %#x SH0 %#x ACV %#x\n", err ? "FAILED" : "ok", err,
+	    a52g.bcm_cn0, a52g.bcm_mc0, a52g.bcm_sh0, a52g.bcm_acv);
+	if (err) {
+		return false;
+	}
+	return a52g_arc_votes("gx", gfx, ngfx, mx, nmx, gx_vlvl, A52G_GX_LEVELS, a52g.gx_votes) &&
+	       a52g_arc_votes("cx", cx, ncx, mx, nmx, cx_vlvl, A52G_GMU_LEVELS, a52g.cx_votes);
+}
+
+/* kgsl a6xx_gmu_oob_set/clear, A615 family encoding. */
+static bool
+a52g_oob(unsigned req, const char *name)
+{
+	uint32_t check = 1u << (req + 24u);
+	a52g_gmu_wr(GMU_H2G_INTR_SET, 1u << (req + 16u));
+	bool ok = a52g_gmu_poll(GMU_G2H_INTR_INFO, check, check, 1000);
+	a52g_gmu_wr(GMU_G2H_INTR_CLR, check);
+	a52g_log("A52GPU: oob %s set: %s (g2h %#x)\n", name, ok ? "ACKED" : "TIMEOUT", a52g_gmu_rd(GMU_G2H_INTR_INFO));
+	return ok;
+}
+
+static void
+a52g_oob_clear(unsigned req)
+{
+	a52g_gmu_wr(GMU_H2G_INTR_SET, 1u << (req + 24u));
+}
+
+/* kgsl a6xx_gmu_gx_is_on (SPTPRAC_PWR_CLK_STATUS) plus the GX GDSC itself;
+ * read only, never written. */
+static bool
+a52g_gx_state(const char *when)
+{
+	uint32_t gdscr = a52g_rd(a52g.gpucc, GPUCC_GX_GDSCR), pwr = a52g_gmu_rd(GMU_SPTPRAC_PWR_CLK_STATUS);
+	bool on = (gdscr & GDSC_PWR_ON) && !(pwr & GX_OFF_BITS);
+	a52g_log("A52GPU: gx %s: %s gx_gdscr %#x sptprac_pwr_clk %#x gx_domain_misc %#x rpmh_state %#x ao_host_intr %#x cx_busy %#x\n",
+	    when, on ? "GX ON" : "gx off", gdscr, pwr, a52g_gmu_rd(GPU_CC_GX_DOMAIN_MISC), a52g_gmu_rd(GMU_RPMH_POWER_STATE),
+	    a52g_gmu_rd(GMU_AO_HOST_INTR_STATUS), a52g_gmu_rd(GMU_CX_BUSY_STATUS));
+	a52g_smmu_fault_log(when);
+	return on;
+}
+
+/* kgsl a6xx_gmu_gfx_rail_on (qcom,gpu-quirk-hfi-use-reg): right after CM3 boot. */
+static bool
+a52g_gfx_rail_on(void)
+{
+	uint32_t vote = a52g.gx_votes[A52G_DEFAULT_PERF];
+	a52g_gmu_wr(GMU_BOOT_SLUMBER_OPTION, 0);        /* OOB_BOOT_OPTION */
+	a52g_gmu_wr(GMU_GX_VOTE_IDX, vote & 0xffu);
+	a52g_gmu_wr(GMU_MX_VOTE_IDX, (vote >> 8) & 0xffu);
+	bool ok = a52g_oob(OOB_BOOT_SLUMBER, "boot_slumber");
+	if (!ok) {
+		a52g_oob_clear(OOB_BOOT_SLUMBER);
+	}
+	(void)a52g_gx_state("after-rail-on");
+	return ok;
+}
+
+/* kgsl hfi_start tail for HFI v1: PERF_TBL v1, BW_VOTE_TBL (mainline
+ * a618_build_bw_table values, cmd-db BCM addresses), TEST (hfi-use-reg). */
+static bool
+a52g_hfi_tables(void)
+{
+	static const uint32_t gx_khz[A52G_GX_LEVELS] = { 0, 180000, 267000, 355000, 430000, 565000, 650000, 800000, 825000 };
+	static const uint32_t cx_khz[A52G_GMU_LEVELS] = { 0, 200000 };
+	static uint32_t msg[160];
+	uint32_t val = 0;
+	for (unsigned i = 0; i < 160u; ++i) {
+		msg[i] = 0;
+	}
+	msg[1] = A52G_GX_LEVELS;
+	msg[2] = A52G_GMU_LEVELS;
+	for (unsigned i = 0; i < A52G_GX_LEVELS; ++i) {
+		msg[3 + 2 * i] = a52g.gx_votes[i];
+		msg[4 + 2 * i] = gx_khz[i];
+	}
+	for (unsigned i = 0; i < A52G_GMU_LEVELS; ++i) {
+		msg[35 + 2 * i] = a52g.cx_votes[i];
+		msg[36 + 2 * i] = cx_khz[i];
+	}
+	int perf = a52g_hfi_send(4u, msg, 43u, &val);
+	for (unsigned i = 0; i < 160u; ++i) {
+		msg[i] = 0;
+	}
+	msg[1] = 1u;                 /* bw_level_num */
+	msg[2] = 1u;                 /* cnoc_cmds_num */
+	msg[3] = 3u;                 /* ddr_cmds_num */
+	msg[4] = 1u;                 /* cnoc_wait_bitmask */
+	msg[5] = 1u;                 /* ddr_wait_bitmask */
+	msg[6] = a52g.bcm_cn0;       /* cnoc_cmd_addrs[6] */
+	msg[12] = 0x40000000u;       /* cnoc_cmd_data[0][0] */
+	msg[18] = 0x60000001u;       /* cnoc_cmd_data[1][0] */
+	msg[24] = a52g.bcm_mc0;      /* ddr_cmd_addrs[8] */
+	msg[25] = a52g.bcm_sh0;
+	msg[26] = a52g.bcm_acv;
+	msg[32] = msg[33] = msg[34] = 0x40000000u;  /* ddr_cmd_data[0][0..2] */
+	int bw = a52g_hfi_send(3u, msg, 160u, &val);
+	int test = a52g_hfi_send(5u, msg, 1u, &val);
+	(void)a52g_hfi_drain(HFI_DBG_Q, 0, NULL, NULL);
+	a52g_log("A52GPU: hfi PERF_TBL %s (%d), BW_TBL %s (%d), TEST %s (%d)\n", perf == 0 ? "ACKED" : "FAILED", perf,
+	    bw == 0 ? "ACKED" : "FAILED", bw, test == 0 ? "ACKED" : "FAILED", test);
+	return perf == 0 && bw == 0 && test == 0;
+}
+
+/* Phase 3: after phase 2 (GMU booted with the GX rail voted, HFI up). Gate:
+ * GX GDSC on and kgsl's gx_is_on after OOB_GPU. GPUCC_GX_GDSCR is only read. */
+static bool
+a52g_phase3(void)
+{
+	a52g_log("A52GPU: step 9 next: HFI perf table, bw table, TEST\n");
+	a52g_sleep(31000);
+	if (!a52g_hfi_tables()) {
+		a52g_gmu_state("tables-failed");
+		return false;
+	}
+	(void)a52g_gx_state("after-tables");
+	a52g_log("A52GPU: step 10 next: OOB GPU (GMU powers GX)\n");
+	a52g_sleep(31000);
+	bool acked = a52g_oob(OOB_GPU, "gpu");
+	bool gate = acked && a52g_gx_state("after-oob-gpu");
+	a52g_gmu_state("after-oob-gpu");
+	if (acked) {
+		a52g_log("A52GPU: step 11 next: DCVS default level %u (180 MHz), bw 0\n", A52G_DEFAULT_PERF);
+		a52g_sleep(31000);
+		a52g_gmu_wr(GMU_DCVS_ACK_OPTION, 0);           /* DCVS_ACK_NONBLOCK */
+		a52g_gmu_wr(GMU_DCVS_PERF_SETTING, (A52G_DEFAULT_PERF & 0xffu) | (3u << 28));  /* CLKSET_OPTION_ATLEAST */
+		a52g_gmu_wr(GMU_DCVS_BW_SETTING, 0);           /* BW_VOTE(0) */
+		bool dcvs = a52g_oob(OOB_DCVS, "dcvs");
+		a52g_log("A52GPU: dcvs %s return %#x\n", dcvs ? "ACKED" : "TIMEOUT", a52g_gmu_rd(GMU_DCVS_RETURN));
+		a52g_oob_clear(OOB_DCVS);
+		(void)a52g_gx_state("after-dcvs");
+		a52g_oob_clear(OOB_GPU);
+		a52g_sleep(2000);
+		(void)a52g_gx_state("after-oob-gpu-clear");
+	} else {
+		a52g_oob_clear(OOB_GPU);
+	}
+	(void)a52g_hfi_drain(HFI_DBG_Q, 0, NULL, NULL);
+	(void)a52g_hfi_drain(HFI_MSG_Q, 0, NULL, NULL);
+	return gate;
+}
+
 static bool
 a52g_phase2(void)
 {
 	const uint8_t *fw = a52g_gmu_firmware();
 	if (!fw) {
+		return false;
+	}
+	if (a52g.level >= 6 && !a52g_votes()) {
+		a52g_log("A52GPU: phase 3 needs the cmd-db rail tables; stopping before any GMU write\n");
 		return false;
 	}
 	a52g.gmu = ml_io_map(A52G_GMU_PA, A52G_GMU_LEN);
@@ -792,6 +1097,13 @@ a52g_phase2(void)
 	a52g_sleep(31000);
 	if (!a52g_gmu_start(fw)) {
 		return false;
+	}
+	if (a52g.level >= 6) {
+		a52g_log("A52GPU: step 7b next: GX rail vote %#x and OOB boot_slumber\n", a52g.gx_votes[A52G_DEFAULT_PERF]);
+		a52g_sleep(31000);
+		if (!a52g_gfx_rail_on()) {
+			return false;
+		}
 	}
 	a52g_log("A52GPU: step 8 next: HFI queues, INIT and FW_VER messages\n");
 	a52g_sleep(31000);
@@ -847,6 +1159,10 @@ a52g_thread(void *arg, wait_result_t result)
 	if (a52g.level >= 5) {
 		bool gate = a52g_phase2();
 		a52g_log("A52GPU: PHASE 2 %s\n", gate ? "GATE MET: GMU booted and answered HFI" : "stopped before the gate");
+		if (gate && a52g.level >= 6) {
+			bool gx = a52g_phase3();
+			a52g_log("A52GPU: PHASE 3 %s\n", gx ? "GATE MET: GX powered on by the GMU" : "stopped before the gate");
+		}
 	}
 	a52g_log("A52GPU: probe level %u done\n", a52g.level);
 out:
@@ -863,7 +1179,7 @@ a52q_gpu_probe_start(void)
 		return 0;
 	}
 	a52g.started = true;
-	a52g.level = level > 5 ? 5 : level;
+	a52g.level = level > 6 ? 6 : level;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;

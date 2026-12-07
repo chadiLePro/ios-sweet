@@ -1,4 +1,4 @@
-"""GPU phases 1-2: Adreno 618 CX power probe and GMU boot (docs/A52Q-GPU.md)."""
+"""GPU phases 1-3: Adreno 618 CX power probe, GMU boot, GX via the GMU (docs/A52Q-GPU.md)."""
 import hashlib
 import re
 import sys
@@ -49,7 +49,7 @@ class GpuProbeTests(unittest.TestCase):
     def test_phase2_gated_and_paused(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
         self.assertIn('if (a52g.level >= 5) {\n\t\tbool gate = a52g_phase2();', th)
-        self.assertIn('a52g.level = level > 5 ? 5 : level;', self.body)
+        self.assertIn('a52g.level = level > 6 ? 6 : level;', self.body)
         p2 = self.func('a52g_phase2')
         order = [p2.index(s) for s in ('a52g_gmu_firmware()', 'a52g_gmu_memory()', 'a52g_smmu_gmu_bank()',
                                        'a52g_rpmh_ucode()', 'a52g_gmu_start(fw)', 'a52g_hfi()')]
@@ -76,6 +76,43 @@ class GpuProbeTests(unittest.TestCase):
         self.assertLess(start.index('GMU_HFI_QTBL_ADDR'), start.index('GMU_CM3_SYSRESET, 0)'))
         self.assertIn('ios-flame', self.text)
         self.assertIn('MIT', self.text)
+
+    def test_phase3_gated_order_and_paused(self):
+        th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
+        self.assertIn('if (gate && a52g.level >= 6) {\n\t\t\tbool gx = a52g_phase3();', th)
+        p2 = self.func('a52g_phase2')
+        # cmd-db is read before any GMU write; rail vote between CM3 boot and HFI (kgsl hfi-use-reg).
+        self.assertLess(p2.index('a52g.level >= 6 && !a52g_votes()'), p2.index('a52g_gmu_memory()'))
+        self.assertLess(p2.index('a52g_gmu_start(fw)'), p2.index('a52g_gfx_rail_on()'))
+        self.assertLess(p2.index('a52g_gfx_rail_on()'), p2.index('a52g_hfi()'))
+        p3 = self.func('a52g_phase3')
+        order = [p3.index(s) for s in ('a52g_hfi_tables()', 'a52g_oob(OOB_GPU', 'GMU_DCVS_PERF_SETTING',
+                                       'a52g_oob(OOB_DCVS', 'a52g_oob_clear(OOB_GPU)')]
+        self.assertEqual(order, sorted(order))
+        for text, step in ((p2, 'step 7b next'), (p3, 'step 9 next'), (p3, 'step 10 next'), (p3, 'step 11 next')):
+            i = text.index(step)
+            self.assertIn('a52g_sleep(31000);', text[i:i + 160], step)
+        votes = self.func('a52g_votes')
+        self.assertIn('__atomic_exchange_n(&rh_lock, 1, __ATOMIC_ACQUIRE)', votes)
+        self.assertIn('__atomic_store_n(&rh_lock, 0, __ATOMIC_RELEASE)', votes)
+        self.assertNotIn('rh_write', self.body)  # cmd-db and RSC are only read
+
+    def test_phase3_kgsl_values(self):
+        for needed in ('#define GMU_BOOT_SLUMBER_OPTION 0x1cbf8u', '#define GMU_GX_VOTE_IDX         0x1cbf9u',
+                       '#define GMU_MX_VOTE_IDX         0x1cbfau', '#define GMU_DCVS_PERF_SETTING   0x1cbfdu',
+                       '#define GMU_SPTPRAC_PWR_CLK_STATUS 0x1f8d0u', '#define GX_OFF_BITS             0xc0u',
+                       '#define OOB_BOOT_SLUMBER        6u', '#define OOB_DCVS                7u',
+                       '{ 0, 48, 64, 128, 192, 256, 320, 384, 416 }',
+                       '{ 0, 180000, 267000, 355000, 430000, 565000, 650000, 800000, 825000 }',
+                       'a52g_hfi_send(4u, msg, 43u, &val)', 'a52g_hfi_send(3u, msg, 160u, &val)',
+                       'a52g_hfi_send(5u, msg, 1u, &val)', 'msg[18] = 0x60000001u;',
+                       '((uint32_t)pri[k] << 16) | (j << 8) | k', '(A52G_DEFAULT_PERF & 0xffu) | (3u << 28)'):
+            self.assertIn(needed, self.body)
+        oob = self.func('a52g_oob')
+        self.assertIn('1u << (req + 16u)', oob)
+        self.assertIn('1u << (req + 24u)', oob)
+        for name in ('"gfx.lvl"', '"cx.lvl"', '"mx.lvl"', '"CN0"', '"MC0"', '"SH0"', '"ACV"'):
+            self.assertIn(name, self.func('a52g_votes'))
 
     def test_cx_gdsc_before_gpu_clocks_linux_order(self):
         # V89r3: memnoc_gfx stays CLK_OFF while the CX GDSC is collapsed; Linux
@@ -109,9 +146,9 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_payload_option(self):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,6)", tool)
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,7)", tool)
         self.assertIn("p.add_argument('--gpu-firmware',type=Path", tool)
-        self.assertIn("if (a.gpu_probe == 5) != bool(a.gpu_firmware):", tool)
+        self.assertIn("if (a.gpu_probe >= 5) != bool(a.gpu_firmware):", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)
         self.assertIn("p.add_argument('--no-ddr-vote',action='store_true'", tool)
         self.assertIn("(' a52qddr=0' if a.no_ddr_vote else '')", tool)
