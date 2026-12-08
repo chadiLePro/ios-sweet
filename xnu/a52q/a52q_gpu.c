@@ -31,7 +31,11 @@
  *      5b: first query-only controls (INFO is_call_available, is_supported for
  *      PAS 1/4/9/18/13); is_supported(13) is logged but no longer gates init,
  *      as in Linux adreno zap_shader_load_mdt (V89r8 got rc 0 res 0).
- * Nothing executes on the GPU core yet; SQE, CP and leaving secure mode are later phases. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
+ *   9  phase 6: after the zap, still under OOB_GPU: a GPU SMMU bank for SID 0
+ *      over the pool (VA 0x40000000 + offset), a630_sqe.fw (ADT sqe) copied,
+ *      kgsl A618 hw init, ring registers, SQE start, CP_ME_INIT, then
+ *      CP_SET_SECURE_MODE 0 (gate: both consumed, SECVID_TRUST_CNTL 0).
+ * Up to level 8 nothing executes on the GPU core; level 9 starts the CP. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
  * ios-flame sweet_a6xx.c (MIT, Copyright the ios-flame authors). Offsets: LineageOS android_kernel_samsung_sm7125 f6bbda4
@@ -108,6 +112,14 @@ static int64_t a52g_scm(uint32_t cmd, uint64_t arginfo, uint64_t a, uint64_t b, 
 static void a52g_scm_controls(void);
 static bool a52g_zap_firmware(const uint8_t **mdt, unsigned *mlen, const uint8_t **b02, unsigned *blen);
 static bool a52g_phase5(void);
+static uint32_t a52g_pkt7(uint32_t op, uint32_t cnt);
+static void a52g_gpu_wr(uint32_t dw, uint32_t val);
+static bool a52g_sqe_firmware(const uint8_t **fw, unsigned *len);
+static void a52g_gpu_tables(void);
+static bool a52g_smmu_gpu_bank(void);
+static void a52g_gpu_fault_log(const char *when);
+static bool a52g_ring(const uint32_t *dw, uint32_t n, const char *what);
+static bool a52g_phase6(void);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -196,7 +208,13 @@ static bool a52g_phase5(void);
 #define POOL_HFI        0x08000u   /* 0x5000: kgsl HFIMEM_SIZE page aligned */
 #define POOL_DUMP       0x10000u   /* 16 KiB */
 #define POOL_ZAP_META   0x14000u   /* phase 5: zap .mdt for TrustZone (8 KiB, never GMU-mapped) */
-#define POOL_LEN        0x16000u
+#define POOL_GPU_L1     0x16000u   /* phase 6: GPU (SID 0) page tables, never GPU-mapped */
+#define POOL_GPU_L2     0x17000u   /* GPU VA 1..2 GiB */
+#define POOL_GPU_L3     0x18000u   /* GPU VA 0x40000000..0x401fffff */
+#define POOL_RING       0x19000u   /* phase 6: 4 KiB ring buffer */
+#define POOL_SCRATCH    0x1a000u   /* phase 6: RPTR shadow */
+#define POOL_SQE        0x1b000u   /* phase 6: a630_sqe.fw minus its first dword (32 KiB) */
+#define POOL_LEN        0x23000u
 
 /* ---- phase 5 (zap shader via TrustZone PAS; Linux qcom_scm / mdt_loader,
  * modelled on ios-flame sweet_gpu.c zap_load, MIT) ---- */
@@ -291,11 +309,34 @@ static bool a52g_phase5(void);
 #define A6XX_RBBM_SECVID_TRUST_CNTL 0x0f400u
 #define A6XX_RBBM_SECVID_TSB_CNTL   0x0f803u
 
+/* ---- phase 6 (level 9): SQE microcode, ring buffer, CP start, leave secure
+ * mode. Values: kgsl adreno_a6xx.c a6xx_start (A618 branches), a615_gbif,
+ * a6xx_enable_64bit, a6xx_rb_start (LineageOS f6bbda4) and mainline
+ * a6xx_cp_init; GPU bank, ring and PM4 packet mechanics modelled on ios-flame
+ * sweet_a6xx.c gpu_cp (MIT, Copyright the ios-flame authors). ---- */
+#define A6XX_CP_RB_BASE_HI          0x00801u
+#define A6XX_CP_RB_CNTL             0x00802u
+#define A6XX_CP_RB_RPTR_ADDR_LO     0x00804u
+#define A6XX_CP_RB_RPTR_ADDR_HI     0x00805u
+#define A6XX_CP_RB_RPTR             0x00806u
+#define A6XX_CP_RB_WPTR             0x00807u
+#define A6XX_CP_SQE_INSTR_BASE_HI   0x00831u
+#define A52G_CP_ME_INIT             0x48u
+#define A52G_CP_SET_SECURE_MODE     0x66u
+#define A52G_RB_CNTL                0x209u     /* kgsl A6XX_CP_RB_CNTL_DEFAULT for 4 KiB: 4-qword blocks, log2(512 qwords) */
+#define A52G_RING_DW                1024u
+#define A52G_SQE_MAX                0x8000u
+#define GPU_SID                     0u         /* sdmmagpie-gpu.dtsi gfx3d_user: iommus = <&kgsl_smmu 0> */
+#define GPU_SID_MASK                0x400u
+#define GVA_GPU                     0x40000000u  /* GPU VA = GVA_GPU + pool offset (outside UCHE GMEM 0x100000) */
+
 static struct {
 	vm_offset_t gcc, gpucc, smmu;
 	vm_offset_t gmu, pdc_cfg, pdc_seq, pool, gpu;
 	uint64_t pool_pa;
 	int smr, cb;
+	int gsmr, gcb;                 /* phase 6 GPU stream bank, -1 until set */
+	uint32_t wptr;
 	uint32_t hfi_seq, hfi_major;
 	uint32_t gx_votes[A52G_GX_LEVELS], cx_votes[A52G_GMU_LEVELS];
 	uint32_t bcm_cn0, bcm_mc0, bcm_sh0, bcm_acv;
@@ -1337,6 +1378,254 @@ a52g_phase5(void)
 	return ok;
 }
 
+/* PM4 type-7 header with the odd-parity bits (ios-flame a6_pkt7, MIT). */
+static uint32_t
+a52g_pkt7(uint32_t op, uint32_t cnt)
+{
+	uint32_t pc = 0x9669u >> (0xfu & (cnt ^ (cnt >> 4) ^ (cnt >> 8) ^ (cnt >> 12) ^ (cnt >> 16) ^ (cnt >> 20) ^
+	    (cnt >> 24) ^ (cnt >> 28)));
+	uint32_t po = 0x9669u >> (0xfu & (op ^ (op >> 4) ^ (op >> 8) ^ (op >> 12) ^ (op >> 16) ^ (op >> 20) ^
+	    (op >> 24) ^ (op >> 28)));
+	return 0x70000000u | cnt | ((pc & 1u) << 15) | ((op & 0x7fu) << 16) | ((po & 1u) << 23);
+}
+
+/* The only GX register write path (phase 6, level 9). */
+static void
+a52g_gpu_wr(uint32_t dw, uint32_t val)
+{
+	a52g_wr(a52g.gpu, dw * 4u, val);
+}
+
+/* a630_sqe.fw from the phone's vendor firmware via the payload tool (ADT
+ * /a52q-gpu-fw "sqe", SHA-256 pinned there). Its first dword is a header the
+ * CP does not execute (kgsl _load_firmware, mainline, ios-flame skip it). */
+static bool
+a52g_sqe_firmware(const uint8_t **fw, unsigned *len)
+{
+	DTEntry node;
+	void const *prop = NULL;
+	unsigned int size = 0;
+	if (SecureDTLookupEntry(NULL, "/a52q-gpu-fw", &node) != kSuccess ||
+	    SecureDTGetProperty(node, "sqe", &prop, &size) != kSuccess) {
+		a52g_log("A52GPU: no SQE microcode in the ADT (/a52q-gpu-fw sqe); phase 6 stops\n");
+		return false;
+	}
+	const uint8_t *f = prop;
+	a52g_log("A52GPU: sqe %u bytes: %#x %#x %#x %#x\n", size, size >= 16u ? a52g_le32(f) : 0,
+	    size >= 16u ? a52g_le32(f + 4) : 0, size >= 16u ? a52g_le32(f + 8) : 0, size >= 16u ? a52g_le32(f + 12) : 0);
+	if (size < 16u || (size & 3u) || size - 4u > A52G_SQE_MAX) {
+		a52g_log("A52GPU: SQE microcode size unexpected; phase 6 stops\n");
+		return false;
+	}
+	*fw = f;
+	*len = size;
+	return true;
+}
+
+/* GPU stream page tables (T0SZ 32, walks from level 1): L1[1] -> L2,
+ * L2[0] -> L3, then ring, scratch and SQE at GVA_GPU + pool offset (AP 01,
+ * normal non-cacheable). The tables themselves are not GPU-mapped. */
+static void
+a52g_gpu_tables(void)
+{
+	uint64_t pa = a52g.pool_pa;
+	a52g_pw64(POOL_GPU_L1 + 8u * ((GVA_GPU >> 30) & 0x1ffu), (pa + POOL_GPU_L2) | 3u);
+	a52g_pw64(POOL_GPU_L2 + 8u * ((GVA_GPU >> 21) & 0x1ffu), (pa + POOL_GPU_L3) | 3u);
+	a52g_map(POOL_GPU_L3, GVA_GPU + POOL_RING, pa + POOL_RING, POOL_LEN - POOL_RING, false);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	a52g_log("A52GPU: gpu tables l1 %#llx: va %#x..%#x -> pa %#llx (ring %#x scratch %#x sqe %#x)\n",
+	    (unsigned long long)(pa + POOL_GPU_L1), GVA_GPU + POOL_RING, GVA_GPU + POOL_LEN - 1u,
+	    (unsigned long long)(pa + POOL_RING), GVA_GPU + POOL_RING, GVA_GPU + POOL_SCRATCH, GVA_GPU + POOL_SQE);
+}
+
+/* Second free SMR and context bank for the GPU stream (SID 0, kgsl
+ * gfx3d_user), set up exactly like the GMU bank (stage 1, AArch64, T0SZ 32,
+ * NC walks). The GMU bank is enabled by now, so it is never picked. */
+static bool
+a52g_smmu_gpu_bank(void)
+{
+	uint32_t idr0 = a52g_rd(a52g.smmu, 0x20), idr1 = a52g_rd(a52g.smmu, 0x24);
+	unsigned nsmr = idr0 & 0xffu, ncb = idr1 & 0xffu;
+	a52g.gsmr = a52g.gcb = -1;
+	if (nsmr > 64 || ncb > 8) {
+		return false;
+	}
+	for (unsigned i = 0; i < nsmr && a52g.gsmr < 0; ++i) {
+		if (!(a52g_rd(a52g.smmu, SMMU_SMR(i)) >> 31)) {
+			a52g.gsmr = (int)i;
+		}
+	}
+	for (unsigned i = 0; i < ncb && a52g.gcb < 0; ++i) {
+		if (!(a52g_rd(a52g.smmu, SMMU_CB(i) + CB_SCTLR) & 1u) && !a52g_rd(a52g.smmu, SMMU_CBAR(i))) {
+			a52g.gcb = (int)i;
+		}
+	}
+	if (a52g.gsmr < 0 || a52g.gcb < 0 || a52g.gcb == a52g.cb || a52g.gsmr == a52g.smr) {
+		a52g_log("A52GPU: smmu has no second free smr/cb for the GPU (smr %d cb %d)\n", a52g.gsmr, a52g.gcb);
+		a52g.gsmr = a52g.gcb = -1;
+		return false;
+	}
+	uint32_t cb = (uint32_t)a52g.gcb, c = SMMU_CB(cb);
+	uint64_t ttbr = a52g.pool_pa + POOL_GPU_L1;
+	a52g_wr(a52g.smmu, c + CB_SCTLR, 0);
+	a52g_wr(a52g.smmu, SMMU_CBA2R(cb), 1u);                                   /* VA64 */
+	a52g_wr(a52g.smmu, SMMU_CBAR(cb), (1u << 16) | (0xfu << 12) | (3u << 8) | (cb + 1u));
+	a52g_wr(a52g.smmu, c + CB_TCR2, (7u << 15) | 2u);                         /* SEP upstream, 40-bit PA */
+	a52g_wr(a52g.smmu, c + CB_TTBR0, (uint32_t)ttbr);
+	a52g_wr(a52g.smmu, c + CB_TTBR0 + 4u, (uint32_t)(ttbr >> 32));
+	a52g_wr(a52g.smmu, c + CB_TCR, 32u | (2u << 12) | (1u << 23));             /* T0SZ 32, NC walks, OSH, EPD1 */
+	a52g_wr(a52g.smmu, c + CB_MAIR0, 0x0000ff44u);
+	a52g_wr(a52g.smmu, c + CB_FSR, 0xffffffffu);
+	a52g_wr(a52g.smmu, c + CB_SCTLR, 1u | 2u | 4u | 0x20u | 0x40u);           /* M TRE AFE CFRE CFIE */
+	a52g_wr(a52g.smmu, c + CB_TLBIALL, 0);
+	a52g_wr(a52g.smmu, c + CB_TLBSYNC, 0);
+	bool synced = a52g_wait(a52g.smmu, c + CB_TLBSTATUS, 1u, 0, 10000);
+	a52g_wr(a52g.smmu, SMMU_S2CR((uint32_t)a52g.gsmr), cb);
+	a52g_wr(a52g.smmu, SMMU_SMR((uint32_t)a52g.gsmr), (1u << 31) | (GPU_SID_MASK << 16) | GPU_SID);
+	a52g_log("A52GPU: smmu gpu smr%d %#x s2cr %#x -> cb%d cbar %#x sctlr %#x tcr %#x ttbr0 %#x%08x %s\n",
+	    a52g.gsmr, a52g_rd(a52g.smmu, SMMU_SMR((uint32_t)a52g.gsmr)), a52g_rd(a52g.smmu, SMMU_S2CR((uint32_t)a52g.gsmr)),
+	    a52g.gcb, a52g_rd(a52g.smmu, SMMU_CBAR(cb)), a52g_rd(a52g.smmu, c + CB_SCTLR), a52g_rd(a52g.smmu, c + CB_TCR),
+	    a52g_rd(a52g.smmu, c + CB_TTBR0 + 4u), a52g_rd(a52g.smmu, c + CB_TTBR0), synced ? "tlb synced" : "TLB SYNC TIMEOUT");
+	return (a52g_rd(a52g.smmu, SMMU_SMR((uint32_t)a52g.gsmr)) >> 31) && (a52g_rd(a52g.smmu, c + CB_SCTLR) & 1u);
+}
+
+static void
+a52g_gpu_fault_log(const char *when)
+{
+	if (a52g.gcb < 0) {
+		return;
+	}
+	uint32_t c = SMMU_CB((uint32_t)a52g.gcb);
+	a52g_log("A52GPU: smmu gpu %s cb%d fsr %#x far %#x%08x fsynr0 %#x; gfsr %#x gfsynr0 %#x gfsynr1 %#x\n", when,
+	    a52g.gcb, a52g_rd(a52g.smmu, c + CB_FSR), a52g_rd(a52g.smmu, c + CB_FAR + 4u), a52g_rd(a52g.smmu, c + CB_FAR),
+	    a52g_rd(a52g.smmu, c + CB_FSYNR0), a52g_rd(a52g.smmu, 0x48), a52g_rd(a52g.smmu, 0x50), a52g_rd(a52g.smmu, 0x54));
+}
+
+/* Queue dwords at WPTR (no wrap: phase 6 uses < 16 of 1024 dwords), move
+ * WPTR, wait up to 2 s for RPTR == WPTR. */
+static bool
+a52g_ring(const uint32_t *dw, uint32_t n, const char *what)
+{
+	if (a52g.wptr + n >= A52G_RING_DW) {
+		return false;
+	}
+	for (uint32_t i = 0; i < n; ++i) {
+		a52g_pw(POOL_RING + 4u * (a52g.wptr + i), dw[i]);
+	}
+	a52g.wptr += n;
+	__asm__ volatile ("dsb sy" ::: "memory");
+	a52g_gpu_wr(A6XX_CP_RB_WPTR, a52g.wptr);
+	unsigned ms = 0;
+	while (a52g_rd(a52g.gpu, A6XX_CP_RB_RPTR * 4u) != a52g.wptr && ms < 2000u) {
+		delay(1000);
+		++ms;
+	}
+	bool ok = a52g_rd(a52g.gpu, A6XX_CP_RB_RPTR * 4u) == a52g.wptr;
+	a52g_log("A52GPU: ring %s: rptr %#x shadow %#x wptr %#x after %u ms; rbbm_status %#x int0 %#x hw_fault %#x cp_status_1 %#x %s\n",
+	    what, a52g_rd(a52g.gpu, A6XX_CP_RB_RPTR * 4u), a52g_pr(POOL_SCRATCH), a52g.wptr, ms,
+	    a52g_rd(a52g.gpu, A6XX_RBBM_STATUS * 4u), a52g_rd(a52g.gpu, A6XX_RBBM_INT_0_STATUS * 4u),
+	    a52g_rd(a52g.gpu, A6XX_CP_HW_FAULT * 4u), a52g_rd(a52g.gpu, A6XX_CP_STATUS_1 * 4u), ok ? "CONSUMED" : "TIMEOUT");
+	return ok;
+}
+
+/* Phase 6 (level 9): after the zap (kgsl loads it before CP start too), still
+ * under OOB_GPU with GX on. Step 14: GPU SMMU bank, SQE copy, kgsl A618 hw
+ * init and ring registers (CP halted). Step 15: SQE start and CP_ME_INIT
+ * (mainline a6xx_cp_init ordinals). Step 16: CP_SET_SECURE_MODE 0, which
+ * only the CP may issue once the zap shader is loaded. Gate: both packets
+ * consumed and RBBM_SECVID_TRUST_CNTL reads 0. */
+static bool
+a52g_phase6(void)
+{
+	static const uint32_t hw_init[][2] = {
+		/* a6xx_enable_64bit: CP VSC GRAS RB PC HLSQ VFD VPC UCHE SP TPL1 SECVID_TSB */
+		{ 0x0842u, 1u }, { 0x0c01u, 1u }, { 0x8601u, 1u }, { 0x8e05u, 1u }, { 0x9e01u, 1u }, { 0xbe05u, 1u },
+		{ 0xa601u, 1u }, { 0x9601u, 1u }, { 0x0e00u, 1u }, { 0xae01u, 1u }, { 0xb601u, 1u }, { 0xf810u, 1u },
+		{ 0x0010u, 3u },                                         /* a615_gbif: RBBM_VBIF_CLIENT_QOS_CNTL */
+		{ 0x050bu, 0xffffffffu },                                /* RBBM_PERFCTR_GPU_BUSY_MASKED */
+		/* UCHE write range max, trap base, write-through base */
+		{ 0x0e05u, 0xffffffc0u }, { 0x0e06u, 0x1ffffu }, { 0x0e09u, 0xfffff000u }, { 0x0e0au, 0x1ffffu },
+		{ 0x0e07u, 0xfffff000u }, { 0x0e08u, 0x1ffffu },
+		{ 0x0e0bu, 0x100000u }, { 0x0e0cu, 0 }, { 0x0e0du, 0x17ffffu }, { 0x0e0eu, 0 },  /* UCHE GMEM: 512 KiB */
+		{ 0x0e18u, 0x804u }, { 0x0e17u, 4u },                    /* UCHE_FILTER_CNTL, CACHE_WAYS */
+		{ 0x08c2u, 0x010000c0u }, { 0x08c1u, 0x8040362cu }, { 0x08c3u, 128u },  /* ROQ (A618), CP_MEM_POOL_SIZE */
+		{ 0x9e00u, 0x300u << 11 },                               /* PC_DBG_ECO_CNTL prim fifo (A618) */
+		{ 0x098du, 1u }, { 0x0500u, 1u },                        /* CP_AHB_CNTL, RBBM_PERFCTR_CNTL */
+		/* atoll: highest-bank-bit 14, min-access-length 32, ubwc-mode 2 -> bit 1, mal 0, mode 0 */
+		{ 0x8e08u, 1u << 1 }, { 0xb604u, 1u << 1 }, { 0xae02u, 1u << 1 }, { 0x0e01u, 1u << 21 },
+		{ 0x001fu, (1u << 30) | 0xcfffffu },                     /* RBBM_INTERFACE_HANG_INT_CNTL */
+		{ 0x0e19u, 1u },                                         /* UCHE_CLIENT_PF */
+	};
+	const uint8_t *sqe;
+	unsigned slen;
+	a52g_log("A52GPU: step 14 next: GPU SMMU bank (SID 0), SQE copy, kgsl A618 hw init, ring registers (CP halted)\n");
+	a52g_sleep(31000);
+	if (!a52g_sqe_firmware(&sqe, &slen) || !a52g_gx_state("before-cp")) {
+		return false;
+	}
+	unsigned bad = 0;
+	for (unsigned i = 4u; i < slen; i += 4u) {
+		a52g_pw(POOL_SQE + i - 4u, a52g_le32(sqe + i));
+	}
+	for (unsigned i = 4u; i < slen; i += 4u) {
+		bad += a52g_pr(POOL_SQE + i - 4u) != a52g_le32(sqe + i);
+	}
+	for (unsigned i = 0; i < 0x1000u; i += 4u) {
+		a52g_pw(POOL_RING + i, 0);
+		a52g_pw(POOL_SCRATCH + i, 0);
+	}
+	a52g_log("A52GPU: sqe copied %u bytes to %#x, %u readback mismatches\n", slen - 4u, GVA_GPU + POOL_SQE, bad);
+	if (bad) {
+		return false;
+	}
+	a52g_gpu_tables();
+	if (!a52g_smmu_gpu_bank()) {
+		return false;
+	}
+	for (unsigned i = 0; i < sizeof(hw_init) / sizeof(hw_init[0]); ++i) {
+		a52g_gpu_wr(hw_init[i][0], hw_init[i][1]);
+	}
+	a52g.wptr = 0;
+	a52g_gpu_wr(A6XX_CP_RB_RPTR_ADDR_LO, GVA_GPU + POOL_SCRATCH);
+	a52g_gpu_wr(A6XX_CP_RB_RPTR_ADDR_HI, 0);
+	a52g_gpu_wr(A6XX_CP_RB_CNTL, A52G_RB_CNTL);
+	a52g_gpu_wr(A6XX_CP_RB_BASE, GVA_GPU + POOL_RING);
+	a52g_gpu_wr(A6XX_CP_RB_BASE_HI, 0);
+	a52g_gpu_wr(A6XX_CP_SQE_INSTR_BASE_LO, GVA_GPU + POOL_SQE);
+	a52g_gpu_wr(A6XX_CP_SQE_INSTR_BASE_HI, 0);
+	a52g_log("A52GPU: hw init %u writes; rb_cntl %#x rb_base %#x sqe_base %#x rptr_addr %#x\n",
+	    (unsigned)(sizeof(hw_init) / sizeof(hw_init[0])), a52g_rd(a52g.gpu, A6XX_CP_RB_CNTL * 4u),
+	    a52g_rd(a52g.gpu, A6XX_CP_RB_BASE * 4u), a52g_rd(a52g.gpu, A6XX_CP_SQE_INSTR_BASE_LO * 4u),
+	    a52g_rd(a52g.gpu, A6XX_CP_RB_RPTR_ADDR_LO * 4u));
+	a52g_gx_regs("after-hw-init");
+	a52g_gpu_fault_log("after-hw-init");
+
+	a52g_log("A52GPU: step 15 next: SQE start (CP_SQE_CNTL 1) and CP_ME_INIT\n");
+	a52g_sleep(31000);
+	if (!a52g_gx_state("before-sqe-start")) {
+		return false;
+	}
+	a52g_gpu_wr(A6XX_CP_SQE_CNTL, 1u);
+	const uint32_t me_init[] = { a52g_pkt7(A52G_CP_ME_INIT, 8u), 0x2fu, 3u, 0x20000000u, 0, 0, 0, 0, 0 };
+	bool init = a52g_ring(me_init, 9u, "me_init");
+	a52g_gpu_fault_log("after-me-init");
+	if (!init) {
+		a52g_gx_regs("me-init-timeout");
+		return false;
+	}
+
+	a52g_log("A52GPU: step 16 next: CP_SET_SECURE_MODE 0 (leave secure mode after the zap shader)\n");
+	a52g_sleep(31000);
+	const uint32_t secure[] = { a52g_pkt7(A52G_CP_SET_SECURE_MODE, 1u), 0 };
+	bool off = a52g_ring(secure, 2u, "secure mode off");
+	uint32_t trust = a52g_rd(a52g.gpu, A6XX_RBBM_SECVID_TRUST_CNTL * 4u);
+	a52g_log("A52GPU: secvid_trust_cntl %#x after CP_SET_SECURE_MODE 0\n", trust);
+	a52g_gx_regs("after-cp");
+	a52g_gpu_fault_log("after-cp");
+	(void)a52g_gx_state("after-cp");
+	return off && trust == 0;
+}
+
 /* Phase 3: after phase 2 (GMU booted with the GX rail voted, HFI up). Gate:
  * GX GDSC on and kgsl's gx_is_on after OOB_GPU. GPUCC_GX_GDSCR is only read. */
 static bool
@@ -1372,6 +1661,11 @@ a52g_phase3(void)
 				bool zap = a52g_phase5();
 				a52g_log("A52GPU: PHASE 5 %s\n", zap ? "GATE MET: TrustZone authenticated the zap shader (PAS 13)" :
 				    "stopped before the gate");
+				if (zap && a52g.level >= 9) {
+					bool cp = a52g_phase6();
+					a52g_log("A52GPU: PHASE 6 %s\n", cp ?
+					    "GATE MET: CP runs the SQE microcode, ME_INIT consumed, secure mode off" : "stopped before the gate");
+				}
 			}
 		}
 		a52g_oob_clear(OOB_GPU);
@@ -1404,6 +1698,7 @@ a52g_phase2(void)
 		return false;
 	}
 	a52g.smr = a52g.cb = -1;
+	a52g.gsmr = a52g.gcb = -1;
 	a52g_log("A52GPU: phase 2: gmu init_result %#x sysreset %#x rpmh_state %#x hfi_status %#x\n",
 	    a52g_gmu_rd(GMU_CM3_FW_INIT_RESULT), a52g_gmu_rd(GMU_CM3_SYSRESET), a52g_gmu_rd(GMU_RPMH_POWER_STATE),
 	    a52g_gmu_rd(GMU_HFI_CTRL_STATUS));
@@ -1505,7 +1800,7 @@ a52q_gpu_probe_start(void)
 		return 0;
 	}
 	a52g.started = true;
-	a52g.level = level > 8 ? 8 : level;
+	a52g.level = level > 9 ? 9 : level;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;
