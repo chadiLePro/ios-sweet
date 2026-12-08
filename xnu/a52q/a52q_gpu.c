@@ -28,6 +28,9 @@
  *   8  phase 5: still under OOB_GPU, hand the pinned a615_zap (ADT zap-mdt/zap-b02)
  *      to TrustZone PAS 13 (is_supported, init_image, mem_setup into the
  *      reserved pil_gpu_mem 0x93b15000, auth_and_reset; gate: TZ accepts it).
+ *      5b: first query-only controls (INFO is_call_available, is_supported for
+ *      PAS 1/4/9/18/13); is_supported(13) is logged but no longer gates init,
+ *      as in Linux adreno zap_shader_load_mdt (V89r8 got rc 0 res 0).
  * Nothing executes on the GPU core yet; SQE, CP and leaving secure mode are later phases. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
@@ -100,7 +103,9 @@ static void a52g_gx_regs(const char *when);
 static uint64_t a52g_gx_always_on(void);
 static bool a52g_phase4(void);
 static void a52g_smc(uint64_t *x);
+static int64_t a52g_scm_fn(uint64_t fn, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *res);
 static int64_t a52g_scm(uint32_t cmd, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *res);
+static void a52g_scm_controls(void);
 static bool a52g_zap_firmware(const uint8_t **mdt, unsigned *mlen, const uint8_t **b02, unsigned *blen);
 static bool a52g_phase5(void);
 
@@ -197,6 +202,9 @@ static bool a52g_phase5(void);
  * modelled on ios-flame sweet_gpu.c zap_load, MIT) ---- */
 #define SCM_SIP_STD(svc, cmd)   (0x42000000ull | ((uint64_t)(svc) << 8) | (cmd))  /* SMCCC std, SMC64, SiP */
 #define SCM_SVC_PIL             2u
+#define SCM_SVC_INFO            6u
+#define SCM_INFO_IS_CALL_AVAIL  1u
+#define SCM_FNID(svc, cmd)      (0x02000000ull | ((uint64_t)(svc) << 8) | (cmd))  /* Linux: SCM_SMC_FNID | OWNER_SIP << 24 */
 #define PAS_INIT_IMAGE          1u
 #define PAS_MEM_SETUP           2u
 #define PAS_AUTH_AND_RESET      5u
@@ -1164,11 +1172,11 @@ a52g_smc(uint64_t *x)
 /* Linux qcom_scm-smc: resubmit on INTERRUPTED (x0 = 1, session in x6), retry
  * EBUSY. Returns x0 (0 = call done); *res = x1 (the service's result). */
 static int64_t
-a52g_scm(uint32_t cmd, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *res)
+a52g_scm_fn(uint64_t fn, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *res)
 {
 	uint64_t x[7];
 	for (unsigned busy = 0; busy < 20u; ++busy) {
-		uint64_t a0 = SCM_SIP_STD(SCM_SVC_PIL, cmd), a6 = 0;
+		uint64_t a0 = fn, a6 = 0;
 		for (unsigned i = 0; i < 100000u; ++i) {
 			x[0] = a0;
 			x[1] = arginfo;
@@ -1191,6 +1199,42 @@ a52g_scm(uint32_t cmd, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uin
 	}
 	*res = x[1];
 	return (int64_t)x[0];
+}
+
+/* PIL (PAS) service call. */
+static int64_t
+a52g_scm(uint32_t cmd, uint64_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *res)
+{
+	return a52g_scm_fn(SCM_SIP_STD(SCM_SVC_PIL, cmd), arginfo, a, b, c, res);
+}
+
+/* Phase 5b controls, queries only (V89r8: is_supported(13) rc 0 res 0).
+ * INFO is_call_available (Linux __qcom_scm_is_call_available, ARM_64) for the
+ * INFO call itself and each PAS command, then is_supported for PAS ids whose
+ * images this firmware does load (adsp 1, modem 4, venus 9, cdsp 18). If all
+ * answer 0, the caller (EL1 under the hypervisor) is the likely cause; if the
+ * others answer 1, TZ only reports PAS 13 as unsupported. Nothing is loaded. */
+static void
+a52g_scm_controls(void)
+{
+	static const uint32_t cmds[] = { PAS_INIT_IMAGE, PAS_MEM_SETUP, PAS_AUTH_AND_RESET, PAS_SHUTDOWN, PAS_IS_SUPPORTED };
+	static const uint32_t pas[] = { 1u, 4u, 9u, 18u, PAS_GPU };
+	uint64_t res = 0;
+	int64_t rc = a52g_scm_fn(SCM_SIP_STD(SCM_SVC_INFO, SCM_INFO_IS_CALL_AVAIL), 1u,
+	    SCM_FNID(SCM_SVC_INFO, SCM_INFO_IS_CALL_AVAIL), 0, 0, &res);
+	a52g_log("A52GPU: scm info is_call_available(info %#llx) rc %lld res %llu\n",
+	    (unsigned long long)SCM_FNID(SCM_SVC_INFO, SCM_INFO_IS_CALL_AVAIL), (long long)rc, (unsigned long long)res);
+	for (unsigned i = 0; i < sizeof(cmds) / sizeof(cmds[0]); ++i) {
+		res = 0;
+		rc = a52g_scm_fn(SCM_SIP_STD(SCM_SVC_INFO, SCM_INFO_IS_CALL_AVAIL), 1u, SCM_FNID(SCM_SVC_PIL, cmds[i]), 0, 0, &res);
+		a52g_log("A52GPU: scm info is_call_available(pil cmd %u, %#llx) rc %lld res %llu\n", cmds[i],
+		    (unsigned long long)SCM_FNID(SCM_SVC_PIL, cmds[i]), (long long)rc, (unsigned long long)res);
+	}
+	for (unsigned i = 0; i < sizeof(pas) / sizeof(pas[0]); ++i) {
+		res = 0;
+		rc = a52g_scm(PAS_IS_SUPPORTED, 1u, pas[i], 0, 0, &res);
+		a52g_log("A52GPU: scm pas is_supported(%u) rc %lld res %llu\n", pas[i], (long long)rc, (unsigned long long)res);
+	}
 }
 
 static bool
@@ -1238,9 +1282,13 @@ a52g_phase5(void)
 	if (!a52g_zap_firmware(&mdt, &mlen, &b02, &blen) || !a52g_gx_state("before-zap")) {
 		return false;
 	}
+	a52g_scm_controls();
+	/* Phase 5b: like Linux adreno zap_shader_load_mdt, which never calls
+	 * qcom_scm_pas_supported: the answer is logged, init_image decides. */
 	int64_t rc = a52g_scm(PAS_IS_SUPPORTED, 1u, PAS_GPU, 0, 0, &res);
-	a52g_log("A52GPU: scm pas is_supported(13) rc %lld res %llu\n", (long long)rc, (unsigned long long)res);
-	if (rc != 0 || res != 1u) {
+	a52g_log("A52GPU: scm pas is_supported(13) rc %lld res %llu%s\n", (long long)rc, (unsigned long long)res,
+	    res == 1u ? "" : " (not reported; continuing to init_image like Linux)");
+	if (rc != 0) {
 		return false;
 	}
 	for (unsigned i = 0; i < mlen; i += 4u) {

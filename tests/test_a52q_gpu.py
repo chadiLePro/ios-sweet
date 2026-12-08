@@ -145,12 +145,25 @@ class GpuProbeTests(unittest.TestCase):
         self.assertEqual(self.body.count('"smc #0"'), 1)
         self.assertIn('"smc #0"', self.func('a52g_smc'))
         self.assertEqual(len(re.findall(r'a52g_smc\(x\);', self.body)), 1)
-        self.assertIn('a52g_smc(x);', self.func('a52g_scm'))
-        self.assertIn('uint64_t a0 = SCM_SIP_STD(SCM_SVC_PIL, cmd)', self.func('a52g_scm'))
-        calls = re.findall(r'a52g_scm\((\w+), [^,]+, (\w+)', self.body)
+        self.assertIn('a52g_smc(x);', self.func('a52g_scm_fn'))
+        self.assertIn('uint64_t a0 = fn, a6 = 0;', self.func('a52g_scm_fn'))
+        self.assertIn('return a52g_scm_fn(SCM_SIP_STD(SCM_SVC_PIL, cmd),', self.func('a52g_scm'))
+        # Raw calls: the PIL wrapper, or INFO is_call_available queries (phase 5b controls).
+        raw = re.findall(r'a52g_scm_fn\((SCM_SIP_STD\([^)]*\))', self.body)
+        self.assertEqual(set(raw), {'SCM_SIP_STD(SCM_SVC_PIL, cmd)', 'SCM_SIP_STD(SCM_SVC_INFO, SCM_INFO_IS_CALL_AVAIL)'})
+        self.assertIn('#define SCM_SVC_INFO            6u', self.body)
+        self.assertIn('#define SCM_INFO_IS_CALL_AVAIL  1u', self.body)
+        self.assertIn('#define SCM_FNID(svc, cmd)      (0x02000000ull | ((uint64_t)(svc) << 8) | (cmd))', self.body)
+        calls = re.findall(r'a52g_scm\((\w+), [^,]+, ([\w\[\]]+)', self.body)
         self.assertEqual(sorted({c for c, _ in calls}), ['PAS_AUTH_AND_RESET', 'PAS_INIT_IMAGE', 'PAS_IS_SUPPORTED',
                                                          'PAS_MEM_SETUP', 'PAS_SHUTDOWN'])
-        self.assertTrue(all(pas == 'PAS_GPU' for _, pas in calls), calls)
+        # Only the query (is_supported) takes another PAS id; every state-changing call is PAS 13.
+        self.assertTrue(all(pas == 'PAS_GPU' for c, pas in calls if c != 'PAS_IS_SUPPORTED'), calls)
+        self.assertEqual({pas for c, pas in calls if c == 'PAS_IS_SUPPORTED'}, {'PAS_GPU', 'pas[i]'})
+        ctl = self.func('a52g_scm_controls')
+        self.assertIn('{ 1u, 4u, 9u, 18u, PAS_GPU }', ctl)
+        for state_changing in ('PAS_INIT_IMAGE, 2u', 'PAS_MEM_SETUP, 3u', 'PAS_AUTH_AND_RESET, 1u', 'PAS_SHUTDOWN, 1u'):
+            self.assertNotIn(state_changing, ctl)
         for needed in ('#define PAS_GPU                 13u', '#define ZAP_REGION_PA           0x93b15000u',
                        '#define SCM_SVC_PIL             2u', '#define POOL_ZAP_META   0x14000u',
                        '#define POOL_LEN        0x16000u', 'a52g_scm(PAS_INIT_IMAGE, 2u | (2u << 6), PAS_GPU'):
@@ -158,7 +171,9 @@ class GpuProbeTests(unittest.TestCase):
         p5 = self.func('a52g_phase5')
         i = p5.index('step 13 next')
         self.assertIn('a52g_sleep(31000);', p5[i:i + 160])
-        order = [p5.index(s) for s in ('a52g_zap_firmware(', 'PAS_IS_SUPPORTED', 'PAS_INIT_IMAGE', 'PAS_MEM_SETUP',
+        # 5b: is_supported(13) is logged but no longer gates init_image (Linux zap_shader_load_mdt).
+        self.assertNotIn('res != 1u) {', p5)
+        order = [p5.index(s) for s in ('a52g_zap_firmware(', 'a52g_scm_controls();', 'PAS_IS_SUPPORTED', 'PAS_INIT_IMAGE', 'PAS_MEM_SETUP',
                                        'ml_io_map(ZAP_REGION_PA', 'PAS_AUTH_AND_RESET', 'PAS_SHUTDOWN')]
         self.assertEqual(order, sorted(order))
         # The zap region is outside XNU RAM (0x106000000..) and is the only new write target.
