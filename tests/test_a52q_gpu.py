@@ -55,7 +55,7 @@ class GpuProbeTests(unittest.TestCase):
     def test_phase2_gated_and_paused(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
         self.assertIn('if (a52g.level >= 5) {\n\t\tbool gate = a52g_phase2();', th)
-        self.assertIn('a52g.level = level > 9 ? 9 : level;', self.body)
+        self.assertIn('a52g.level = level > 10 ? 10 : level;', self.body)
         p2 = self.func('a52g_phase2')
         order = [p2.index(s) for s in ('a52g_gmu_firmware()', 'a52g_gmu_memory()', 'a52g_smmu_gmu_bank()',
                                        'a52g_rpmh_ucode()', 'a52g_gmu_start(fw)', 'a52g_hfi()')]
@@ -239,6 +239,30 @@ class GpuProbeTests(unittest.TestCase):
         p6 = self.func('a52g_phase6')
         self.assertLess(p6.index('a52g_smmu_gpu_bank()'), p6.index('hw_init[i][0]'))
 
+    def test_phase7_fence_gated_after_phase6(self):
+        p3 = self.func('a52g_phase3')
+        self.assertIn('if (cp && a52g.level >= 10) {\n\t\t\t\t\t\tbool fence = a52g_phase7();', p3)
+        self.assertLess(p3.index('a52g_phase6()'), p3.index('a52g_phase7()'))
+        self.assertLess(p3.index('a52g_phase7()'), p3.index('a52g_oob_clear(OOB_GPU)'))
+        p7 = self.func('a52g_phase7')
+        for step in ('step 17 next', 'step 18 next'):
+            i = p7.index(step)
+            self.assertIn('a52g_sleep(31000);', p7[i:i + 200], step)
+        # Only ring packets: no GX register write of its own.
+        self.assertNotIn('a52g_gpu_wr(', p7)
+        self.assertIn('{ a52g_pkt7(A52G_CP_MEM_WRITE, 3u), mem, 0, A52G_FENCE_MARK, a52g_pkt7(A52G_CP_WAIT_MEM_WRITES, 0) }', p7)
+        self.assertIn('{ a52g_pkt7(A52G_CP_EVENT_WRITE, 4u), A52G_CACHE_FLUSH_TS, ts, 0, 1u }', p7)
+        for needed in ('#define A52G_CP_MEM_WRITE           0x3du', '#define A52G_CP_WAIT_MEM_WRITES     0x12u',
+                       '#define A52G_CP_EVENT_WRITE         0x46u', '#define A52G_CACHE_FLUSH_TS         4u'):
+            self.assertIn(needed, self.body)
+        # Targets stay inside the GPU-mapped scratch page, past the RPTR shadow.
+        self.assertIn('#define SCRATCH_MEM                 0x100u', self.body)
+        self.assertIn('#define SCRATCH_TS                  0x110u', self.body)
+        # Poisoned first, so a stale zero cannot pass; gate needs both values and no fault bits.
+        self.assertLess(p7.index('A52G_POISON'), p7.index('a52g_ring(wr'))
+        self.assertIn('return ts_seen && clean;', p7)
+        self.assertLess(p7.index('if (!seen) {'), p7.index('step 18 next'))
+
     def test_pkt7_matches_kgsl(self):
         def par(v):
             x = 0
@@ -247,6 +271,8 @@ class GpuProbeTests(unittest.TestCase):
             return (0x9669 >> (x & 0xf)) & 1
         pkt = lambda op, cnt: 0x70000000 | cnt | (par(cnt) << 15) | ((op & 0x7f) << 16) | (par(op) << 23)
         self.assertEqual((pkt(0x48, 8), pkt(0x66, 1)), (0x70c80008, 0x70e60001))
+        # mainline a6xx: CP_MEM_WRITE(3), CP_EVENT_WRITE(4), CP_WAIT_MEM_WRITES(0)
+        self.assertEqual((pkt(0x3d, 3), pkt(0x46, 4), pkt(0x12, 0)), (0x703d8003, 0x70460004, 0x70928000))
         self.assertIn('0x70000000u | cnt | ((pc & 1u) << 15) | ((op & 0x7fu) << 16) | ((po & 1u) << 23)',
                       self.func('a52g_pkt7'))
 
@@ -282,7 +308,7 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_payload_option(self):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,10)", tool)
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,11)", tool)
         self.assertIn("p.add_argument('--gpu-firmware',type=Path", tool)
         self.assertIn("if (a.gpu_probe >= 5) != bool(a.gpu_firmware):", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)

@@ -1,7 +1,7 @@
 /*
  * A52 GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 clock/CX power probe.
  * Included at the end of sweet_rpmh.c on A52 only. Does nothing unless the
- * boot-arg a52qgpu=N (1..8) is set; levels are cumulative:
+ * boot-arg a52qgpu=N (1..10) is set; levels are cumulative:
  *   1  read-only snapshot of the GCC GPU branch clocks; GPUCC registers are
  *      read only if gcc_gpu_cfg_ahb_clk is already running (else stop).
  *   2  enable gcc_gpu_cfg_ahb_clk if needed, then the GPUCC snapshot.
@@ -37,6 +37,10 @@
  *      CP_SET_SECURE_MODE 0 (gate: both consumed, SECVID_TRUST_CNTL 0).
  *      6b: V89r10's GPU SMR read back 0; the bank now tries mask 0, 0x401,
  *      0x400 on up to two free SMRs and keeps the first that sticks.
+ *  10  phase 7: the first commands the CP executes for us: CP_MEM_WRITE of a
+ *      marker into the scratch page, then CP_EVENT_WRITE CACHE_FLUSH_TS (no
+ *      IRQ bit) with timestamp 1 (gate: the CPU reads both back, no GPU SMMU
+ *      fault).
  * Up to level 8 nothing executes on the GPU core; level 9 starts the CP. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
@@ -122,6 +126,8 @@ static bool a52g_smmu_gpu_bank(void);
 static void a52g_gpu_fault_log(const char *when);
 static bool a52g_ring(const uint32_t *dw, uint32_t n, const char *what);
 static bool a52g_phase6(void);
+static bool a52g_scratch_poll(uint32_t off, uint32_t want, const char *what);
+static bool a52g_phase7(void);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -325,6 +331,14 @@ static bool a52g_phase6(void);
 #define A6XX_CP_SQE_INSTR_BASE_HI   0x00831u
 #define A52G_CP_ME_INIT             0x48u
 #define A52G_CP_SET_SECURE_MODE     0x66u
+#define A52G_CP_MEM_WRITE           0x3du      /* kgsl adreno_pm4types.h */
+#define A52G_CP_WAIT_MEM_WRITES     0x12u
+#define A52G_CP_EVENT_WRITE         0x46u
+#define A52G_CACHE_FLUSH_TS         4u         /* vgt_event_type; bit 31 (IRQ) left clear */
+#define A52G_FENCE_MARK             0xa52f0617u
+#define A52G_POISON                 0x5a5a5a5au
+#define SCRATCH_MEM                 0x100u     /* phase 7: CP_MEM_WRITE target in the scratch page */
+#define SCRATCH_TS                  0x110u     /* phase 7: CACHE_FLUSH_TS timestamp */
 #define A52G_RB_CNTL                0x209u     /* kgsl A6XX_CP_RB_CNTL_DEFAULT for 4 KiB: 4-qword blocks, log2(512 qwords) */
 #define A52G_RING_DW                1024u
 #define A52G_SQE_MAX                0x8000u
@@ -1533,7 +1547,7 @@ a52g_gpu_fault_log(const char *when)
 	    a52g_rd(a52g.smmu, c + CB_FSYNR0), a52g_rd(a52g.smmu, 0x48), a52g_rd(a52g.smmu, 0x50), a52g_rd(a52g.smmu, 0x54));
 }
 
-/* Queue dwords at WPTR (no wrap: phase 6 uses < 16 of 1024 dwords), move
+/* Queue dwords at WPTR (no wrap: phases 6-7 use 21 of 1024 dwords), move
  * WPTR, wait up to 2 s for RPTR == WPTR. */
 static bool
 a52g_ring(const uint32_t *dw, uint32_t n, const char *what)
@@ -1658,6 +1672,61 @@ a52g_phase6(void)
 	return off && trust == 0;
 }
 
+/* Poll a scratch dword (uncached pool mapping) for up to 100 ms. */
+static bool
+a52g_scratch_poll(uint32_t off, uint32_t want, const char *what)
+{
+	unsigned ms = 0;
+	while (a52g_pr(POOL_SCRATCH + off) != want && ms < 100u) {
+		delay(1000);
+		++ms;
+	}
+	uint32_t got = a52g_pr(POOL_SCRATCH + off);
+	a52g_log("A52GPU: %s at gva %#x: read %#x want %#x after %u ms %s\n", what, GVA_GPU + POOL_SCRATCH + off, got, want, ms,
+	    got == want ? "SEEN" : "NOT SEEN");
+	return got == want;
+}
+
+/* Phase 7 (level 10): right after phase 6, same OOB_GPU hold. Step 17: CP_MEM_WRITE
+ * of a marker over a CPU-poisoned scratch dword, then CP_WAIT_MEM_WRITES.
+ * Step 18: CP_EVENT_WRITE CACHE_FLUSH_TS with timestamp 1 (the kgsl/mainline
+ * fence; IRQ bit clear, no interrupt handler here). Gate: the CPU reads both
+ * values and the GPU bank shows no fault bits. */
+static bool
+a52g_phase7(void)
+{
+	uint32_t mem = GVA_GPU + POOL_SCRATCH + SCRATCH_MEM, ts = GVA_GPU + POOL_SCRATCH + SCRATCH_TS;
+	a52g_log("A52GPU: step 17 next: CP_MEM_WRITE %#x to gva %#x (first GPU-executed write)\n", A52G_FENCE_MARK, mem);
+	a52g_sleep(31000);
+	if (!a52g_gx_state("before-mem-write")) {
+		return false;
+	}
+	a52g_pw(POOL_SCRATCH + SCRATCH_MEM, A52G_POISON);
+	a52g_pw(POOL_SCRATCH + SCRATCH_TS, A52G_POISON);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	const uint32_t wr[] = { a52g_pkt7(A52G_CP_MEM_WRITE, 3u), mem, 0, A52G_FENCE_MARK, a52g_pkt7(A52G_CP_WAIT_MEM_WRITES, 0) };
+	bool ran = a52g_ring(wr, 5u, "mem_write");
+	bool seen = ran && a52g_scratch_poll(SCRATCH_MEM, A52G_FENCE_MARK, "mem_write");
+	a52g_gpu_fault_log("after-mem-write");
+	if (!seen) {
+		a52g_gx_regs("mem-write-missing");
+		return false;
+	}
+
+	a52g_log("A52GPU: step 18 next: CP_EVENT_WRITE CACHE_FLUSH_TS timestamp 1 to gva %#x\n", ts);
+	a52g_sleep(31000);
+	const uint32_t ev[] = { a52g_pkt7(A52G_CP_EVENT_WRITE, 4u), A52G_CACHE_FLUSH_TS, ts, 0, 1u };
+	bool ev_ran = a52g_ring(ev, 5u, "cache_flush_ts");
+	bool ts_seen = ev_ran && a52g_scratch_poll(SCRATCH_TS, 1u, "cache_flush_ts");
+	a52g_gpu_fault_log("after-fence");
+	a52g_gx_regs("after-fence");
+	uint32_t fsr = a52g_rd(a52g.smmu, SMMU_CB((uint32_t)a52g.gcb) + CB_FSR), gfsr = a52g_rd(a52g.smmu, 0x48);
+	bool clean = (fsr & 0xc00001feu) == 0 && gfsr == 0;
+	a52g_log("A52GPU: gpu bank fault bits fsr %#x gfsr %#x %s\n", fsr & 0xc00001feu, gfsr, clean ? "clean" : "FAULT");
+	(void)a52g_gx_state("after-fence");
+	return ts_seen && clean;
+}
+
 /* Phase 3: after phase 2 (GMU booted with the GX rail voted, HFI up). Gate:
  * GX GDSC on and kgsl's gx_is_on after OOB_GPU. GPUCC_GX_GDSCR is only read. */
 static bool
@@ -1697,6 +1766,12 @@ a52g_phase3(void)
 					bool cp = a52g_phase6();
 					a52g_log("A52GPU: PHASE 6 %s\n", cp ?
 					    "GATE MET: CP runs the SQE microcode, ME_INIT consumed, secure mode off" : "stopped before the gate");
+					if (cp && a52g.level >= 10) {
+						bool fence = a52g_phase7();
+						a52g_log("A52GPU: PHASE 7 %s\n", fence ?
+						    "GATE MET: GPU wrote memory (CP_MEM_WRITE) and a CACHE_FLUSH_TS fence the CPU reads back" :
+						    "stopped before the gate");
+					}
 				}
 			}
 		}
@@ -1832,7 +1907,7 @@ a52q_gpu_probe_start(void)
 		return 0;
 	}
 	a52g.started = true;
-	a52g.level = level > 9 ? 9 : level;
+	a52g.level = level > 10 ? 10 : level;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;
