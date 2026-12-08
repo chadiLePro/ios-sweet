@@ -226,6 +226,19 @@ class GpuProbeTests(unittest.TestCase):
         self.assertIn('a52g_pw(POOL_SQE + i - 4u, a52g_le32(sqe + i));', p6)
         self.assertIn('"sqe", &prop, &size', self.func('a52g_sqe_firmware'))
 
+    def test_phase6b_smr_probe(self):
+        bank = self.func('a52g_smmu_gpu_bank')
+        self.assertIn('static const uint32_t masks[] = { 0, 0x401u, GPU_SID_MASK };', bank)
+        self.assertIn('uint32_t want = (1u << 31) | (masks[m] << 16) | GPU_SID;', bank)
+        self.assertIn('tried < 2u', bank)
+        # A refused SMR is cleared; the GMU SMR is never a candidate (only invalid SMRs are tried).
+        self.assertIn('a52g_wr(a52g.smmu, SMMU_SMR(i), 0);', bank)
+        self.assertIn('if (a52g_rd(a52g.smmu, SMMU_SMR(i)) >> 31) {\n\t\t\tcontinue;', bank)
+        # No GX write unless a stream-match value stuck.
+        self.assertLess(bank.index('if (!stuck) {'), bank.index('return (a52g_rd(a52g.smmu, SMMU_SMR'))
+        p6 = self.func('a52g_phase6')
+        self.assertLess(p6.index('a52g_smmu_gpu_bank()'), p6.index('hw_init[i][0]'))
+
     def test_pkt7_matches_kgsl(self):
         def par(v):
             x = 0

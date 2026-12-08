@@ -35,6 +35,8 @@
  *      over the pool (VA 0x40000000 + offset), a630_sqe.fw (ADT sqe) copied,
  *      kgsl A618 hw init, ring registers, SQE start, CP_ME_INIT, then
  *      CP_SET_SECURE_MODE 0 (gate: both consumed, SECVID_TRUST_CNTL 0).
+ *      6b: V89r10's GPU SMR read back 0; the bank now tries mask 0, 0x401,
+ *      0x400 on up to two free SMRs and keeps the first that sticks.
  * Up to level 8 nothing executes on the GPU core; level 9 starts the CP. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
@@ -1480,8 +1482,38 @@ a52g_smmu_gpu_bank(void)
 	a52g_wr(a52g.smmu, c + CB_TLBIALL, 0);
 	a52g_wr(a52g.smmu, c + CB_TLBSYNC, 0);
 	bool synced = a52g_wait(a52g.smmu, c + CB_TLBSTATUS, 1u, 0, 10000);
-	a52g_wr(a52g.smmu, SMMU_S2CR((uint32_t)a52g.gsmr), cb);
-	a52g_wr(a52g.smmu, SMMU_SMR((uint32_t)a52g.gsmr), (1u << 31) | (GPU_SID_MASK << 16) | GPU_SID);
+	/* Phase 6b: V89r10's SMR (valid, mask 0x400, id 0) read back 0 while
+	 * S2CR and the bank kept their values. Try exact SID 0, ios-flame's mask
+	 * 0x401, then the V89r10 value, on up to two free SMRs; log each
+	 * readback, clear a refused one, keep the first that sticks. */
+	static const uint32_t masks[] = { 0, 0x401u, GPU_SID_MASK };
+	bool stuck = false;
+	int first = a52g.gsmr;
+	for (unsigned i = (unsigned)first, tried = 0; i < nsmr && tried < 2u && !stuck; ++i) {
+		if (a52g_rd(a52g.smmu, SMMU_SMR(i)) >> 31) {
+			continue;
+		}
+		++tried;
+		for (unsigned m = 0; m < sizeof(masks) / sizeof(masks[0]) && !stuck; ++m) {
+			uint32_t want = (1u << 31) | (masks[m] << 16) | GPU_SID;
+			a52g_wr(a52g.smmu, SMMU_S2CR(i), cb);
+			a52g_wr(a52g.smmu, SMMU_SMR(i), want);
+			uint32_t got = a52g_rd(a52g.smmu, SMMU_SMR(i));
+			stuck = got == want;
+			a52g_log("A52GPU: smmu gpu try smr%u %#x -> read %#x s2cr %#x %s\n", i, want, got,
+			    a52g_rd(a52g.smmu, SMMU_S2CR(i)), stuck ? "STUCK" : "refused");
+			if (stuck) {
+				a52g.gsmr = (int)i;
+			} else {
+				a52g_wr(a52g.smmu, SMMU_SMR(i), 0);
+			}
+		}
+	}
+	a52g_log("A52GPU: smmu gmu smr%d %#x after the gpu tries\n", a52g.smr, a52g_rd(a52g.smmu, SMMU_SMR((uint32_t)a52g.smr)));
+	if (!stuck) {
+		a52g_log("A52GPU: no stream-match value for GPU SID 0 sticks; phase 6 stops before any GX write\n");
+		return false;
+	}
 	a52g_log("A52GPU: smmu gpu smr%d %#x s2cr %#x -> cb%d cbar %#x sctlr %#x tcr %#x ttbr0 %#x%08x %s\n",
 	    a52g.gsmr, a52g_rd(a52g.smmu, SMMU_SMR((uint32_t)a52g.gsmr)), a52g_rd(a52g.smmu, SMMU_S2CR((uint32_t)a52g.gsmr)),
 	    a52g.gcb, a52g_rd(a52g.smmu, SMMU_CBAR(cb)), a52g_rd(a52g.smmu, c + CB_SCTLR), a52g_rd(a52g.smmu, c + CB_TCR),
