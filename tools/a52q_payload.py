@@ -341,13 +341,13 @@ def validate_payload(data, manifest):
     if gpu_nodes or gpu_fw:
         if (len(gpu_nodes) != 1 or not gpu_fw or gpu_fw.get('sha256') != GMU_FW_SHA256 or
                 not any(f' a52qgpu={n}' in manifest.get('boot_args', '') for n in
-                        ((9, 10) if gpu_nodes[0].prop('sqe') else (8,) if gpu_nodes[0].prop('zap-mdt') else (5, 6, 7))) or
+                        ((9, 10, 11) if gpu_nodes[0].prop('sqe') else (8,) if gpu_nodes[0].prop('zap-mdt') else (5, 6, 7))) or
                 bool(gpu_nodes[0].prop('zap-mdt')) != (gpu_fw.get('zap_mdt_sha256') == ZAP_MDT_SHA256) or
                 bool(gpu_nodes[0].prop('sqe')) != (gpu_fw.get('sqe_sha256') == SQE_SHA256) or
                 adt.serialize(gpu_nodes[0]) != adt.serialize(gpu_fw_node(gpu_nodes[0].prop('gmu') or b'',
                     (gpu_nodes[0].prop('zap-mdt'), gpu_nodes[0].prop('zap-b02') or b'') if gpu_nodes[0].prop('zap-mdt') else None,
                     gpu_nodes[0].prop('sqe')))):
-            raise ValueError('GPU firmware node differs from the pinned GMU/zap/SQE images or GPU level 5-10')
+            raise ValueError('GPU firmware node differs from the pinned GMU/zap/SQE images or GPU level 5-11')
     tests = [c for c in tree.children if c.name == 'a52q-ufs-selftest']
     ufs_test = manifest.get('ufs_selftest')
     if tests or ufs_test:
@@ -607,7 +607,7 @@ def main():
     p.add_argument('--text-console',action='store_true',help='opt-in bitmap mirror of the existing console; requires guarded hardware UI profile')
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
     p.add_argument('--no-migrate',default='',help='V65: a52qnomigrate=<comma list>; kernel refuses to exec these images (e.g. migrationpluginwrapper)')
-    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,11),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers, 8 = phase 5 zap shader via TrustZone, 9 = phase 6 SQE + CP start + secure mode off, 10 = phase 7 CP_MEM_WRITE + CACHE_FLUSH_TS fence)')
+    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,12),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers, 8 = phase 5 zap shader via TrustZone, 9 = phase 6 SQE + CP start + secure mode off, 10 = phase 7 CP_MEM_WRITE + CACHE_FLUSH_TS fence, 11 = phase 8 2D blit fill + copy)')
     p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-8: directory holding the pinned a618_gmu.bin (kept outside git)')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
@@ -766,7 +766,7 @@ def main():
             ui_profile['var_write_development']=True
         gpu_fw = gpu_zap = gpu_sqe = None
         if (a.gpu_probe >= 5) != bool(a.gpu_firmware):
-            raise ValueError('GPU levels 5-10 and --gpu-firmware go together')
+            raise ValueError('GPU levels 5-11 and --gpu-firmware go together')
         if a.gpu_firmware:
             if b'A52GPU: no GMU firmware in the ADT' not in kernel:
                 raise ValueError('kernel lacks the GPU phase 2 GMU loader')
@@ -781,6 +781,8 @@ def main():
                 gpu_sqe = (a.gpu_firmware / SQE_NAME).read_bytes()
             if a.gpu_probe >= 10 and b'A52GPU: step 17 next: CP_MEM_WRITE' not in kernel:
                 raise ValueError('kernel lacks the GPU phase 7 fence')
+            if a.gpu_probe >= 11 and b'A52GPU: step 19 next: 2D engine solid fill' not in kernel:
+                raise ValueError('kernel lacks the GPU phase 8 blit')
             gpu_fw_node(gpu_fw, gpu_zap, gpu_sqe)
         tree_path = a.out.with_suffix('.adt')
         smp_mpidrs = None

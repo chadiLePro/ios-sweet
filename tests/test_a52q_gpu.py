@@ -55,7 +55,7 @@ class GpuProbeTests(unittest.TestCase):
     def test_phase2_gated_and_paused(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
         self.assertIn('if (a52g.level >= 5) {\n\t\tbool gate = a52g_phase2();', th)
-        self.assertIn('a52g.level = level > 10 ? 10 : level;', self.body)
+        self.assertIn('a52g.level = level > 11 ? 11 : level;', self.body)
         p2 = self.func('a52g_phase2')
         order = [p2.index(s) for s in ('a52g_gmu_firmware()', 'a52g_gmu_memory()', 'a52g_smmu_gmu_bank()',
                                        'a52g_rpmh_ucode()', 'a52g_gmu_start(fw)', 'a52g_hfi()')]
@@ -167,7 +167,7 @@ class GpuProbeTests(unittest.TestCase):
             self.assertNotIn(state_changing, ctl)
         for needed in ('#define PAS_GPU                 13u', '#define ZAP_REGION_PA           0x93b15000u',
                        '#define SCM_SVC_PIL             2u', '#define POOL_ZAP_META   0x14000u',
-                       '#define POOL_LEN        0x23000u', 'a52g_scm(PAS_INIT_IMAGE, 2u | (2u << 6), PAS_GPU'):
+                       '#define POOL_LEN        0x2b000u', 'a52g_scm(PAS_INIT_IMAGE, 2u | (2u << 6), PAS_GPU'):
             self.assertIn(needed, self.body)
         p5 = self.func('a52g_phase5')
         i = p5.index('step 13 next')
@@ -215,7 +215,7 @@ class GpuProbeTests(unittest.TestCase):
                        '{ 0x8e08u, 1u << 1 }, { 0xb604u, 1u << 1 }, { 0xae02u, 1u << 1 }, { 0x0e01u, 1u << 21 }',
                        '{ 0x001fu, (1u << 30) | 0xcfffffu }', '#define A52G_RB_CNTL                0x209u',
                        '#define GPU_SID                     0u', '#define A52G_CP_ME_INIT             0x48u',
-                       '#define A52G_CP_SET_SECURE_MODE     0x66u', '#define POOL_LEN        0x23000u',
+                       '#define A52G_CP_SET_SECURE_MODE     0x66u', '#define POOL_LEN        0x2b000u',
                        '#define GVA_GPU                     0x40000000u'):
             self.assertIn(needed, self.body)
         # The GPU stream maps only ring, scratch and SQE (never the page tables or GMU memory).
@@ -263,6 +263,53 @@ class GpuProbeTests(unittest.TestCase):
         self.assertIn('return ts_seen && clean;', p7)
         self.assertLess(p7.index('if (!seen) {'), p7.index('step 18 next'))
 
+    def test_phase8_blit_gated_after_phase7(self):
+        p3 = self.func('a52g_phase3')
+        self.assertIn('if (fence && a52g.level >= 11) {\n\t\t\t\t\t\t\tbool blit = a52g_phase8();', p3)
+        self.assertLess(p3.index('a52g_phase7()'), p3.index('a52g_phase8()'))
+        self.assertLess(p3.index('a52g_phase8()'), p3.index('a52g_oob_clear(OOB_GPU)'))
+        p8, job = self.func('a52g_phase8'), self.func('a52g_blit_job')
+        for step in ('step 19 next', 'step 20 next'):
+            i = p8.index(step)
+            self.assertIn('a52g_sleep(31000);', p8[i:i + 260], step)
+        # Ring packets only; no direct GX register write.
+        self.assertNotIn('a52g_gpu_wr(', p8 + job)
+        # Mesa 24.0.0 register offsets and A618 values.
+        for needed in ('#define A52G_CP_BLIT                0x2cu', '#define A52G_BLIT_OP_SCALE          3u',
+                       '#define A6XX_RB_2D_BLIT_CNTL        0x8c00u', '#define A6XX_GRAS_2D_BLIT_CNTL      0x8400u',
+                       '#define A6XX_RB_2D_DST_INFO         0x8c17u', '#define A6XX_RB_2D_SRC_SOLID_C0     0x8c2cu',
+                       '#define A6XX_GRAS_2D_DST_TL         0x8405u', '#define A6XX_SP_2D_DST_FORMAT       0xacc0u',
+                       '#define A6XX_SP_PS_2D_SRC_INFO      0xb4c0u', '#define A6XX_RB_CCU_CNTL            0x8e07u',
+                       '#define A6XX_RB_DBG_ECO_CNTL        0x8e04u', '#define A52G_RB_DBG_ECO_CNTL_BLIT   0x04100000u',
+                       '#define A52G_FMT6_8888_UNORM        0x30u', '#define A52G_R2D_UNORM8             0x10u',
+                       '#define A52G_EV_PC_CCU_FLUSH_COLOR  29u', '#define A52G_EV_LABEL               63u'):
+            self.assertIn(needed, self.body)
+        # Mesa order inside a job: CCU flush, bypass CCU, setup, ..., magic, CP_BLIT, restore, fences.
+        order = [job.index(x) for x in ('A52G_EV_PC_CCU_FLUSH_COLOR;', 'A6XX_RB_CCU_CNTL, 1u', 'A6XX_RB_2D_BLIT_CNTL, 1u',
+                                        'A6XX_SP_PS_2D_SRC_INFO, 5u', 'A6XX_RB_2D_DST_INFO, 4u', 'A6XX_GRAS_2D_DST_TL, 2u',
+                                        'A52G_EV_LABEL;', 'A52G_RB_DBG_ECO_CNTL_BLIT;', 'A52G_BLIT_OP_SCALE;',
+                                        'A52G_CACHE_FLUSH_TS;')]
+        self.assertEqual(order, sorted(order))
+        # Blit buffers sit after the SQE, inside the GPU-mapped range; CPU poisons before the GPU writes.
+        self.assertIn('#define POOL_BLIT_A     0x23000u', self.body)
+        self.assertIn('#define POOL_BLIT_B     0x27000u', self.body)
+        self.assertLess(p8.index('A52G_POISON'), p8.index('a52g_blit_job(true'))
+        self.assertIn('return copied && !bad && clean;', p8)
+        self.assertLess(p8.index('if (!filled || bad) {'), p8.index('step 20 next'))
+
+    def test_pkt4_matches_kgsl(self):
+        def par(v):
+            x = 0
+            for s in range(0, 32, 4):
+                x ^= v >> s
+            return (0x9669 >> (x & 0xf)) & 1
+        pkt4 = lambda reg, cnt: 0x40000000 | cnt | (par(cnt) << 7) | ((reg & 0x3ffff) << 8) | (par(reg) << 27)
+        self.assertIn('0x40000000u | cnt | ((pc & 1u) << 7) | ((reg & 0x3ffffu) << 8) | ((pr & 1u) << 27)',
+                      self.func('a52g_pkt4'))
+        self.assertEqual(pkt4(0x8c00, 1) & 0xf0000000, 0x40000000)
+        # RB_CCU_CNTL bypass: offset 0x10000 >> 12 at bit 23, QUARTER at bit 21.
+        self.assertEqual((0x10000 >> 12) << 23 | 2 << 21, 0x08400000)
+
     def test_pkt7_matches_kgsl(self):
         def par(v):
             x = 0
@@ -308,7 +355,7 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_payload_option(self):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,11)", tool)
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,12)", tool)
         self.assertIn("p.add_argument('--gpu-firmware',type=Path", tool)
         self.assertIn("if (a.gpu_probe >= 5) != bool(a.gpu_firmware):", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)

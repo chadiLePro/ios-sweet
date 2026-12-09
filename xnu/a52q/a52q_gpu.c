@@ -1,7 +1,7 @@
 /*
  * A52 GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 clock/CX power probe.
  * Included at the end of sweet_rpmh.c on A52 only. Does nothing unless the
- * boot-arg a52qgpu=N (1..10) is set; levels are cumulative:
+ * boot-arg a52qgpu=N (1..11) is set; levels are cumulative:
  *   1  read-only snapshot of the GCC GPU branch clocks; GPUCC registers are
  *      read only if gcc_gpu_cfg_ahb_clk is already running (else stop).
  *   2  enable gcc_gpu_cfg_ahb_clk if needed, then the GPUCC snapshot.
@@ -41,6 +41,10 @@
  *      marker into the scratch page, then CP_EVENT_WRITE CACHE_FLUSH_TS (no
  *      IRQ bit) with timestamp 1 (gate: the CPU reads both back, no GPU SMMU
  *      fault).
+ *  11  phase 8: the 2D blit engine (Mesa fd6/turnip r2d sequence, A618 values):
+ *      solid fill of a 64x64 RGBA8 buffer, then a copy of it into a second
+ *      buffer, each followed by CCU and CACHE_FLUSH_TS fences (gate: every
+ *      pixel matches, both fences seen, no GPU SMMU fault). Ring packets only.
  * Up to level 8 nothing executes on the GPU core; level 9 starts the CP. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
@@ -128,6 +132,9 @@ static bool a52g_ring(const uint32_t *dw, uint32_t n, const char *what);
 static bool a52g_phase6(void);
 static bool a52g_scratch_poll(uint32_t off, uint32_t want, const char *what);
 static bool a52g_phase7(void);
+static uint32_t a52g_pkt4(uint32_t reg, uint32_t cnt);
+static bool a52g_blit_job(bool fill, uint32_t seq, const char *what);
+static bool a52g_phase8(void);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -222,7 +229,9 @@ static bool a52g_phase7(void);
 #define POOL_RING       0x19000u   /* phase 6: 4 KiB ring buffer */
 #define POOL_SCRATCH    0x1a000u   /* phase 6: RPTR shadow */
 #define POOL_SQE        0x1b000u   /* phase 6: a630_sqe.fw minus its first dword (32 KiB) */
-#define POOL_LEN        0x23000u
+#define POOL_BLIT_A     0x23000u   /* phase 8: 64x64 RGBA8 fill target (16 KiB) */
+#define POOL_BLIT_B     0x27000u   /* phase 8: copy target (16 KiB) */
+#define POOL_LEN        0x2b000u
 
 /* ---- phase 5 (zap shader via TrustZone PAS; Linux qcom_scm / mdt_loader,
  * modelled on ios-flame sweet_gpu.c zap_load, MIT) ---- */
@@ -339,6 +348,36 @@ static bool a52g_phase7(void);
 #define A52G_POISON                 0x5a5a5a5au
 #define SCRATCH_MEM                 0x100u     /* phase 7: CP_MEM_WRITE target in the scratch page */
 #define SCRATCH_TS                  0x110u     /* phase 7: CACHE_FLUSH_TS timestamp */
+/* Phase 8: A6XX 2D engine (Mesa 24.0.0 a6xx.xml / adreno_pm4.xml, fd6_blitter.cc, tu_clear_blit.cc). */
+#define A52G_CP_BLIT                0x2cu
+#define A52G_CP_WAIT_FOR_IDLE       0x26u
+#define A52G_BLIT_OP_SCALE          3u
+#define A52G_EV_PC_CCU_INV_COLOR    25u
+#define A52G_EV_PC_CCU_FLUSH_COLOR  29u        /* PC_CCU_FLUSH_COLOR_TS */
+#define A52G_EV_LABEL               63u
+#define A6XX_GRAS_2D_BLIT_CNTL      0x8400u
+#define A6XX_GRAS_2D_SRC_TL_X       0x8401u    /* TL_X BR_X TL_Y BR_Y, value << 8 */
+#define A6XX_GRAS_2D_DST_TL         0x8405u    /* TL, BR: x | y << 16 */
+#define A6XX_RB_2D_BLIT_CNTL        0x8c00u
+#define A6XX_RB_2D_UNKNOWN_8C01     0x8c01u
+#define A6XX_RB_2D_DST_INFO         0x8c17u    /* INFO, DST lo/hi, PITCH >> 6 */
+#define A6XX_RB_2D_SRC_SOLID_C0     0x8c2cu
+#define A6XX_RB_DBG_ECO_CNTL        0x8e04u
+#define A6XX_RB_CCU_CNTL            0x8e07u
+#define A6XX_SP_2D_DST_FORMAT       0xacc0u
+#define A6XX_SP_PS_2D_SRC_INFO      0xb4c0u    /* INFO, SIZE, SRC lo/hi, PITCH */
+#define A52G_FMT6_8888_UNORM        0x30u
+#define A52G_R2D_UNORM8             0x10u
+/* Bypass CCU: color offset = 1 CCU x 64 KiB sysmem cache (>> 12 at bit 23),
+ * color cache QUARTER (a6xx_base) at bit 21, fast clear allowed. */
+#define A52G_RB_CCU_CNTL_BYPASS     ((0x10000u >> 12) << 23 | 2u << 21)
+#define A52G_RB_DBG_ECO_CNTL_BLIT   0x04100000u  /* freedreno_devices.py A615..A619 */
+#define A52G_BLIT_W                 64u
+#define A52G_BLIT_H                 64u
+#define A52G_BLIT_PITCH             (A52G_BLIT_W * 4u)
+#define A52G_FILL_RGBA              0xff062fa5u  /* R a5 G 2f B 06 A ff, WZYX byte order */
+#define SCRATCH_CCU_TS              0x120u
+#define SCRATCH_BLIT_TS             0x130u
 #define A52G_RB_CNTL                0x209u     /* kgsl A6XX_CP_RB_CNTL_DEFAULT for 4 KiB: 4-qword blocks, log2(512 qwords) */
 #define A52G_RING_DW                1024u
 #define A52G_SQE_MAX                0x8000u
@@ -1547,7 +1586,7 @@ a52g_gpu_fault_log(const char *when)
 	    a52g_rd(a52g.smmu, c + CB_FSYNR0), a52g_rd(a52g.smmu, 0x48), a52g_rd(a52g.smmu, 0x50), a52g_rd(a52g.smmu, 0x54));
 }
 
-/* Queue dwords at WPTR (no wrap: phases 6-7 use 21 of 1024 dwords), move
+/* Queue dwords at WPTR (no wrap: phases 6-8 use < 160 of 1024 dwords), move
  * WPTR, wait up to 2 s for RPTR == WPTR. */
 static bool
 a52g_ring(const uint32_t *dw, uint32_t n, const char *what)
@@ -1727,6 +1766,121 @@ a52g_phase7(void)
 	return ts_seen && clean;
 }
 
+/* PM4 type-4 (register write) header, kgsl cp_type4_packet. */
+static uint32_t
+a52g_pkt4(uint32_t reg, uint32_t cnt)
+{
+	uint32_t pc = 0x9669u >> (0xfu & (cnt ^ (cnt >> 4) ^ (cnt >> 8) ^ (cnt >> 12) ^ (cnt >> 16) ^ (cnt >> 20) ^
+	    (cnt >> 24) ^ (cnt >> 28)));
+	uint32_t pr = 0x9669u >> (0xfu & (reg ^ (reg >> 4) ^ (reg >> 8) ^ (reg >> 12) ^ (reg >> 16) ^ (reg >> 20) ^
+	    (reg >> 24) ^ (reg >> 28)));
+	return 0x40000000u | cnt | ((pc & 1u) << 7) | ((reg & 0x3ffffu) << 8) | ((pr & 1u) << 27);
+}
+
+/* One 2D-engine job in the Mesa order: CCU flush/invalidate, bypass CCU,
+ * r2d setup, source (solid colour or buffer A), destination, rectangle,
+ * LABEL + WFI, RB_DBG_ECO_CNTL blit magic, CP_BLIT SCALE, WFI, then
+ * PC_CCU_FLUSH_COLOR_TS and CACHE_FLUSH_TS fences with value seq. */
+static bool
+a52g_blit_job(bool fill, uint32_t seq, const char *what)
+{
+	uint32_t q[80], n = 0;
+	uint32_t a = GVA_GPU + POOL_BLIT_A, b = GVA_GPU + POOL_BLIT_B, dst = fill ? a : b;
+	uint32_t ccu = GVA_GPU + POOL_SCRATCH + SCRATCH_CCU_TS, ts = GVA_GPU + POOL_SCRATCH + SCRATCH_BLIT_TS;
+	uint32_t cntl = (0xfu << 20) | (A52G_FMT6_8888_UNORM << 8) | (A52G_R2D_UNORM8 << 24) | (fill ? 1u << 7 : 0);
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_EV_PC_CCU_FLUSH_COLOR; q[n++] = ccu; q[n++] = 0; q[n++] = seq;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[n++] = A52G_EV_PC_CCU_INV_COLOR;
+	q[n++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+	q[n++] = a52g_pkt4(A6XX_RB_CCU_CNTL, 1u); q[n++] = A52G_RB_CCU_CNTL_BYPASS;
+	q[n++] = a52g_pkt4(A6XX_RB_2D_BLIT_CNTL, 1u); q[n++] = cntl;
+	q[n++] = a52g_pkt4(A6XX_GRAS_2D_BLIT_CNTL, 1u); q[n++] = cntl;
+	q[n++] = a52g_pkt4(A6XX_SP_2D_DST_FORMAT, 1u); q[n++] = (A52G_FMT6_8888_UNORM << 3) | (0xfu << 12);
+	q[n++] = a52g_pkt4(A6XX_RB_2D_UNKNOWN_8C01, 1u); q[n++] = 0;
+	q[n++] = a52g_pkt4(A6XX_SP_PS_2D_SRC_INFO, 5u);
+	q[n++] = fill ? 0 : A52G_FMT6_8888_UNORM | (1u << 20) | (1u << 22);         /* linear, WZYX, unk20/22 */
+	q[n++] = fill ? 0 : A52G_BLIT_W | (A52G_BLIT_H << 15);
+	q[n++] = fill ? 0 : a; q[n++] = 0;
+	q[n++] = fill ? 0 : (A52G_BLIT_PITCH >> 6) << 9;
+	if (fill) {
+		q[n++] = a52g_pkt4(A6XX_RB_2D_SRC_SOLID_C0, 4u);
+		q[n++] = A52G_FILL_RGBA & 0xffu; q[n++] = (A52G_FILL_RGBA >> 8) & 0xffu;
+		q[n++] = (A52G_FILL_RGBA >> 16) & 0xffu; q[n++] = A52G_FILL_RGBA >> 24;
+	}
+	q[n++] = a52g_pkt4(A6XX_RB_2D_DST_INFO, 4u); q[n++] = A52G_FMT6_8888_UNORM; q[n++] = dst; q[n++] = 0;
+	q[n++] = A52G_BLIT_PITCH >> 6;
+	q[n++] = a52g_pkt4(A6XX_GRAS_2D_SRC_TL_X, 4u);
+	q[n++] = 0; q[n++] = fill ? 0 : (A52G_BLIT_W - 1u) << 8; q[n++] = 0; q[n++] = fill ? 0 : (A52G_BLIT_H - 1u) << 8;
+	q[n++] = a52g_pkt4(A6XX_GRAS_2D_DST_TL, 2u); q[n++] = 0; q[n++] = (A52G_BLIT_W - 1u) | ((A52G_BLIT_H - 1u) << 16);
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[n++] = A52G_EV_LABEL;
+	q[n++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+	q[n++] = a52g_pkt4(A6XX_RB_DBG_ECO_CNTL, 1u); q[n++] = A52G_RB_DBG_ECO_CNTL_BLIT;
+	q[n++] = a52g_pkt7(A52G_CP_BLIT, 1u); q[n++] = A52G_BLIT_OP_SCALE;
+	q[n++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+	q[n++] = a52g_pkt4(A6XX_RB_DBG_ECO_CNTL, 1u); q[n++] = 0;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_EV_PC_CCU_FLUSH_COLOR; q[n++] = ccu; q[n++] = 0; q[n++] = seq + 1u;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_CACHE_FLUSH_TS; q[n++] = ts; q[n++] = 0; q[n++] = seq + 1u;
+	bool ran = a52g_ring(q, n, what);
+	bool done = ran && a52g_scratch_poll(SCRATCH_BLIT_TS, seq + 1u, what);
+	a52g_log("A52GPU: %s %u dwords; ccu ts %#x\n", what, n, a52g_pr(POOL_SCRATCH + SCRATCH_CCU_TS));
+	a52g_gpu_fault_log(what);
+	return done;
+}
+
+/* Phase 8 (level 11): right after the phase 7 fence, same OOB_GPU hold.
+ * Step 19: 2D solid fill of buffer A (CPU-poisoned). Step 20: 2D copy A -> B
+ * (CPU-poisoned). Gate: all 4096 pixels match each time, fences seen, the
+ * GPU bank shows no fault bits. No GX register writes: ring packets only. */
+static bool
+a52g_phase8(void)
+{
+	const uint32_t px = A52G_BLIT_W * A52G_BLIT_H;
+	a52g_log("A52GPU: step 19 next: 2D engine solid fill %ux%u RGBA8 %#x at gva %#x\n", A52G_BLIT_W, A52G_BLIT_H,
+	    A52G_FILL_RGBA, GVA_GPU + POOL_BLIT_A);
+	a52g_sleep(31000);
+	if (!a52g_gx_state("before-blit-fill")) {
+		return false;
+	}
+	for (uint32_t i = 0; i < px; ++i) {
+		a52g_pw(POOL_BLIT_A + 4u * i, A52G_POISON);
+		a52g_pw(POOL_BLIT_B + 4u * i, A52G_POISON);
+	}
+	a52g_pw(POOL_SCRATCH + SCRATCH_CCU_TS, 0);
+	a52g_pw(POOL_SCRATCH + SCRATCH_BLIT_TS, 0);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	bool filled = a52g_blit_job(true, 0x10u, "blit_fill");
+	uint32_t bad = 0, first = 0;
+	for (uint32_t i = 0; i < px; ++i) {
+		uint32_t v = a52g_pr(POOL_BLIT_A + 4u * i);
+		if (v != A52G_FILL_RGBA && !bad++) {
+			first = i;
+		}
+	}
+	a52g_log("A52GPU: blit fill check: %u/%u pixels wrong (first %u: %#x); a[0] %#x a[last] %#x\n", bad, px, first,
+	    a52g_pr(POOL_BLIT_A + 4u * first), a52g_pr(POOL_BLIT_A), a52g_pr(POOL_BLIT_A + 4u * (px - 1u)));
+	if (!filled || bad) {
+		a52g_gx_regs("blit-fill-failed");
+		return false;
+	}
+
+	a52g_log("A52GPU: step 20 next: 2D engine copy gva %#x -> %#x\n", GVA_GPU + POOL_BLIT_A, GVA_GPU + POOL_BLIT_B);
+	a52g_sleep(31000);
+	bool copied = a52g_blit_job(false, 0x20u, "blit_copy");
+	bad = first = 0;
+	for (uint32_t i = 0; i < px; ++i) {
+		if (a52g_pr(POOL_BLIT_B + 4u * i) != A52G_FILL_RGBA && !bad++) {
+			first = i;
+		}
+	}
+	a52g_log("A52GPU: blit copy check: %u/%u pixels wrong (first %u: %#x); b[0] %#x b[last] %#x\n", bad, px, first,
+	    a52g_pr(POOL_BLIT_B + 4u * first), a52g_pr(POOL_BLIT_B), a52g_pr(POOL_BLIT_B + 4u * (px - 1u)));
+	a52g_gx_regs("after-blit");
+	uint32_t fsr = a52g_rd(a52g.smmu, SMMU_CB((uint32_t)a52g.gcb) + CB_FSR), gfsr = a52g_rd(a52g.smmu, 0x48);
+	bool clean = (fsr & 0xc00001feu) == 0 && gfsr == 0;
+	a52g_log("A52GPU: gpu bank fault bits after blit fsr %#x gfsr %#x %s\n", fsr & 0xc00001feu, gfsr, clean ? "clean" : "FAULT");
+	(void)a52g_gx_state("after-blit");
+	return copied && !bad && clean;
+}
+
 /* Phase 3: after phase 2 (GMU booted with the GX rail voted, HFI up). Gate:
  * GX GDSC on and kgsl's gx_is_on after OOB_GPU. GPUCC_GX_GDSCR is only read. */
 static bool
@@ -1771,6 +1925,12 @@ a52g_phase3(void)
 						a52g_log("A52GPU: PHASE 7 %s\n", fence ?
 						    "GATE MET: GPU wrote memory (CP_MEM_WRITE) and a CACHE_FLUSH_TS fence the CPU reads back" :
 						    "stopped before the gate");
+						if (fence && a52g.level >= 11) {
+							bool blit = a52g_phase8();
+							a52g_log("A52GPU: PHASE 8 %s\n", blit ?
+							    "GATE MET: GPU 2D engine filled and copied a 64x64 buffer, every pixel verified" :
+							    "stopped before the gate");
+						}
 					}
 				}
 			}
@@ -1907,7 +2067,7 @@ a52q_gpu_probe_start(void)
 		return 0;
 	}
 	a52g.started = true;
-	a52g.level = level > 10 ? 10 : level;
+	a52g.level = level > 11 ? 11 : level;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;
