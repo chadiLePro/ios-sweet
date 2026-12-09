@@ -123,9 +123,8 @@ Metal.framework loads `SweetMetal2.bundle` (UniXNU NativeBridgeMetalFrontend + m
 publishes an `IOAcceleratorES` with `MetalPluginName SweetMetal2` / `MetalPluginClassName SweetMTL2Device`; the
 bundle runs on Turnip (`libvulkan_freedreno.dylib`, darwin backend) through the NativeAdreno ABI v1
 (`userland/metal2/turnip/NativeAdrenoABI.h`). It is built for the same iOS 16.7.16 (20H392) root and is
-chip-independent (Turnip takes the chip id from DeviceInfo). Its CI is `userland/metal2/ci/metal2.yml`: it must be
-installed as `.github/workflows/metal2.yml`, which needs `gh auth refresh -s workflow` (the current token lacks
-the `workflow` scope, so GitHub refuses the push).
+chip-independent (Turnip takes the chip id from DeviceInfo). Its CI is `.github/workflows/metal2.yml`
+(macOS runner, artifact `sweet-metal2`; runs on pushes to gpu/a618 that touch `userland/metal2`).
 
 Kernel (what the A618 core must add; ios-pipa xnu 0170 `SweetAccelerator.cpp` is the MIT template and needs only
 these from the core):

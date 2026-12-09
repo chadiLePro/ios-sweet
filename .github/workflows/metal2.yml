@@ -1,4 +1,3 @@
-# Install as .github/workflows/metal2.yml once gh has the workflow scope (gh auth refresh -s workflow).
 # A52 (ios-sweet gpu/a618): vendored from github.com/nishant713/ios-pipa 830ec1c9 (.github/workflows/metal2.yml and
 # userland/metal2, MIT, LICENSE.ios-pipa; upstream IOS-26-Hot / UniXNU, MIT). Unchanged except this trigger branch.
 # The A52 kernel side (SweetAccelerator + NativeAdreno ABI on the A618) is xnu/a52q, GPU phase 10+.

@@ -1,2 +1,2 @@
 userland/metal2/** -text
-userland/metal2/ci/metal2.yml -text
+.github/workflows/metal2.yml -text
