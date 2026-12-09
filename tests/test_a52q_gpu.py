@@ -342,6 +342,14 @@ class GpuProbeTests(unittest.TestCase):
         self.assertIn('rows = bytes / A52G_COPY_PITCH, tail = (bytes % A52G_COPY_PITCH) / 4u', cb)
         self.assertIn('#define A52G_COPY_PITCH             4096u', self.body)
 
+    def test_level12_fast_pacing_only_for_proven_phases(self):
+        self.assertIn('#define A52G_STEP_MS      31000u', self.body)
+        self.assertIn('#define A52G_FAST_STEP_MS 2000u', self.body)
+        self.assertIn('if (ms == A52G_STEP_MS && a52g.fast) {', self.func('a52g_sleep'))
+        self.assertIn('a52g.fast = a52g.level >= 12;', self.body)
+        p9 = self.func('a52g_phase9')
+        self.assertLess(p9.index('a52g.fast = false;'), p9.index('step 21 next'))
+
     def test_phase9_push_hook(self):
         ui = (A52Q / 'software_ui.py').read_text(encoding='utf-8')
         self.assertIn('int a52gpu = a52q_gpu_present(fShadow, (uint64_t)fRowBytes * fHeight);', ui)

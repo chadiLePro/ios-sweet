@@ -85,6 +85,11 @@ int a52q_gpu_probe_start(void);
 static void a52g_thread(void *arg, wait_result_t result);
 static uint32_t a52g_rd(vm_offset_t base, uint32_t off);
 static void a52g_wr(vm_offset_t base, uint32_t off, uint32_t val);
+/* Pause before each probe step, so a hang is attributable from the log. At
+ * level 12 the phases already proven on the phone (1-8, V89r11..V89r14) pause
+ * A52G_FAST_STEP_MS instead, so phase 9 starts ~2 min after boot, not ~10. */
+#define A52G_STEP_MS      31000u
+#define A52G_FAST_STEP_MS 2000u
 static void a52g_sleep(unsigned ms);
 static bool a52g_wait(vm_offset_t base, uint32_t off, uint32_t mask, uint32_t want, unsigned us);
 static bool a52g_branch(const char *name, vm_offset_t base, uint32_t off);
@@ -419,6 +424,7 @@ static struct {
 	uint32_t bcm_cn0, bcm_mc0, bcm_sh0, bcm_acv;
 	unsigned level;
 	bool started;
+	bool fast;	/* level 12: phases 1-8 (proven on the phone) use short step pauses */
 } a52g;
 
 /* Phase 9 present state, shared by the GPU thread (setup) and the
@@ -453,6 +459,9 @@ static void
 a52g_sleep(unsigned ms)
 {
 	uint64_t deadline;
+	if (ms == A52G_STEP_MS && a52g.fast) {
+		ms = A52G_FAST_STEP_MS;
+	}
 	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
 	(void)assert_wait_deadline(&a52g_sleep_chan, THREAD_UNINT, deadline);
 	(void)thread_block(THREAD_CONTINUE_NULL);
@@ -2020,6 +2029,7 @@ a52g_phase9(void)
 {
 	uint32_t q[128];
 	const uint32_t len = 0x4000u - 0x200u, words = 0x4000u / 4u;
+	a52g.fast = false;	/* the new phase 9 steps keep the full pause */
 	a52g_log("A52GPU: step 21 next: patterned byte-range copy %#x bytes (%u rows + %u-px tail)\n", len,
 	    len / A52G_COPY_PITCH, (len % A52G_COPY_PITCH) / 4u);
 	a52g_sleep(31000);
@@ -2373,6 +2383,7 @@ a52q_gpu_probe_start(void)
 	}
 	a52g.started = true;
 	a52g.level = level > 12 ? 12 : level;
+	a52g.fast = a52g.level >= 12;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;
