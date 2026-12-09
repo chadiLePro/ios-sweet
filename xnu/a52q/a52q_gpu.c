@@ -1,7 +1,7 @@
 /*
  * A52 GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 clock/CX power probe.
  * Included at the end of sweet_rpmh.c on A52 only. Does nothing unless the
- * boot-arg a52qgpu=N (1..11) is set; levels are cumulative:
+ * boot-arg a52qgpu=N (1..12) is set; levels are cumulative:
  *   1  read-only snapshot of the GCC GPU branch clocks; GPUCC registers are
  *      read only if gcc_gpu_cfg_ahb_clk is already running (else stop).
  *   2  enable gcc_gpu_cfg_ahb_clk if needed, then the GPUCC snapshot.
@@ -45,6 +45,13 @@
  *      solid fill of a 64x64 RGBA8 buffer, then a copy of it into a second
  *      buffer, each followed by CCU and CACHE_FLUSH_TS fences (gate: every
  *      pixel matches, both fences seen, no GPU SMMU fault). Ring packets only.
+ *  12  phase 9 (GPU present): a patterned byte-range copy test (1024-px rows,
+ *      4 KiB pitch, plus a tail row), then the AppleCLCD shadow and the panel
+ *      buffer are mapped for the GPU and OOB_GPU stays held. push() then has
+ *      the GPU copy the whole shadow into the panel (CPU cache clean, 2D copy,
+ *      fence) instead of the CPU row copy. The first 3 presents are compared
+ *      with the shadow; a mismatch, fault or 100 ms fence timeout switches
+ *      back to the CPU push for the rest of the boot.
  * Up to level 8 nothing executes on the GPU core; level 9 starts the CP. Phase 2 follows kgsl (a6xx_gmu_fw_start, _load_gmu_rpmh_ucode,
  * hfi_init/hfi_start, A618 values) and mainline msm a6xx_gmu.c as register
  * references; SMMU bank and GMU page-table mechanics are modelled on
@@ -71,6 +78,8 @@ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
 extern kern_return_t thread_terminate(thread_t);
 extern void a52q_devlog(const char *fmt, ...);
+#include "a52q_ui_bridge.h"
+#include "a52q_ui_profile.h"
 
 int a52q_gpu_probe_start(void);
 static void a52g_thread(void *arg, wait_result_t result);
@@ -135,6 +144,11 @@ static bool a52g_phase7(void);
 static uint32_t a52g_pkt4(uint32_t reg, uint32_t cnt);
 static bool a52g_blit_job(bool fill, uint32_t seq, const char *what);
 static bool a52g_phase8(void);
+static void a52g_r2d_copy(uint32_t *q, uint32_t *n, uint32_t src, uint32_t dst, uint32_t w, uint32_t h);
+static uint32_t a52g_copy_bytes(uint32_t *q, uint32_t src, uint32_t dst, uint32_t bytes, uint32_t seq);
+static bool a52g_submit_quiet(const uint32_t *dw, uint32_t n);
+static bool a52g_map_gpu_range(uint32_t table, uint32_t gva, uint64_t base, uint64_t bytes, bool kva);
+static bool a52g_phase9(void);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -231,7 +245,9 @@ static bool a52g_phase8(void);
 #define POOL_SQE        0x1b000u   /* phase 6: a630_sqe.fw minus its first dword (32 KiB) */
 #define POOL_BLIT_A     0x23000u   /* phase 8: 64x64 RGBA8 fill target (16 KiB) */
 #define POOL_BLIT_B     0x27000u   /* phase 8: copy target (16 KiB) */
-#define POOL_LEN        0x2b000u
+#define POOL_GPU_END    0x2b000u   /* GPU-mapped pool range ends here */
+#define POOL_PRESENT_L3 0x2b000u   /* phase 9: 16 L3 tables for shadow + panel, never GPU-mapped */
+#define POOL_LEN        0x3b000u
 
 /* ---- phase 5 (zap shader via TrustZone PAS; Linux qcom_scm / mdt_loader,
  * modelled on ios-flame sweet_gpu.c zap_load, MIT) ---- */
@@ -378,6 +394,12 @@ static bool a52g_phase8(void);
 #define A52G_FILL_RGBA              0xff062fa5u  /* R a5 G 2f B 06 A ff, WZYX byte order */
 #define SCRATCH_CCU_TS              0x120u
 #define SCRATCH_BLIT_TS             0x130u
+#define SCRATCH_PRESENT_TS          0x140u
+#define A52G_CP_NOP                 0x10u
+#define A52G_COPY_PITCH             4096u      /* byte-range copy: 1024 RGBA8 pixels per row */
+#define GVA_SHADOW                  0x41000000u  /* phase 9: AppleCLCD shadow (6 x 2 MiB tables) */
+#define GVA_PANEL                   0x42000000u  /* phase 9: panel scan-out buffer */
+#define A52G_PRESENT_TABLES         6u
 #define A52G_RB_CNTL                0x209u     /* kgsl A6XX_CP_RB_CNTL_DEFAULT for 4 KiB: 4-qword blocks, log2(512 qwords) */
 #define A52G_RING_DW                1024u
 #define A52G_SQE_MAX                0x8000u
@@ -398,6 +420,16 @@ static struct {
 	unsigned level;
 	bool started;
 } a52g;
+
+/* Phase 9 present state, shared by the GPU thread (setup) and the
+ * framebuffer workloop (present). state: 0 not ready, 1 presenting, 2 off. */
+static struct {
+	const void *volatile shadow;
+	uint64_t bytes;
+	volatile int state;
+	uint32_t seq, checked;
+	uint64_t n, ns, max, clean_ns, wait_ns, last_log;
+} a52p;
 
 #define a52g_log(...) do { printf(__VA_ARGS__); a52q_devlog(__VA_ARGS__); } while (0)
 
@@ -1486,10 +1518,10 @@ a52g_gpu_tables(void)
 	uint64_t pa = a52g.pool_pa;
 	a52g_pw64(POOL_GPU_L1 + 8u * ((GVA_GPU >> 30) & 0x1ffu), (pa + POOL_GPU_L2) | 3u);
 	a52g_pw64(POOL_GPU_L2 + 8u * ((GVA_GPU >> 21) & 0x1ffu), (pa + POOL_GPU_L3) | 3u);
-	a52g_map(POOL_GPU_L3, GVA_GPU + POOL_RING, pa + POOL_RING, POOL_LEN - POOL_RING, false);
+	a52g_map(POOL_GPU_L3, GVA_GPU + POOL_RING, pa + POOL_RING, POOL_GPU_END - POOL_RING, false);
 	__asm__ volatile ("dsb sy" ::: "memory");
 	a52g_log("A52GPU: gpu tables l1 %#llx: va %#x..%#x -> pa %#llx (ring %#x scratch %#x sqe %#x)\n",
-	    (unsigned long long)(pa + POOL_GPU_L1), GVA_GPU + POOL_RING, GVA_GPU + POOL_LEN - 1u,
+	    (unsigned long long)(pa + POOL_GPU_L1), GVA_GPU + POOL_RING, GVA_GPU + POOL_GPU_END - 1u,
 	    (unsigned long long)(pa + POOL_RING), GVA_GPU + POOL_RING, GVA_GPU + POOL_SCRATCH, GVA_GPU + POOL_SQE);
 }
 
@@ -1881,6 +1913,269 @@ a52g_phase8(void)
 	return copied && !bad && clean;
 }
 
+/* r2d copy of a w x h RGBA8 rectangle, both sides linear with A52G_COPY_PITCH
+ * (the phase 8 copy job without its fences). */
+static void
+a52g_r2d_copy(uint32_t *q, uint32_t *n, uint32_t src, uint32_t dst, uint32_t w, uint32_t h)
+{
+	uint32_t cntl = (0xfu << 20) | (A52G_FMT6_8888_UNORM << 8) | (A52G_R2D_UNORM8 << 24);
+	uint32_t k = *n;
+	q[k++] = a52g_pkt4(A6XX_RB_2D_BLIT_CNTL, 1u); q[k++] = cntl;
+	q[k++] = a52g_pkt4(A6XX_GRAS_2D_BLIT_CNTL, 1u); q[k++] = cntl;
+	q[k++] = a52g_pkt4(A6XX_SP_2D_DST_FORMAT, 1u); q[k++] = (A52G_FMT6_8888_UNORM << 3) | (0xfu << 12);
+	q[k++] = a52g_pkt4(A6XX_RB_2D_UNKNOWN_8C01, 1u); q[k++] = 0;
+	q[k++] = a52g_pkt4(A6XX_SP_PS_2D_SRC_INFO, 5u);
+	q[k++] = A52G_FMT6_8888_UNORM | (1u << 20) | (1u << 22); q[k++] = w | (h << 15);
+	q[k++] = src; q[k++] = 0; q[k++] = (A52G_COPY_PITCH >> 6) << 9;
+	q[k++] = a52g_pkt4(A6XX_RB_2D_DST_INFO, 4u); q[k++] = A52G_FMT6_8888_UNORM; q[k++] = dst; q[k++] = 0;
+	q[k++] = A52G_COPY_PITCH >> 6;
+	q[k++] = a52g_pkt4(A6XX_GRAS_2D_SRC_TL_X, 4u); q[k++] = 0; q[k++] = (w - 1u) << 8; q[k++] = 0; q[k++] = (h - 1u) << 8;
+	q[k++] = a52g_pkt4(A6XX_GRAS_2D_DST_TL, 2u); q[k++] = 0; q[k++] = (w - 1u) | ((h - 1u) << 16);
+	q[k++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[k++] = A52G_EV_LABEL;
+	q[k++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+	q[k++] = a52g_pkt4(A6XX_RB_DBG_ECO_CNTL, 1u); q[k++] = A52G_RB_DBG_ECO_CNTL_BLIT;
+	q[k++] = a52g_pkt7(A52G_CP_BLIT, 1u); q[k++] = A52G_BLIT_OP_SCALE;
+	q[k++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+	q[k++] = a52g_pkt4(A6XX_RB_DBG_ECO_CNTL, 1u); q[k++] = 0;
+	*n = k;
+}
+
+/* Copy a byte range (multiple of 4, both ends 4 KiB aligned) as 1024-px rows
+ * with a 4 KiB pitch plus one tail row, whatever the image geometry. Ends with
+ * CCU flush and CACHE_FLUSH_TS seq into SCRATCH_PRESENT_TS. Returns dwords. */
+static uint32_t
+a52g_copy_bytes(uint32_t *q, uint32_t src, uint32_t dst, uint32_t bytes, uint32_t seq)
+{
+	uint32_t n = 0, rows = bytes / A52G_COPY_PITCH, tail = (bytes % A52G_COPY_PITCH) / 4u;
+	uint32_t ccu = GVA_GPU + POOL_SCRATCH + SCRATCH_CCU_TS, ts = GVA_GPU + POOL_SCRATCH + SCRATCH_PRESENT_TS;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_EV_PC_CCU_FLUSH_COLOR; q[n++] = ccu; q[n++] = 0; q[n++] = seq;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[n++] = A52G_EV_PC_CCU_INV_COLOR;
+	q[n++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+	q[n++] = a52g_pkt4(A6XX_RB_CCU_CNTL, 1u); q[n++] = A52G_RB_CCU_CNTL_BYPASS;
+	if (rows) {
+		a52g_r2d_copy(q, &n, src, dst, A52G_COPY_PITCH / 4u, rows);
+	}
+	if (tail) {
+		a52g_r2d_copy(q, &n, src + rows * A52G_COPY_PITCH, dst + rows * A52G_COPY_PITCH, tail, 1u);
+	}
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_EV_PC_CCU_FLUSH_COLOR; q[n++] = ccu; q[n++] = 0; q[n++] = seq;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_CACHE_FLUSH_TS; q[n++] = ts; q[n++] = 0; q[n++] = seq;
+	return n;
+}
+
+/* Queue without logging, for 30 Hz presents. Only called when the CP is idle
+ * (the previous fence was seen), so wrapping is a CP_NOP over the ring end. */
+static bool
+a52g_submit_quiet(const uint32_t *dw, uint32_t n)
+{
+	if (n + 2u >= A52G_RING_DW) {
+		return false;
+	}
+	if (a52g.wptr + n >= A52G_RING_DW) {
+		a52g_pw(POOL_RING + 4u * a52g.wptr, a52g_pkt7(A52G_CP_NOP, A52G_RING_DW - a52g.wptr - 1u));
+		a52g.wptr = 0;
+	}
+	for (uint32_t i = 0; i < n; ++i) {
+		a52g_pw(POOL_RING + 4u * (a52g.wptr + i), dw[i]);
+	}
+	a52g.wptr += n;
+	__asm__ volatile ("dsb sy" ::: "memory");
+	a52g_gpu_wr(A6XX_CP_RB_WPTR, a52g.wptr);
+	return true;
+}
+
+/* Map bytes at gva (2 MiB aligned) through consecutive L3 tables from table:
+ * kva ? kernel VA resolved per 4 KiB : physically contiguous base. */
+static bool
+a52g_map_gpu_range(uint32_t table, uint32_t gva, uint64_t base, uint64_t bytes, bool kva)
+{
+	uint64_t pa0 = a52g.pool_pa;
+	uint32_t tables = (uint32_t)((bytes + 0x1fffffu) >> 21);
+	if ((gva & 0x1fffffu) || tables > A52G_PRESENT_TABLES || (base & 0xfffu)) {
+		return false;
+	}
+	for (uint32_t t = 0; t < tables; ++t) {
+		a52g_pw64(POOL_GPU_L2 + 8u * (((gva >> 21) + t) & 0x1ffu), (pa0 + table + 0x1000u * t) | 3u);
+	}
+	for (uint64_t o = 0; o < bytes; o += 0x1000u) {
+		uint64_t pa = base + o;
+		if (kva) {
+			ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)(base + o));
+			if (!pn) {
+				return false;
+			}
+			pa = ptoa_64(pn) | ((base + o) & PAGE_MASK);
+		}
+		a52g_map(table + 0x1000u * (uint32_t)(o >> 21), gva + (uint32_t)o, pa, 0x1000u, false);
+	}
+	return true;
+}
+
+/* Phase 9 (level 12): step 21 checks the present copy primitive on a
+ * per-word-unique pattern, including the tail row and no overrun. Step 22
+ * waits for AppleCLCD to register its shadow, maps it and the panel buffer
+ * for the GPU, flushes the GPU TLB, then hands presenting to push(). */
+static bool
+a52g_phase9(void)
+{
+	uint32_t q[128];
+	const uint32_t len = 0x4000u - 0x200u, words = 0x4000u / 4u;
+	a52g_log("A52GPU: step 21 next: patterned byte-range copy %#x bytes (%u rows + %u-px tail)\n", len,
+	    len / A52G_COPY_PITCH, (len % A52G_COPY_PITCH) / 4u);
+	a52g_sleep(31000);
+	if (!a52g_gx_state("before-copy-test")) {
+		return false;
+	}
+	for (uint32_t i = 0; i < words; ++i) {
+		a52g_pw(POOL_BLIT_A + 4u * i, (i * 0x9e3779b1u) ^ 0x00a52a52u);
+		a52g_pw(POOL_BLIT_B + 4u * i, A52G_POISON);
+	}
+	a52g_pw(POOL_SCRATCH + SCRATCH_PRESENT_TS, 0);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	uint32_t n = a52g_copy_bytes(q, GVA_GPU + POOL_BLIT_A, GVA_GPU + POOL_BLIT_B, len, 0x30u);
+	bool ran = a52g_ring(q, n, "copy_test");
+	bool done = ran && a52g_scratch_poll(SCRATCH_PRESENT_TS, 0x30u, "copy_test");
+	uint32_t bad = 0, over = 0, first = 0;
+	for (uint32_t i = 0; i < words; ++i) {
+		uint32_t v = a52g_pr(POOL_BLIT_B + 4u * i);
+		if (i < len / 4u ? v != ((i * 0x9e3779b1u) ^ 0x00a52a52u) : v != A52G_POISON) {
+			if (!bad++ && !over) {
+				first = i;
+			}
+			over += i >= len / 4u;
+		}
+	}
+	a52g_log("A52GPU: copy test %u dwords: %u/%u words wrong (%u past the end), first %u: %#x\n", n, bad, words, over,
+	    first, a52g_pr(POOL_BLIT_B + 4u * first));
+	a52g_gpu_fault_log("after-copy-test");
+	if (!done || bad) {
+		return false;
+	}
+
+	a52g_log("A52GPU: step 22 next: map the AppleCLCD shadow and the panel for the GPU\n");
+	a52g_sleep(31000);
+	uint64_t fb = 0;
+	uint32_t w = 0, h = 0, stride = 0;
+	for (unsigned s = 0; s < 120u && !a52p.shadow; ++s) {
+		a52g_sleep(1000);
+	}
+	const void *shadow = a52p.shadow;
+	uint64_t bytes = (uint64_t)stride * h;
+	if (!shadow || !a52q_ui_framebuffer(&fb, &w, &h, &stride) || (bytes = (uint64_t)stride * h) != a52p.bytes ||
+	    bytes > (uint64_t)A52G_PRESENT_TABLES << 21 || (bytes & 3u) || fb != A52Q_UI_PHYS) {
+		a52g_log("A52GPU: present setup refused: shadow %p bytes %llu fb %#llx %ux%u stride %u\n", shadow,
+		    (unsigned long long)a52p.bytes, (unsigned long long)fb, w, h, stride);
+		return false;
+	}
+	if (!a52g_map_gpu_range(POOL_PRESENT_L3, GVA_SHADOW, (uint64_t)(uintptr_t)shadow, bytes, true) ||
+	    !a52g_map_gpu_range(POOL_PRESENT_L3 + 0x1000u * A52G_PRESENT_TABLES, GVA_PANEL, fb, bytes, false)) {
+		a52g_log("A52GPU: present mapping failed\n");
+		return false;
+	}
+	uint32_t c = SMMU_CB((uint32_t)a52g.gcb);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	a52g_wr(a52g.smmu, c + CB_TLBIALL, 0);
+	a52g_wr(a52g.smmu, c + CB_TLBSYNC, 0);
+	bool synced = a52g_wait(a52g.smmu, c + CB_TLBSTATUS, 1u, 0, 10000);
+	a52g_log("A52GPU: present maps shadow %p -> gva %#x, panel %#llx -> gva %#x, %llu bytes (%u rows + %u-px tail) %s\n",
+	    shadow, GVA_SHADOW, (unsigned long long)fb, GVA_PANEL, (unsigned long long)bytes,
+	    (uint32_t)(bytes / A52G_COPY_PITCH), (uint32_t)(bytes % A52G_COPY_PITCH) / 4u, synced ? "tlb synced" : "TLB SYNC TIMEOUT");
+	if (!synced) {
+		return false;
+	}
+	a52p.seq = 0x1000u;
+	__atomic_store_n(&a52p.state, 1, __ATOMIC_RELEASE);
+	return true;
+}
+
+int
+a52q_gpu_present_register(const void *shadow, uint64_t bytes)
+{
+	if (!a52g.started || a52g.level < 12 || a52p.shadow || !shadow) {
+		return 0;
+	}
+	a52p.bytes = bytes;
+	__atomic_store_n(&a52p.shadow, shadow, __ATOMIC_RELEASE);
+	return 1;
+}
+
+static int
+a52g_present_off(const char *why, uint32_t a, uint32_t b)
+{
+	__atomic_store_n(&a52p.state, 2, __ATOMIC_RELEASE);
+	a52g_log("A52GPU: present OFF after %llu frames (%s %#x %#x); CPU push resumes\n", (unsigned long long)a52p.n, why, a, b);
+	return -1;
+}
+
+/* Called by AppleCLCD::push() with the shadow lock held. 1: the GPU copied the
+ * whole shadow into the panel; 0: not presenting; -1: just switched off (the
+ * caller then repushes everything with the CPU). */
+int
+a52q_gpu_present(const void *shadow, uint64_t bytes)
+{
+	uint32_t q[128];
+	if (__atomic_load_n(&a52p.state, __ATOMIC_ACQUIRE) != 1) {
+		return 0;
+	}
+	if (shadow != a52p.shadow || bytes != a52p.bytes) {
+		return a52g_present_off("shadow changed", (uint32_t)bytes, (uint32_t)a52p.bytes);
+	}
+	uint64_t t0 = mach_absolute_time(), t1, t2, ns;
+	flush_dcache64((addr64_t)(uintptr_t)shadow, (unsigned)bytes, FALSE);
+	t1 = mach_absolute_time();
+	uint32_t seq = ++a52p.seq;
+	uint32_t n = a52g_copy_bytes(q, GVA_SHADOW, GVA_PANEL, (uint32_t)bytes, seq);
+	if (!a52g_submit_quiet(q, n)) {
+		return a52g_present_off("ring", n, a52g.wptr);
+	}
+	unsigned us = 0;
+	while (a52g_pr(POOL_SCRATCH + SCRATCH_PRESENT_TS) != seq && us < 100000u) {
+		delay(20);
+		us += 20u;
+	}
+	t2 = mach_absolute_time();
+	uint32_t ts = a52g_pr(POOL_SCRATCH + SCRATCH_PRESENT_TS);
+	uint32_t fsr = a52g_rd(a52g.smmu, SMMU_CB((uint32_t)a52g.gcb) + CB_FSR) & 0xc00001feu;
+	if (ts != seq || fsr) {
+		return a52g_present_off(ts != seq ? "fence timeout" : "gpu smmu fault", ts, fsr);
+	}
+	uint64_t cns = 0, wns = 0;
+	absolutetime_to_nanoseconds(t2 - t0, &ns);
+	absolutetime_to_nanoseconds(t1 - t0, &cns);
+	absolutetime_to_nanoseconds(t2 - t1, &wns);
+	if (a52p.checked < 3u) {
+		const volatile uint32_t *panel = (const volatile uint32_t *)a52q_ui_pixels();
+		const uint32_t *sh = (const uint32_t *)shadow;
+		uint32_t wrong = 0, nw = (uint32_t)(bytes / 4u);
+		for (uint32_t i = 0; panel && i < 64u; ++i) {
+			uint32_t k = (uint32_t)((uint64_t)i * (nw - 1u) / 63u);
+			wrong += panel[k] != sh[k];
+		}
+		a52g_log("A52GPU: present check %u: %u/64 sampled words differ (%u dwords, gpu %llu us)\n", a52p.checked + 1u,
+		    panel ? wrong : 64u, n, (unsigned long long)(wns / 1000u));
+		if (!panel || wrong) {
+			return a52g_present_off("readback", wrong, a52p.checked);
+		}
+		++a52p.checked;
+	}
+	++a52p.n;
+	a52p.ns += ns;
+	a52p.clean_ns += cns;
+	a52p.wait_ns += wns;
+	if (ns > a52p.max) {
+		a52p.max = ns;
+	}
+	uint64_t since = 0;
+	absolutetime_to_nanoseconds(t2 - a52p.last_log, &since);
+	if (!a52p.last_log || since >= 30ull * NSEC_PER_SEC) {
+		a52g_log("A52GPU: present n=%llu avg_us=%llu max_us=%llu clean_us=%llu gpu_us=%llu\n", (unsigned long long)a52p.n,
+		    (unsigned long long)(a52p.ns / a52p.n / 1000u), (unsigned long long)(a52p.max / 1000u),
+		    (unsigned long long)(a52p.clean_ns / a52p.n / 1000u), (unsigned long long)(a52p.wait_ns / a52p.n / 1000u));
+		a52p.last_log = t2;
+	}
+	return 1;
+}
+
 /* Phase 3: after phase 2 (GMU booted with the GX rail voted, HFI up). Gate:
  * GX GDSC on and kgsl's gx_is_on after OOB_GPU. GPUCC_GX_GDSCR is only read. */
 static bool
@@ -1930,14 +2225,24 @@ a52g_phase3(void)
 							a52g_log("A52GPU: PHASE 8 %s\n", blit ?
 							    "GATE MET: GPU 2D engine filled and copied a 64x64 buffer, every pixel verified" :
 							    "stopped before the gate");
+							if (blit && a52g.level >= 12) {
+								bool present = a52g_phase9();
+								a52g_log("A52GPU: PHASE 9 %s\n", present ?
+								    "SETUP MET: byte-range copy verified, shadow and panel mapped; GPU presents frames" :
+								    "stopped before the gate (CPU push stays)");
+							}
 						}
 					}
 				}
 			}
 		}
-		a52g_oob_clear(OOB_GPU);
-		a52g_sleep(2000);
-		(void)a52g_gx_state("after-oob-gpu-clear");
+		if (a52p.state == 1) {
+			a52g_log("A52GPU: OOB_GPU stays held: the GPU presents frames\n");
+		} else {
+			a52g_oob_clear(OOB_GPU);
+			a52g_sleep(2000);
+			(void)a52g_gx_state("after-oob-gpu-clear");
+		}
 	} else {
 		a52g_oob_clear(OOB_GPU);
 	}
@@ -2067,7 +2372,7 @@ a52q_gpu_probe_start(void)
 		return 0;
 	}
 	a52g.started = true;
-	a52g.level = level > 11 ? 11 : level;
+	a52g.level = level > 12 ? 12 : level;
 	if (kernel_thread_start(a52g_thread, NULL, &thread) != KERN_SUCCESS) {
 		printf("A52GPU: thread start failed\n");
 		return -1;

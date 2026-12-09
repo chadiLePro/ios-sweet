@@ -55,7 +55,7 @@ class GpuProbeTests(unittest.TestCase):
     def test_phase2_gated_and_paused(self):
         th = self.body[self.body.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
         self.assertIn('if (a52g.level >= 5) {\n\t\tbool gate = a52g_phase2();', th)
-        self.assertIn('a52g.level = level > 11 ? 11 : level;', self.body)
+        self.assertIn('a52g.level = level > 12 ? 12 : level;', self.body)
         p2 = self.func('a52g_phase2')
         order = [p2.index(s) for s in ('a52g_gmu_firmware()', 'a52g_gmu_memory()', 'a52g_smmu_gmu_bank()',
                                        'a52g_rpmh_ucode()', 'a52g_gmu_start(fw)', 'a52g_hfi()')]
@@ -65,9 +65,14 @@ class GpuProbeTests(unittest.TestCase):
             self.assertIn('a52g_sleep(31000);', p2[i:i + 140])
         # SMMU writes only in the GMU bank and (phase 6) GPU bank setup; firmware only from the ADT.
         smmu_writes = [m.start() for m in re.finditer(r'a52g_wr\(a52g\.smmu', self.body)]
-        banks = [(self.body.index(f + '(void)\n{'), len(self.func(f))) for f in ('a52g_smmu_gmu_bank', 'a52g_smmu_gpu_bank')]
+        banks = [(self.body.index(f + '(void)\n{'), len(self.func(f))) for f in ('a52g_smmu_gmu_bank', 'a52g_smmu_gpu_bank',
+                                                                                   'a52g_phase9')]
         self.assertTrue(smmu_writes)
         self.assertTrue(all(any(b < i < b + n for b, n in banks) for i in smmu_writes))
+        # Phase 9 only invalidates the GPU bank TLB after adding the present mappings.
+        p9 = self.func('a52g_phase9')
+        self.assertEqual(re.findall(r'a52g_wr\(a52g\.smmu, c \+ (CB_\w+)', p9), ['CB_TLBIALL', 'CB_TLBSYNC'])
+        self.assertEqual(p9.count('a52g_wr(a52g.smmu'), 2)
         self.assertIn('SecureDTLookupEntry(NULL, "/a52q-gpu-fw", &node)', self.body)
 
     def test_phase2_a618_values(self):
@@ -167,7 +172,7 @@ class GpuProbeTests(unittest.TestCase):
             self.assertNotIn(state_changing, ctl)
         for needed in ('#define PAS_GPU                 13u', '#define ZAP_REGION_PA           0x93b15000u',
                        '#define SCM_SVC_PIL             2u', '#define POOL_ZAP_META   0x14000u',
-                       '#define POOL_LEN        0x2b000u', 'a52g_scm(PAS_INIT_IMAGE, 2u | (2u << 6), PAS_GPU'):
+                       '#define POOL_LEN        0x3b000u', 'a52g_scm(PAS_INIT_IMAGE, 2u | (2u << 6), PAS_GPU'):
             self.assertIn(needed, self.body)
         p5 = self.func('a52g_phase5')
         i = p5.index('step 13 next')
@@ -181,10 +186,11 @@ class GpuProbeTests(unittest.TestCase):
         self.assertEqual(self.body.count('ml_io_map(ZAP_REGION_PA'), 1)
 
     def assertGxWritesOnlyInPhase6(self):
-        # GX registers are written only through a52g_gpu_wr, called only by phase 6 (level 9).
+        # GX registers are written only through a52g_gpu_wr: phase 6 setup, the logged ring and the quiet
+        # present ring (CP_RB_WPTR only).
         self.assertEqual(self.body.count('a52g_wr(a52g.gpu,'), 1)
         self.assertIn('a52g_wr(a52g.gpu, dw * 4u, val);', self.func('a52g_gpu_wr'))
-        allowed = [(self.body.index('\n' + f + '(') + 1, len(self.func(f))) for f in ('a52g_phase6', 'a52g_ring')]
+        allowed = [(self.body.index('\n' + f + '(') + 1, len(self.func(f))) for f in ('a52g_phase6', 'a52g_ring', 'a52g_submit_quiet')]
         calls = [m.start() for m in re.finditer(r'a52g_gpu_wr\((?!uint32_t)', self.body)]
         self.assertTrue(calls)
         self.assertTrue(all(any(b < i < b + n for b, n in allowed) for i in calls))
@@ -215,11 +221,11 @@ class GpuProbeTests(unittest.TestCase):
                        '{ 0x8e08u, 1u << 1 }, { 0xb604u, 1u << 1 }, { 0xae02u, 1u << 1 }, { 0x0e01u, 1u << 21 }',
                        '{ 0x001fu, (1u << 30) | 0xcfffffu }', '#define A52G_RB_CNTL                0x209u',
                        '#define GPU_SID                     0u', '#define A52G_CP_ME_INIT             0x48u',
-                       '#define A52G_CP_SET_SECURE_MODE     0x66u', '#define POOL_LEN        0x2b000u',
+                       '#define A52G_CP_SET_SECURE_MODE     0x66u', '#define POOL_LEN        0x3b000u',
                        '#define GVA_GPU                     0x40000000u'):
             self.assertIn(needed, self.body)
         # The GPU stream maps only ring, scratch and SQE (never the page tables or GMU memory).
-        self.assertIn('a52g_map(POOL_GPU_L3, GVA_GPU + POOL_RING, pa + POOL_RING, POOL_LEN - POOL_RING, false);',
+        self.assertIn('a52g_map(POOL_GPU_L3, GVA_GPU + POOL_RING, pa + POOL_RING, POOL_GPU_END - POOL_RING, false);',
                       self.func('a52g_gpu_tables'))
         self.assertLess(self.body.index('#define POOL_GPU_L3'), self.body.index('#define POOL_RING'))
         # The SQE image is copied minus its first dword and read back.
@@ -297,6 +303,57 @@ class GpuProbeTests(unittest.TestCase):
         self.assertIn('return copied && !bad && clean;', p8)
         self.assertLess(p8.index('if (!filled || bad) {'), p8.index('step 20 next'))
 
+    def test_phase9_present_gated_and_safe(self):
+        p3 = self.func('a52g_phase3')
+        self.assertIn('if (blit && a52g.level >= 12) {\n\t\t\t\t\t\t\t\tbool present = a52g_phase9();', p3)
+        self.assertLess(p3.index('a52g_phase8()'), p3.index('a52g_phase9()'))
+        # GX stays on (OOB_GPU held) only while presenting.
+        self.assertIn('if (a52p.state == 1) {', p3)
+        self.assertLess(p3.index('if (a52p.state == 1) {'), p3.index('a52g_oob_clear(OOB_GPU);\n\t\t\ta52g_sleep(2000);'))
+        p9 = self.func('a52g_phase9')
+        for step in ('step 21 next', 'step 22 next'):
+            i = p9.index(step)
+            self.assertIn('a52g_sleep(31000);', p9[i:i + 260], step)
+        # The copy test checks the tail and that nothing past the range was written.
+        self.assertIn('0x4000u - 0x200u', p9)
+        self.assertIn(': v != A52G_POISON', p9)
+        self.assertLess(p9.index('if (!done || bad) {'), p9.index('step 22 next'))
+        # Only the registered shadow of exactly the panel size, and only the known panel buffer.
+        self.assertIn('fb != A52Q_UI_PHYS', p9)
+        self.assertIn('!= a52p.bytes', p9)
+        self.assertLess(p9.index('CB_TLBIALL'), p9.index('__atomic_store_n(&a52p.state, 1'))
+        # Page tables for the present stay outside the GPU-mapped range.
+        self.assertIn('#define POOL_GPU_END    0x2b000u', self.body)
+        self.assertIn('#define POOL_PRESENT_L3 0x2b000u', self.body)
+        self.assertNotIn('a52g_gpu_wr(', p9)
+        # The present path: clean the CPU cache, quiet submit, bounded fence wait, fault check,
+        # readback of the first 3 frames, and switch-off on any failure.
+        pr = self.body[self.body.index('\na52q_gpu_present(const void *shadow, uint64_t bytes)'):]
+        pr = pr[:pr.index('\n}\n')]
+        order = [pr.index(x) for x in ('flush_dcache64(', 'a52g_submit_quiet(', 'us < 100000u', 'CB_FSR', 'a52p.checked < 3u')]
+        self.assertEqual(order, sorted(order))
+        for why in ('"fence timeout"', '"gpu smmu fault"', '"readback"', '"ring"', '"shadow changed"'):
+            self.assertIn(why, pr)
+        q = self.func('a52g_submit_quiet')
+        self.assertIn('a52g_pkt7(A52G_CP_NOP, A52G_RING_DW - a52g.wptr - 1u)', q)
+        self.assertEqual(q.count('a52g_gpu_wr('), 1)
+        self.assertIn('a52g_gpu_wr(A6XX_CP_RB_WPTR, a52g.wptr);', q)
+        cb = self.func('a52g_copy_bytes')
+        self.assertIn('rows = bytes / A52G_COPY_PITCH, tail = (bytes % A52G_COPY_PITCH) / 4u', cb)
+        self.assertIn('#define A52G_COPY_PITCH             4096u', self.body)
+
+    def test_phase9_push_hook(self):
+        ui = (A52Q / 'software_ui.py').read_text(encoding='utf-8')
+        self.assertIn('int a52gpu = a52q_gpu_present(fShadow, (uint64_t)fRowBytes * fHeight);', ui)
+        self.assertIn('if (a52gpu < 0) bzero(fPrev, (size_t)fRowBytes * fHeight);', ui)
+        self.assertIn('(void)a52q_gpu_present_register(fShadow, sbytes);', ui)
+        # GPU present is tried before the CPU row loop, with the shadow lock held.
+        i = ui.index('int a52gpu = a52q_gpu_present(')
+        self.assertLess(ui.index("IOLockLock(fShadowLock);\\n\\tuint64_t a52t0"), i)
+        h = (A52Q / 'a52q_ui_bridge.h').read_text(encoding='utf-8')
+        self.assertIn('int a52q_gpu_present(const void *, uint64_t);', h)
+        self.assertIn('int a52q_gpu_present_register(const void *, uint64_t);', h)
+
     def test_pkt4_matches_kgsl(self):
         def par(v):
             x = 0
@@ -355,7 +412,7 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_payload_option(self):
         tool = (Path(__file__).resolve().parents[1] / 'tools' / 'a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,12)", tool)
+        self.assertIn("p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,13)", tool)
         self.assertIn("p.add_argument('--gpu-firmware',type=Path", tool)
         self.assertIn("if (a.gpu_probe >= 5) != bool(a.gpu_firmware):", tool)
         self.assertIn("(f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')", tool)

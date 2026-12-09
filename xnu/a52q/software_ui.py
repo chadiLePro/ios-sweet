@@ -78,7 +78,7 @@ def transform(name, source):
         change('\tPE_current_console(&video);\n\tfPhys = video.v_baseAddr;\n\tfWidth = (uint32_t)video.v_width;\n\tfHeight = (uint32_t)video.v_height;\n\tfRowBytes = (uint32_t)video.v_rowBytes;',
             '#if defined(A52Q)\n\tif (!a52q_ui_framebuffer(&fPhys,&fWidth,&fHeight,&fRowBytes)) return false;\n#else\n\tPE_current_console(&video);\n\tfPhys = video.v_baseAddr;\n\tfWidth = (uint32_t)video.v_width;\n\tfHeight = (uint32_t)video.v_height;\n\tfRowBytes = (uint32_t)video.v_rowBytes;\n#endif')
         change('\t\tOSSafeReleaseNULL(fWorkLoop);\n\t\treturn false;\n\t}',
-            '\t\tOSSafeReleaseNULL(fWorkLoop);\n\t\treturn false;\n\t}\n#if defined(A52Q)\n\t{\n\t\tuint64_t sbytes = (uint64_t)fRowBytes * fHeight;\n\t\tfShadowLock = IOLockAlloc();\n\t\tfShadowMD = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, sbytes, page_size);\n\t\tfPrevMD = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, sbytes, page_size);\n\t\tif (!fShadowLock || !fShadowMD || !fPrevMD) { IOLog("SWEET FB: no shadow\\n"); return false; }\n\t\tfShadow = (uint8_t *)fShadowMD->getBytesNoCopy();\n\t\tfPrev = (uint8_t *)fPrevMD->getBytesNoCopy();\n\t\tfor (uint64_t i = 0; i < sbytes / 4; i++) ((uint32_t *)fShadow)[i] = 0xff000000U;\n\t\tbzero(fPrev, sbytes);\n\t}\n#endif')
+            '\t\tOSSafeReleaseNULL(fWorkLoop);\n\t\treturn false;\n\t}\n#if defined(A52Q)\n\t{\n\t\tuint64_t sbytes = (uint64_t)fRowBytes * fHeight;\n\t\tfShadowLock = IOLockAlloc();\n\t\tfShadowMD = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, sbytes, page_size);\n\t\tfPrevMD = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, sbytes, page_size);\n\t\tif (!fShadowLock || !fShadowMD || !fPrevMD) { IOLog("SWEET FB: no shadow\\n"); return false; }\n\t\tfShadow = (uint8_t *)fShadowMD->getBytesNoCopy();\n\t\tfPrev = (uint8_t *)fPrevMD->getBytesNoCopy();\n\t\tfor (uint64_t i = 0; i < sbytes / 4; i++) ((uint32_t *)fShadow)[i] = 0xff000000U;\n\t\tbzero(fPrev, sbytes);\n\t\t(void)a52q_gpu_present_register(fShadow, sbytes);\n\t}\n#endif')
         change('AppleCLCD::swap(const uint8_t *rec)\n{\n\tIOLockLock(fLock);',
             'AppleCLCD::swap(const uint8_t *rec)\n{\n#if defined(A52Q)\n\tcompose(rec);\n#endif\n\tIOLockLock(fLock);')
         change('\t\tif (step <= 6) {\n\t\t\tfor (uint32_t y = 0; y < fb->fHeight; y++) {',
@@ -150,6 +150,15 @@ def transform(name, source):
         change('\tbool changed = false;\n\tIOLockLock(fShadowLock);\n\tfor (uint32_t y = 0; y < fHeight; y++) {',
             '\tbool changed = false;\n\tIOLockLock(fShadowLock);\n\tuint64_t a52t0 = mach_absolute_time();\n'
             '\tuintptr_t a52fast = a52q_ui_push_base();\n\tunsigned a52rows = 0;\n'
+            # GPU phase 9: the GPU copies the whole shadow into the panel; -1 means it
+            # just switched off, so forget fPrev and let the CPU repush every row.
+            '\t{\n\t\tint a52gpu = a52q_gpu_present(fShadow, (uint64_t)fRowBytes * fHeight);\n'
+            '\t\tif (a52gpu > 0) {\n\t\t\ta52q_ui_perf_push(a52t0, fHeight);\n\t\t\tIOLockUnlock(fShadowLock);\n'
+            '\t\t\tstatic uint64_t a52gpu_kick; uint64_t now = mach_absolute_time(), gap = 0;\n'
+            '\t\t\tabsolutetime_to_nanoseconds(now - a52gpu_kick, &gap);\n'
+            '\t\t\tif (!a52gpu_kick || gap >= NSEC_PER_SEC) { a52gpu_kick = now; (void)a52q_ui_flush(); }\n'
+            '\t\t\treturn true;\n\t\t}\n'
+            '\t\tif (a52gpu < 0) bzero(fPrev, (size_t)fRowBytes * fHeight);\n\t}\n'
             '\tfor (uint32_t y = 0; y < fHeight; y++) {')
         change('\t\tvolatile uint64_t *d = (volatile uint64_t *)(fPixels + (uint64_t)y * fRowBytes);\n'
             '\t\tfor (uint32_t i = 0; i < fWidth / 2; i++) d[i] = s[i];\n',

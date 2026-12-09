@@ -17,6 +17,9 @@ int a52q_ui_set_fast(int);
 void a52q_ui_perf_compose(uint64_t);
 void a52q_ui_perf_push(uint64_t, unsigned);
 void a52q_ui_perf_report(unsigned, unsigned);
+/* GPU phase 9 (a52q_gpu.c, a52qgpu=12): GPU copies the shadow into the panel. */
+int a52q_gpu_present_register(const void *, uint64_t);
+int a52q_gpu_present(const void *, uint64_t);
 #ifdef __cplusplus
 }
 #endif
