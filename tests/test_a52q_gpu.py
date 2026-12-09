@@ -357,7 +357,7 @@ class GpuProbeTests(unittest.TestCase):
     def test_copy_invalidates_uche_first(self):
         # V89r15: the step 21 copy read the phase 8 fill from stale UCHE lines.
         cb = self.func('a52g_copy_bytes')
-        self.assertIn('#define A52G_EV_CACHE_INVALIDATE    31u', self.body)
+        self.assertIn('#define A52G_EV_CACHE_INVALIDATE    49u', self.body)
         self.assertLess(cb.index('A52G_EV_CACHE_INVALIDATE'), cb.index('a52g_r2d_copy('))
 
     def test_phase10_native_adreno_core(self):
@@ -381,7 +381,11 @@ class GpuProbeTests(unittest.TestCase):
         p10 = self.func('a52g_phase10')
         i = p10.index('step 23 next')
         self.assertIn('a52g_sleep(31000);', p10[i:i + 200])
-        order = [p10.index(x) for x in ('kmem_alloc_contig(', 'a52q_v2_window(', 'a52q_v2_map(', 'a52q_v2_submit(',
+        # V89r16: no contiguous allocation late in phase 10; the pool comes from GMU memory setup.
+        self.assertNotIn('kmem_alloc_contig(', p10)
+        mem = self.body[self.body.index('a52g_gmu_memory(void)\n{'):]
+        self.assertLess(mem.index('a52m_tpool_alloc();'), mem.index('\n}\n'))
+        order = [p10.index(x) for x in ('a52g_gx_state("before-v2")', 'a52q_v2_window(', 'a52q_v2_map(', 'a52q_v2_submit(',
                                          'a52q_v2_wait(', 'a52q_v2_unmap(', 'a52q_accel_start()')]
         self.assertEqual(order, sorted(order))
         self.assertLess(p10.index('if (!gate) {'), p10.index('a52q_accel_start()'))

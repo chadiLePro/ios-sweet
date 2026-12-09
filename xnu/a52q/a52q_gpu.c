@@ -54,6 +54,9 @@
  *      back to the CPU push for the rest of the boot.
  *      V89r15: the copy read stale source lines (old phase 8 fill), so every
  *      byte-range copy now starts with CP_EVENT_WRITE CACHE_INVALIDATE (UCHE).
+ *      V89r16: that event is 49 (0x31), not 31; the copy was stale again.
+ *      V89r16 also stopped logging ~30 s into phase 10, before its first line;
+ *      the table pool is now allocated early with the GMU pool.
  *  13  phase 10 (Metal core, the NativeAdreno ABI of SweetAccelerator): after
  *      phase 9, a page-table pool for 39-bit GPU addresses (GPU bank T0SZ 25 at
  *      this level), per-client 4 GiB windows at (i + 1) * 4 GiB, IBs through
@@ -444,12 +447,12 @@ extern int a52q_accel_start(void);
 #define GPU_SID_MASK                0x400u
 #define GVA_GPU                     0x40000000u  /* GPU VA = GVA_GPU + pool offset (outside UCHE GMEM 0x100000) */
 /* Phase 10 (Mesa adreno_pm4.xml, Linux a6xx_submit). */
-#define A52G_EV_CACHE_INVALIDATE    31u        /* vgt_event_type CACHE_INVALIDATE: UCHE */
+#define A52G_EV_CACHE_INVALIDATE    49u        /* vgt_event_type CACHE_INVALIDATE (0x31, A6XX): UCHE */
 #define A52G_CP_INDIRECT_BUFFER     0x3fu      /* CP_INDIRECT_BUFFER_PFE: lo, hi, dwords */
 #define SCRATCH_V2_TS               0x150u     /* client fences (CACHE_FLUSH_TS) */
 #define GVA_V2_TEST                 0x100000000ull  /* self test, first client window */
 #define A52M_WINDOWS                16u        /* window i: (i + 1) * 4 GiB, 4 GiB long */
-#define A52M_TPOOL_MAX              0x400000u  /* 1024 tables: an L2 per GiB, an L3 per 2 MiB in use */
+#define A52M_TPOOL_MAX              0x100000u  /* 256 tables: an L2 per GiB, an L3 per 2 MiB in use */
 #define A52M_WAIT_CAP_NS            (5ull * NSEC_PER_SEC)
 
 static struct {
@@ -719,6 +722,33 @@ a52g_map(uint32_t l3, uint32_t va, uint64_t pa, uint32_t len, bool priv)
 	}
 }
 
+/* Level 13: the phase 10 table pool, allocated early next to the GMU pool.
+ * V89r16 stopped logging about 30 s into phase 10, where a 4 MiB contiguous
+ * allocation ran late in boot (vm_page_find_contiguous scans with the
+ * free-page lock held). */
+static void
+a52m_tpool_alloc(void)
+{
+	static const uint32_t lens[] = { A52M_TPOOL_MAX, A52M_TPOOL_MAX / 2u, A52M_TPOOL_MAX / 4u };
+	for (unsigned i = 0; i < 3u && !a52m.tpool; ++i) {
+		vm_offset_t t = 0;
+		if (kmem_alloc_contig(kernel_map, &t, lens[i], PAGE_MASK, 0, 0, KMA_DATA | KMA_ZERO | KMA_PERMANENT,
+		    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+			continue;
+		}
+		ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)t);
+		if (!pn) {
+			continue;
+		}
+		a52m.tpool_pa = ptoa_64(pn);
+		a52m.tpool_len = lens[i];
+		flush_dcache64((addr64_t)a52m.tpool_pa, lens[i], TRUE);
+		a52m.tpool = ml_io_map((vm_offset_t)a52m.tpool_pa, lens[i]);
+	}
+	a52g_log("A52GPU: v2 table pool %s: pa %#llx, %u tables\n", a52m.tpool ? "allocated early" : "ALLOCATION FAILED",
+	    (unsigned long long)a52m.tpool_pa, a52m.tpool_len >> 12);
+}
+
 static bool
 a52g_gmu_memory(void)
 {
@@ -741,6 +771,9 @@ a52g_gmu_memory(void)
 	if (!a52g.pool) {
 		a52g_log("A52GPU: GMU pool uncached mapping failed\n");
 		return false;
+	}
+	if (a52g.level >= 13) {
+		a52m_tpool_alloc();
 	}
 	uint64_t pa = a52g.pool_pa;
 	a52g_pw64(POOL_L1 + 0u, (pa + POOL_L2_0) | 3u);
@@ -2537,31 +2570,16 @@ a52q_v2_timestamp(void)
 static bool
 a52g_phase10(void)
 {
-	static const uint32_t lens[] = { A52M_TPOOL_MAX, A52M_TPOOL_MAX / 2u, A52M_TPOOL_MAX / 4u };
 	a52g.fast = false;
 	a52g_log("A52GPU: step 23 next: NativeAdreno core: table pool, 39-bit map at %#llx, IB submit with a fence\n",
 	    (unsigned long long)GVA_V2_TEST);
 	a52g_sleep(31000);
+	a52g_log("A52GPU: v2 awake, GX state next\n");
 	if (!a52g_gx_state("before-v2")) {
 		return false;
 	}
-	vm_offset_t t = 0;
-	for (unsigned i = 0; i < 3u && !a52m.tpool; ++i) {
-		if (kmem_alloc_contig(kernel_map, &t, lens[i], PAGE_MASK, 0, 0, KMA_DATA | KMA_ZERO | KMA_PERMANENT,
-		    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-			continue;
-		}
-		ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)t);
-		if (!pn) {
-			continue;
-		}
-		a52m.tpool_pa = ptoa_64(pn);
-		a52m.tpool_len = lens[i];
-		flush_dcache64((addr64_t)a52m.tpool_pa, lens[i], TRUE);
-		a52m.tpool = ml_io_map((vm_offset_t)a52m.tpool_pa, lens[i]);
-	}
 	if (!a52m.tpool) {
-		a52g_log("A52GPU: v2 table pool allocation failed\n");
+		a52g_log("A52GPU: v2 table pool missing (allocated early with the GMU pool)\n");
 		return false;
 	}
 	a52g_log("A52GPU: v2 table pool pa %#llx, %u tables; gpu bank tcr %#x\n", (unsigned long long)a52m.tpool_pa,
@@ -2583,6 +2601,8 @@ a52g_phase10(void)
 	bool mapped = win && a52q_v2_map(GVA_V2_TEST, &pages[0], 1u, true) && a52q_v2_map(dst, &pages[1], 1u, false);
 	bool busy = false;
 	uint32_t dws = (uint32_t)(sizeof(ib) / 4u);
+	a52g_log("A52GPU: v2 window %s, map %s, tables %u used; IB submit next\n", win ? "ok" : "FAILED",
+	    mapped ? "ok" : "FAILED", a52m.tnext >> 12);
 	uint32_t fence = mapped ? a52q_v2_submit(&base, &dws, 1u, &busy) : 0;
 	int waited = fence ? a52q_v2_wait(fence, 100ull * NSEC_PER_MSEC) : -1;
 	uint32_t got = a52g_pr(POOL_V2_DST);

@@ -148,7 +148,7 @@ Self test (step 23): an IB mapped read-only at 4 GiB writes a marker at 4 GiB + 
 client uses. Then `sweetmtl` publishes the service. The a6xx init already in phase 6 is KGSL's A618 list (UCHE
 ranges and trap base, GMEM 0x100000 + 512 KiB, ROQ, PC ECO, UBWC NC mode bits); CP_PROTECT is left off.
 DeviceInfo: chip 0x06010800, GMEM 512 KiB at 0x100000, trap base 0x1fffffffff000, highest bank bit 14,
-UBWC version 2, macrotile 0. V89r15 also showed that the 2D copy needs CACHE_INVALIDATE (UCHE) first.
+UBWC version 2, macrotile 0. V89r15 also showed that the 2D copy needs CACHE_INVALIDATE (UCHE) first; that is event 49 (0x31) on A6xx, not 31 (V89r16 used 31 and the copy stayed stale). V89r16 stopped logging about 30 s into phase 10, before its first line, so the table pool (now 1 MiB, falling back to 512 or 256 KiB) is allocated early next to the GMU pool and phase 10 logs each sub-step.
 
 Phases: 10 = kernel ABI + `sweetmtl=1` (Vulkan-only service) and `vktest` on the phone; 11 = `sweetmtl=2`,
 `SweetMetal2.bundle` for backboardd (CoreAnimation renders through Metal); 12 = all apps. Deploying the bundle and
