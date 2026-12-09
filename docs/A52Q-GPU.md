@@ -114,6 +114,37 @@ Fallback architectures if a phase is blocked:
 - Phase 7/8 too heavy: OpenGL ES via freedreno + an EAGL shim (HackiOS / ios-sailfish route) for CA, with
   replacement shaders for Metal-only effects.
 
+## 5b. Metal: concrete route (2026-12-09)
+
+Implementation phases so far: 1-8 proven on the phone (V89r11..V89r14), 9 = GPU present (`a52qgpu=12`).
+
+Userland: `userland/metal2` is vendored unchanged from github.com/nishant713/ios-pipa 830ec1c9 (MIT): Apple's
+Metal.framework loads `SweetMetal2.bundle` (UniXNU NativeBridgeMetalFrontend + metal2vulkan) when the kernel
+publishes an `IOAcceleratorES` with `MetalPluginName SweetMetal2` / `MetalPluginClassName SweetMTL2Device`; the
+bundle runs on Turnip (`libvulkan_freedreno.dylib`, darwin backend) through the NativeAdreno ABI v1
+(`userland/metal2/turnip/NativeAdrenoABI.h`). It is built for the same iOS 16.7.16 (20H392) root and is
+chip-independent (Turnip takes the chip id from DeviceInfo). Its CI is `userland/metal2/ci/metal2.yml`: it must be
+installed as `.github/workflows/metal2.yml`, which needs `gh auth refresh -s workflow` (the current token lacks
+the `workflow` scope, so GitHub refuses the push).
+
+Kernel (what the A618 core must add; ios-pipa xnu 0170 `SweetAccelerator.cpp` is the MIT template and needs only
+these from the core):
+- `ready`, `timestamp` (CP_ALWAYS_ON_COUNTER), a fault/recovery count.
+- `window(base,size)` / `window_free`: a 4 GiB GPU VA window per client in one shared 39-bit table (window i at
+  (i+1) * 4 GiB), so no per-submit TTBR switch; page tables from a dedicated contiguous table pool.
+- `map(iova, pages[], n, ro)` / `unmap(iova, bytes)`: 4 KiB L3 entries, then TLBIALL + sync (as phase 9).
+- `submit(iova[], dwords[], n)`: CP_INDIRECT_BUFFER per IB, then CACHE_FLUSH_TS of a 32-bit seq; ring space
+  checked against CP_RB_RPTR under one lock shared with the phase 9 present.
+- `wait(fence, timeout)`: poll the fence word (no GPU IRQ yet).
+- Full a6xx 3D init that the 2D path did not need (KGSL a6xx_start: UCHE ranges/trap base, CP_PROTECT,
+  RBBM/HLSQ/PC ECO bits, GMEM range); DeviceInfo for the A618: chip id, 512 KiB GMEM, highest bank bit,
+  UBWC settings, all from KGSL/Mesa's a618 entries.
+
+Phases: 10 = kernel ABI + `sweetmtl=1` (Vulkan-only service) and `vktest` on the phone; 11 = `sweetmtl=2`,
+`SweetMetal2.bundle` for backboardd (CoreAnimation renders through Metal); 12 = all apps. Deploying the bundle and
+the dylib needs them in the root (/System/Library/Extensions) or a path the exec policy and AMFI accept: still to be
+worked out against this project's root image and exec catalog.
+
 ## 6. Licences
 
 ios-flame: MIT (attribute). Mesa: MIT. metal2vulkan: GPL-2.0+ OR LGPL-3.0+. Linux msm/KGSL: GPL-2.0 (use as
