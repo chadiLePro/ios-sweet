@@ -392,6 +392,19 @@ class GpuProbeTests(unittest.TestCase):
         start = self.body[self.body.index('a52q_gpu_probe_start(void)\n{'):]
         self.assertLess(start.index('lck_mtx_alloc_init('), start.index('kernel_thread_start'))
 
+    def test_metal_plugin_pins_are_exact_and_root_only(self):
+        amfi = strip((A52Q / 'a52q_amfi.c').read_text(encoding='utf-8'))
+        i = amfi.index('metal_pins[2][CS_CDHASH_LEN]')
+        block = amfi[i:amfi.index('int root_code_index = a52q_verified_catalog_blob(blob);', i)]
+        pins = [bytes(int(x, 16) for x in re.findall(r'0x([0-9a-f]{2})', row))
+                for row in re.findall(r'\{([^{}]*)\}', block[:block.index('};')])]
+        self.assertEqual([p.hex() for p in pins], ['5a7747e776f96326b4c837986f4c08d161a10be9',
+                                                   'e17590bf6469a8217cf227ee629fceb032011586'])
+        for need in ('(blob->csb_flags & CS_VALID)', '!blob->csb_entitlements &&',
+                     '!blob->csb_entitlements_blob && !blob->csb_der_entitlements_blob',
+                     'a52q_readonly_root_vnode(blob->csb_vnode, rootvnode)'):
+            self.assertIn(need, block)
+
     def test_phase10_accelerator_wired(self):
         acc = (A52Q / 'A52Accelerator.cpp').read_text(encoding='utf-8')
         for s in ('setProperty("MetalPluginName", "SweetMetal2");', 'setProperty("MetalPluginClassName", "SweetMTL2Device");',

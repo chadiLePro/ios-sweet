@@ -616,6 +616,28 @@ static kern_return_t a52q_without_monitor(void *ent, struct cs_blob *blob)
             printf("A52Q exec policy: pinned 20H392 shared cache %d accepted; no entitlements\n", cache_index);
             return KERN_SUCCESS;
         }
+        /* V89r18 Metal: SweetMetal2.bundle (metal2 CI run 48363718381) on the root at
+         * /System/Library/Extensions. Exact ad-hoc cdhashes of its executable and its
+         * Turnip library; entitlement-free, read-only root only. Platform status so
+         * backboardd's library validation accepts them; no entitlements are granted. */
+        static const uint8_t metal_pins[2][CS_CDHASH_LEN] = {
+            {0x5a,0x77,0x47,0xe7,0x76,0xf9,0x63,0x26,0xb4,0xc8,
+             0x37,0x98,0x6f,0x4c,0x08,0xd1,0x61,0xa1,0x0b,0xe9},	/* HotMetal2 */
+            {0xe1,0x75,0x90,0xbf,0x64,0x69,0xa8,0x21,0x7c,0xf2,
+             0x27,0xee,0x62,0x9f,0xce,0xb0,0x32,0x01,0x15,0x86}	/* libvulkan_freedreno.dylib */
+        };
+        for (unsigned i = 0; i < 2; i++) {
+            if ((blob->csb_flags & CS_VALID) && !blob->csb_entitlements &&
+                !blob->csb_entitlements_blob && !blob->csb_der_entitlements_blob &&
+                !memcmp(blob->csb_cdhash, metal_pins[i], CS_CDHASH_LEN) &&
+                a52q_readonly_root_vnode(blob->csb_vnode, rootvnode)) {
+                blob->csb_flags |= CS_PLATFORM_BINARY | CS_SIGNED;
+                blob->csb_platform_binary = 1;
+                printf("A52Q exec policy: pinned SweetMetal2 %s admitted from the read-only root; no entitlements\n",
+                    i ? "libvulkan_freedreno" : "HotMetal2");
+                return KERN_SUCCESS;
+            }
+        }
         int root_code_index = a52q_verified_catalog_blob(blob);
         if (root_code_index >= 0) {
             blob->csb_flags |= CS_SIGNED | CS_PLATFORM_BINARY;
