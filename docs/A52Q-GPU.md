@@ -140,6 +140,17 @@ these from the core):
   RBBM/HLSQ/PC ECO bits, GMEM range); DeviceInfo for the A618: chip id, 512 KiB GMEM, highest bank bit,
   UBWC settings, all from KGSL/Mesa's a618 entries.
 
+Phase 10 as built (`a52qgpu=13`, `a52q_gpu.c` + `xnu/a52q/A52Accelerator.cpp`): GPU bank T0SZ 25 (39-bit);
+a contiguous uncached table pool (4/2/1 MiB, bump-allocated L2/L3 tables, kept for reuse); 16 windows; one
+`lck_mtx` around the ring for present and clients; `a52g_ring_put` waits on CP_RB_RPTR for space (wraps only
+when the CP has caught up); IBs via CP_INDIRECT_BUFFER_PFE then CACHE_FLUSH_TS into scratch 0x150; waits are
+capped at 5 s, and a capped wait that fails marks the GPU hung (logged; clients refused; present turns off).
+Self test (step 23): an IB mapped read-only at 4 GiB writes a marker at 4 GiB + 4 KiB through the same calls a
+client uses. Then `sweetmtl` publishes the service. The a6xx init already in phase 6 is KGSL's A618 list (UCHE
+ranges and trap base, GMEM 0x100000 + 512 KiB, ROQ, PC ECO, UBWC NC mode bits); CP_PROTECT is left off.
+DeviceInfo: chip 0x06010800, GMEM 512 KiB at 0x100000, trap base 0x1fffffffff000, highest bank bit 14,
+UBWC version 2, macrotile 0. V89r15 also showed that the 2D copy needs CACHE_INVALIDATE (UCHE) first.
+
 Phases: 10 = kernel ABI + `sweetmtl=1` (Vulkan-only service) and `vktest` on the phone; 11 = `sweetmtl=2`,
 `SweetMetal2.bundle` for backboardd (CoreAnimation renders through Metal); 12 = all apps. Deploying the bundle and
 the dylib needs them in the root (/System/Library/Extensions) or a path the exec policy and AMFI accept: still to be

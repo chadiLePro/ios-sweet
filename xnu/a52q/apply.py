@@ -124,6 +124,10 @@ def apply(root, filesystem='mockfs'):
     changes['bsd/dev/a52q_rpmh_bcm.c']=(HERE/'a52q_rpmh_bcm.c').read_text()
     # GPU phase 1 (docs/A52Q-GPU.md): Adreno 618 CX power probe, off unless a52qgpu=N.
     changes['bsd/dev/a52q_gpu.c']=(HERE/'a52q_gpu.c').read_text()
+    # GPU phase 10: SweetAccelerator (A52Accelerator.cpp, included by A52PlatformExpert.cpp)
+    # speaks the NativeAdreno ABI of the vendored Metal userland, header copied verbatim.
+    changes['iokit/Kernel/arm/A52Accelerator.cpp']=(HERE/'A52Accelerator.cpp').read_text()
+    changes['iokit/Kernel/arm/A52GPUABI.h']=(HERE.parents[1]/'userland'/'metal2'/'turnip'/'NativeAdrenoABI.h').read_text()
     # A52 touch rails (live DT): avdd PM6150L L7C 3.0 V, dvdd PM6150 L10A 1.8 V.
     replace('bsd/dev/sweet_rpmh.c', '\tif (!res || strcmp(res, "ldoc11") || mv < 2950 || mv > 3400) {',
             '#if defined(ARM64_BOARD_CONFIG_A52Q)\n'

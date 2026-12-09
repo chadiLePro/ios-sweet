@@ -607,8 +607,9 @@ def main():
     p.add_argument('--text-console',action='store_true',help='opt-in bitmap mirror of the existing console; requires guarded hardware UI profile')
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
     p.add_argument('--no-migrate',default='',help='V65: a52qnomigrate=<comma list>; kernel refuses to exec these images (e.g. migrationpluginwrapper)')
-    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,13),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers, 8 = phase 5 zap shader via TrustZone, 9 = phase 6 SQE + CP start + secure mode off, 10 = phase 7 CP_MEM_WRITE + CACHE_FLUSH_TS fence, 11 = phase 8 2D blit fill + copy, 12 = phase 9 GPU present)')
+    p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,14),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers, 8 = phase 5 zap shader via TrustZone, 9 = phase 6 SQE + CP start + secure mode off, 10 = phase 7 CP_MEM_WRITE + CACHE_FLUSH_TS fence, 11 = phase 8 2D blit fill + copy, 12 = phase 9 GPU present, 13 = phase 10 NativeAdreno core for SweetAccelerator)')
     p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-8: directory holding the pinned a618_gmu.bin (kept outside git)')
+    p.add_argument('--sweetmtl',type=int,default=0,choices=range(0,3),help='GPU level 13: sweetmtl=N publishes SweetAcceleratorVK (1, Vulkan only) or the Metal IOAcceleratorES (2)')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
@@ -766,7 +767,9 @@ def main():
             ui_profile['var_write_development']=True
         gpu_fw = gpu_zap = gpu_sqe = None
         if (a.gpu_probe >= 5) != bool(a.gpu_firmware):
-            raise ValueError('GPU levels 5-12 and --gpu-firmware go together')
+            raise ValueError('GPU levels 5-13 and --gpu-firmware go together')
+        if a.sweetmtl and a.gpu_probe < 13:
+            raise ValueError('--sweetmtl needs GPU level 13 (phase 10)')
         if a.gpu_firmware:
             if b'A52GPU: no GMU firmware in the ADT' not in kernel:
                 raise ValueError('kernel lacks the GPU phase 2 GMU loader')
@@ -785,6 +788,8 @@ def main():
                 raise ValueError('kernel lacks the GPU phase 8 blit')
             if a.gpu_probe >= 12 and b'A52GPU: step 22 next: map the AppleCLCD shadow' not in kernel:
                 raise ValueError('kernel lacks the GPU phase 9 present')
+            if a.gpu_probe >= 13 and b'A52GPU: step 23 next: NativeAdreno core' not in kernel:
+                raise ValueError('kernel lacks the GPU phase 10 NativeAdreno core')
             gpu_fw_node(gpu_fw, gpu_zap, gpu_sqe)
         tree_path = a.out.with_suffix('.adt')
         smp_mpidrs = None
@@ -808,6 +813,7 @@ def main():
                                        (' a52qvarwrite=1' if a.writable_var_development else '')+
                                        (f' a52qnomigrate={a.no_migrate}' if a.no_migrate else '')+
                                        (f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')+
+                                       (f' sweetmtl={a.sweetmtl}' if a.sweetmtl else '')+
                                        (' a52qddr=0' if a.no_ddr_vote else ''))
         payload, info = mkpayload.build(str(a.kernel), str(tree_path), boot_args,
                                        ramdisk_path=str(root_path) if root_path else None)

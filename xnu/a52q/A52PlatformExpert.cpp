@@ -652,3 +652,6 @@ void A52PlatformExpert::processTopLevel(IORegistryEntry *root)
         }
     }
 }
+
+/* GPU phase 10: SweetAccelerator (NativeAdreno ABI) on the a52q_gpu.c core. */
+#include "A52Accelerator.cpp"
