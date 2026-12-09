@@ -341,13 +341,13 @@ def validate_payload(data, manifest):
     if gpu_nodes or gpu_fw:
         if (len(gpu_nodes) != 1 or not gpu_fw or gpu_fw.get('sha256') != GMU_FW_SHA256 or
                 not any(f' a52qgpu={n}' in manifest.get('boot_args', '') for n in
-                        ((9, 10, 11, 12) if gpu_nodes[0].prop('sqe') else (8,) if gpu_nodes[0].prop('zap-mdt') else (5, 6, 7))) or
+                        ((9, 10, 11, 12, 13) if gpu_nodes[0].prop('sqe') else (8,) if gpu_nodes[0].prop('zap-mdt') else (5, 6, 7))) or
                 bool(gpu_nodes[0].prop('zap-mdt')) != (gpu_fw.get('zap_mdt_sha256') == ZAP_MDT_SHA256) or
                 bool(gpu_nodes[0].prop('sqe')) != (gpu_fw.get('sqe_sha256') == SQE_SHA256) or
                 adt.serialize(gpu_nodes[0]) != adt.serialize(gpu_fw_node(gpu_nodes[0].prop('gmu') or b'',
                     (gpu_nodes[0].prop('zap-mdt'), gpu_nodes[0].prop('zap-b02') or b'') if gpu_nodes[0].prop('zap-mdt') else None,
                     gpu_nodes[0].prop('sqe')))):
-            raise ValueError('GPU firmware node differs from the pinned GMU/zap/SQE images or GPU level 5-12')
+            raise ValueError('GPU firmware node differs from the pinned GMU/zap/SQE images or GPU level 5-13')
     tests = [c for c in tree.children if c.name == 'a52q-ufs-selftest']
     ufs_test = manifest.get('ufs_selftest')
     if tests or ufs_test:
