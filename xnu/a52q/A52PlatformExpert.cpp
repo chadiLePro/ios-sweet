@@ -532,6 +532,9 @@ extern "C" int sweet_rpmh_bcm_max(void);
 extern "C" int a52q_ui_set_fast(int);
 extern "C" void a52q_ui_perf_report(unsigned, unsigned);
 extern "C" int a52q_gpu_probe_start(void); /* GPU phase 1; no-op unless a52qgpu=N */
+extern "C" void a52q_heartbeat(unsigned);   /* V89r20: RAM-console freeze heartbeat */
+extern "C" void a52q_metal_kick(void);      /* V89r20: restart a52qmtlkick processes */
+extern "C" bool a52q_v2_ready(void);
 static void a52q_perf_thread(void *arg, wait_result_t result);
 
 static void
@@ -542,10 +545,24 @@ a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
      * mapping exists), then a report every 30 s for one hour. */
     unsigned ddr = 1, wc = 1, stage = 0;
     unsigned ddr_tries = 0;
+    unsigned mtl = 0, kick_at = 0;
+    bool kicked = false;
     PE_parse_boot_argn("a52qddr", &ddr, sizeof(ddr));
     PE_parse_boot_argn("a52qfbwc", &wc, sizeof(wc));
+    PE_parse_boot_argn("sweetmtl", &mtl, sizeof(mtl));
     for (unsigned now = 5; now <= 3600; now += 5) {
         IOSleep(5 * 1000);
+        a52q_heartbeat(now);
+        /* V89r20: Metal clients that started before the accelerator restart once, 10 s after it is ready. */
+        if (mtl == 2 && !kicked && a52q_v2_ready()) {
+            if (!kick_at) {
+                kick_at = now + 10;
+            } else if (now >= kick_at) {
+                IOLog("A52PERF t=%us Metal ready: restarting a52qmtlkick processes\n", now);
+                a52q_metal_kick();
+                kicked = true;
+            }
+        }
         if (ddr == 1 && now >= 20) {
             int err = sweet_rpmh_bcm_max();
             ddr_tries++;

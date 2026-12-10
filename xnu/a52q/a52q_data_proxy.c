@@ -26,6 +26,7 @@
 #include <kern/clock.h>
 #include <miscfs/devfs/devfs.h>
 #include <sys/proc_internal.h>
+#include <sys/signalvar.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/device_tree.h>
 #include "a52q_ufs_bounds.h"
@@ -159,6 +160,69 @@ static int a52v_name_listed(const char *list,const char *name)
         t=end+1;
     }
     return 0;
+}
+
+/* V89r20 freeze heartbeat (called every 5 s by a52q_perf_thread). One line in
+ * RAM-console late slot 6 or 7 (alternating, so a reset mid-write keeps the
+ * previous beat): current A52PERF window swaps/pushes, touch counters, VM
+ * counters, the /var sync round and how long the current sync has been
+ * running. No disk I/O, no allocation. Only lands once the console is full. */
+extern void a52q_ui_hb_counts(uint64_t *,uint64_t *);
+extern void a52q_touch_hb(unsigned *,unsigned *);
+extern void a52q_early_critical(const char *,unsigned,unsigned);
+static volatile uint32_t a52v_sync_round_now,a52v_sync_busy_since;
+static uint32_t a52v_uptime_s(void);
+static uint32_t a52v_uptime_s(void)
+{
+    uint64_t ns=0;
+    absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
+    return (uint32_t)(ns/NSEC_PER_SEC);
+}
+void a52q_heartbeat(unsigned seconds);
+void a52q_heartbeat(unsigned seconds)
+{
+    static unsigned beat;
+    char vm[160],line[240];
+    size_t vn=a52q_sample_vm(vm,sizeof(vm));
+    while (vn && (vm[vn-1]=='\n' || vm[vn-1]==' ')) vm[--vn]=0;
+    uint64_t sw=0,pu=0;
+    a52q_ui_hb_counts(&sw,&pu);
+    unsigned ev=0,down=0;
+    a52q_touch_hb(&ev,&down);
+    uint32_t now=a52v_uptime_s(),busy=a52v_sync_busy_since;
+    int k=snprintf(line,sizeof(line),"A52HB1 n=%u t=%us up=%us sw30=%llu pu30=%llu touch=%u/%u sync=%u busy=%us %.110s\n",
+        beat,seconds,now,(unsigned long long)sw,(unsigned long long)pu,ev,down,a52v_sync_round_now,
+        busy ? now-busy : 0,vm);
+    if (k<=0) return;
+    if ((unsigned)k>=sizeof(line)) {k=(int)sizeof(line)-1;line[k-1]='\n';}
+    a52q_early_critical(line,(unsigned)k,6+(beat&1));
+    beat++;
+}
+
+/* V89r20 Metal kick: SpringBoard (and anything else named by boot-arg
+ * a52qmtlkick, comma list, "-" = off) asked for a Metal device before the
+ * accelerator existed and never asks again. SIGKILL them once after it is
+ * published; launchd starts them again and the new process finds Metal. */
+void a52q_devlog(const char *fmt,...) __printflike(1,2);
+static int a52v_kick_proc(proc_t p,void *arg);
+static int a52v_kick_proc(proc_t p,void *arg)
+{
+    char name[MAXCOMLEN+1];
+    proc_name(proc_pid(p),name,sizeof(name));
+    if (a52v_name_listed((const char *)arg,name)) {
+        printf("A52Q metal kick: SIGKILL %s pid=%d\n",name,proc_pid(p));
+        a52q_devlog("A52Q metal kick: SIGKILL %s pid=%d\n",name,proc_pid(p));
+        psignal(p,SIGKILL);
+    }
+    return PROC_RETURNED;
+}
+void a52q_metal_kick(void);
+void a52q_metal_kick(void)
+{
+    char list[96]="SpringBoard";
+    PE_parse_boot_arg_str("a52qmtlkick",list,sizeof(list));
+    if (!list[0] || list[0]=='-') return;
+    proc_iterate(PROC_ALLPROCLIST,a52v_kick_proc,list,NULL,NULL);
 }
 
 static int a52v_sample_proc(proc_t p,void *arg)
@@ -307,12 +371,15 @@ static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)
     for (uint32_t round=1;;round++) {
         assert_wait_timeout((event_t)&a52v_sync_started,THREAD_UNINT,a52v_sync_seconds,NSEC_PER_SEC);
         thread_block(THREAD_CONTINUE_NULL);
+        a52v_sync_round_now=round;
+        a52v_sync_busy_since=a52v_uptime_s() | 1U;  /* nonzero while this round runs */
         a52v_sample(round);
         a52v_touch_log_flush();
         a52v_devlog_flush();
         int state[2]={0,0};
         vfs_iterate(0,a52v_sync_mount,state);
         int cache=state[0] ? a52q_ufs_var_sync() : 0;
+        a52v_sync_busy_since=0;
         /* Bounded log: first 4 rounds, then every 20th (~10 min at 30 s). */
         if (round<=4 || round%20==0)
             printf("A52Q var sync: round=%u mounted=%d vfs_sync=%d cache=%d\n",

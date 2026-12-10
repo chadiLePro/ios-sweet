@@ -912,3 +912,12 @@ a52q_touch_init(void)
 		a52t_log("A52Q TOUCH: kernel_thread_start failed %d\n", kr);
 	}
 }
+
+/* V89r20 heartbeat: controller events and finger-down count so far. */
+void a52q_touch_hb(unsigned *events, unsigned *down);
+void
+a52q_touch_hb(unsigned *events, unsigned *down)
+{
+	*events = a52t.events;
+	*down = a52t.hid_down;
+}

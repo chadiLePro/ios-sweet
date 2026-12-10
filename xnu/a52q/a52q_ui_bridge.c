@@ -564,4 +564,11 @@ fail:
 int a52q_ui_flush(void) { return a52ui_flush_internal(1); }
 /* Panic caller must never re-enter printf or its console locks. */
 int a52q_ui_flush_quiet(void) { return a52ui_flush_internal(0); }
+/* V89r20 heartbeat: swaps/pushes in the current A52PERF window (reset every 30 s). */
+void a52q_ui_hb_counts(uint64_t *swaps,uint64_t *pushes);
+void a52q_ui_hb_counts(uint64_t *swaps,uint64_t *pushes)
+{
+    *swaps=__atomic_load_n(&a52perf_comp_n,__ATOMIC_RELAXED);
+    *pushes=__atomic_load_n(&a52perf_push_n,__ATOMIC_RELAXED);
+}
 #endif
