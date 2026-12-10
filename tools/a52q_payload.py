@@ -609,6 +609,7 @@ def main():
     p.add_argument('--no-migrate',default='',help='V65: a52qnomigrate=<comma list>; kernel refuses to exec these images (e.g. migrationpluginwrapper)')
     p.add_argument('--gpu-probe',type=int,default=0,choices=range(0,14),help='GPU: a52qgpu=N Adreno 618 probe level (0 = off, 1 read-only, 5 = phase 2 GMU boot, 6 = phase 3 GX via GMU, 7 = phase 4 read-only GX registers, 8 = phase 5 zap shader via TrustZone, 9 = phase 6 SQE + CP start + secure mode off, 10 = phase 7 CP_MEM_WRITE + CACHE_FLUSH_TS fence, 11 = phase 8 2D blit fill + copy, 12 = phase 9 GPU present, 13 = phase 10 NativeAdreno core for SweetAccelerator)')
     p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-8: directory holding the pinned a618_gmu.bin (kept outside git)')
+    p.add_argument('--mtl-kick',default='',help='with sweetmtl=2: a52qmtlkick=LIST, comma list of processes the kernel restarts once after the Metal accelerator is ready (kernel default SpringBoard, - = off)')
     p.add_argument('--sweetmtl',type=int,default=0,choices=range(0,3),help='GPU level 13: sweetmtl=N publishes SweetAcceleratorVK (1, Vulkan only) or the Metal IOAcceleratorES (2)')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
@@ -619,6 +620,8 @@ def main():
                    help='allocate within emulated low RAM instead of testing the phone high-RAM placement')
     a = p.parse_args()
     try:
+        if a.mtl_kick and (a.sweetmtl != 2 or not re.fullmatch(r'-|[A-Za-z0-9._]+(,[A-Za-z0-9._]+)*', a.mtl_kick) or len(a.mtl_kick) > 95):
+            raise ValueError('--mtl-kick needs --sweetmtl 2 and a comma list of process names (max 95 chars)')
         if a.out.exists() or a.memory_mib < 128 or a.memory_mib > 4000 or a.memory_mib % 32:
             raise ValueError('output exists or invalid memory budget (128..4000 MiB, multiple of 32; placement still checked against the device memory map)')
         kernel = a.kernel.read_bytes()
@@ -814,6 +817,7 @@ def main():
                                        (f' a52qnomigrate={a.no_migrate}' if a.no_migrate else '')+
                                        (f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')+
                                        (f' sweetmtl={a.sweetmtl}' if a.sweetmtl else '')+
+                                       (f' a52qmtlkick={a.mtl_kick}' if a.mtl_kick else '')+
                                        (' a52qddr=0' if a.no_ddr_vote else ''))
         payload, info = mkpayload.build(str(a.kernel), str(tree_path), boot_args,
                                        ramdisk_path=str(root_path) if root_path else None)

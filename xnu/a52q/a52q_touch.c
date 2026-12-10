@@ -131,7 +131,15 @@ static struct {
 	unsigned hid_down, hid_up, status_events, status_logged;
 	unsigned probes, echoes, echo_base, reinits, beats;
 	bool probe_pending;
+	/* V89r21: last coordinate event per contact; stale contacts are released. */
+	uint64_t seen[A52T_MAX];
+	unsigned stale, full;
 } a52t;
+/* A finger on the glass reports a coordinate event every 10-20 ms (sensor
+ * noise moves it a few raw units). A contact that the driver still holds
+ * after this long without one lost its release event (FIFO overflow): V89r20
+ * kept one contact down for two minutes and iOS ignored new touches. */
+#define A52T_STALE_NS    (300ull * NSEC_PER_MSEC)
 static int a52t_sleep_chan;
 
 /*
@@ -583,14 +591,19 @@ a52t_report(uint32_t mask)
 	a52t.active = mask;
 }
 
-/* Drain up to one FIFO's worth of events, then report the final state once. */
+/* Drain up to two FIFOs' worth of events, then report the final state once.
+ * Returns 1 when the controller still has events queued (poll again at once),
+ * 0 when drained, or an I2C error. */
 static int
 a52t_poll(void)
 {
 	uint8_t ev[A52T_EVENT];
 	uint32_t mask = a52t.active;
 	bool changed = false;
-	for (unsigned n = 0; n < 31; ++n) {
+	bool more = false;
+	uint64_t now_ns = 0;
+	absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
+	for (unsigned n = 0; n < 62; ++n) {
 		int err = a52t_read(0x60, ev, sizeof(ev));
 		if (err) {
 			return err;
@@ -611,9 +624,13 @@ a52t_poll(void)
 				a52t_log("A52Q TOUCH: ev tid=%u sta=%u raw=%u,%u px=%d,%d type=%u left=%u\n",
 				    tid, sta, rx, ry, px, py, ((ev[6] >> 6) << 2) | (ev[7] >> 6), left);
 			}
+			if (left >= 30u) {
+				a52t.full++; /* controller FIFO (31 events) about to overflow */
+			}
 			if (tid < A52T_MAX && (sta == 1u || sta == 2u)) {
 				a52t.x[tid] = px < 0 ? 0 : (px >= A52T_W ? A52T_W - 1 : px);
 				a52t.y[tid] = py < 0 ? 0 : (py >= A52T_H ? A52T_H - 1 : py);
+				a52t.seen[tid] = now_ns;
 				mask |= 1u << tid;
 				changed = true;
 			} else if (tid < A52T_MAX && sta == 3u) {
@@ -633,14 +650,26 @@ a52t_poll(void)
 				    a52t_uptime_s(), ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7]);
 			}
 		}
+		more = left != 0;
 		if (!left) {
 			break;
+		}
+	}
+	/* Release contacts that stopped reporting (their release event was lost). */
+	for (unsigned id = 0; id < A52T_MAX; ++id) {
+		if ((mask & (1u << id)) && now_ns - a52t.seen[id] > A52T_STALE_NS) {
+			mask &= ~(1u << id);
+			changed = true;
+			if (a52t.stale++ < 40) {
+				a52t_log("A52Q TOUCH: t=%us stale contact %u released (no event for %llu ms)\n",
+				    a52t_uptime_s(), id, (now_ns - a52t.seen[id]) / NSEC_PER_MSEC);
+			}
 		}
 	}
 	if (changed) {
 		a52t_report(mask);
 	}
-	return 0;
+	return more ? 1 : 0;
 }
 
 static bool
@@ -805,6 +834,7 @@ a52t_thread(void *arg, wait_result_t result)
 	a52t_log("A52Q TOUCH: polling FTS5CU56A every 10 ms\n");
 	unsigned errors = 0;
 	unsigned idle = 0;
+	unsigned burst = 0;
 	unsigned next_beat = a52t_uptime_s() + 30;
 	while (!a52t.dead) {
 		unsigned now = a52t_uptime_s();
@@ -822,6 +852,14 @@ a52t_thread(void *arg, wait_result_t result)
 		idle = 0;
 		int err = a52t_poll();
 		++a52t.polls;
+		if (err == 1 && ++burst < 4) {
+			errors = 0; /* V89r21: FIFO not empty yet; read again without the 10 ms wait */
+			continue;
+		}
+		burst = 0;
+		if (err == 1) {
+			err = 0;
+		}
 		if (err) {
 			a52t.read_errors++;
 			if ((errors++ % 100u) == 0) {
@@ -863,10 +901,10 @@ a52t_health(unsigned now)
 {
 	if (a52t.beats < 240) {
 		a52t.beats++;
-		a52t_log("A52Q TOUCH: alive t=%us polls=%u events=%u status=%u hid=%u/%u read-errors=%u active=%#x irq-pin=%d probes=%u echoes=%u reinits=%u\n",
+		a52t_log("A52Q TOUCH: alive t=%us polls=%u events=%u status=%u hid=%u/%u read-errors=%u active=%#x irq-pin=%d probes=%u echoes=%u reinits=%u stale=%u fifo-full=%u\n",
 		    now, a52t.polls, a52t.events, a52t.status_events, a52t.hid_down, a52t.hid_up,
 		    a52t.read_errors, a52t.active, a52t.bitbang ? (int)a52t_bb_in(A52T_IRQ_PIN) : -1,
-		    a52t.probes, a52t.echoes, a52t.reinits);
+		    a52t.probes, a52t.echoes, a52t.reinits, a52t.stale, a52t.full);
 	}
 	if (a52t.active) {
 		return; /* never disturb a touch in progress */
