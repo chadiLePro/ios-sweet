@@ -171,6 +171,11 @@ extern void a52q_ui_hb_counts(uint64_t *,uint64_t *);
 extern void a52q_touch_hb(unsigned *,unsigned *);
 extern void a52q_early_critical(const char *,unsigned,unsigned);
 static volatile uint32_t a52v_sync_round_now,a52v_sync_busy_since;
+/* V89r22: Metal kick progress, shown in every heartbeat (stage/name/pid@seconds).
+ * 1 thread started, 2 looking up a name, 3 sending SIGKILL, 4 sent, 5 all done. */
+static volatile uint32_t a52v_kick_stage,a52v_kick_t;
+static volatile int a52v_kick_pid;
+static char a52v_kick_name[MAXCOMLEN+1];
 static uint32_t a52v_uptime_s(void);
 static uint32_t a52v_uptime_s(void)
 {
@@ -182,7 +187,7 @@ void a52q_heartbeat(unsigned seconds);
 void a52q_heartbeat(unsigned seconds)
 {
     static unsigned beat;
-    char vm[160],line[240];
+    char vm[160],line[300];
     size_t vn=a52q_sample_vm(vm,sizeof(vm));
     while (vn && (vm[vn-1]=='\n' || vm[vn-1]==' ')) vm[--vn]=0;
     uint64_t sw=0,pu=0;
@@ -190,9 +195,9 @@ void a52q_heartbeat(unsigned seconds)
     unsigned ev=0,down=0;
     a52q_touch_hb(&ev,&down);
     uint32_t now=a52v_uptime_s(),busy=a52v_sync_busy_since;
-    int k=snprintf(line,sizeof(line),"A52HB1 n=%u t=%us up=%us sw30=%llu pu30=%llu touch=%u/%u sync=%u busy=%us %.110s\n",
+    int k=snprintf(line,sizeof(line),"A52HB1 n=%u t=%us up=%us sw30=%llu pu30=%llu touch=%u/%u sync=%u busy=%us kick=%u/%.16s/%d@%us %.110s\n",
         beat,seconds,now,(unsigned long long)sw,(unsigned long long)pu,ev,down,a52v_sync_round_now,
-        busy ? now-busy : 0,vm);
+        busy ? now-busy : 0,a52v_kick_stage,a52v_kick_name[0] ? a52v_kick_name : "-",a52v_kick_pid,a52v_kick_t,vm);
     if (k<=0) return;
     if ((unsigned)k>=sizeof(line)) {k=(int)sizeof(line)-1;line[k-1]='\n';}
     a52q_early_critical(line,(unsigned)k,6+(beat&1));
@@ -204,25 +209,71 @@ void a52q_heartbeat(unsigned seconds)
  * accelerator existed and never asks again. SIGKILL them once after it is
  * published; launchd starts them again and the new process finds Metal. */
 void a52q_devlog(const char *fmt,...) __printflike(1,2);
+static void a52v_kick_mark(uint32_t stage,const char *name,int pid);
+static void a52v_kick_mark(uint32_t stage,const char *name,int pid)
+{
+    if (name) strlcpy(a52v_kick_name,name,sizeof(a52v_kick_name));
+    a52v_kick_pid=pid;
+    a52v_kick_t=a52v_uptime_s();
+    __atomic_store_n(&a52v_kick_stage,stage,__ATOMIC_RELEASE);
+}
 static int a52v_kick_proc(proc_t p,void *arg);
 static int a52v_kick_proc(proc_t p,void *arg)
 {
     char name[MAXCOMLEN+1];
     proc_name(proc_pid(p),name,sizeof(name));
-    if (a52v_name_listed((const char *)arg,name)) {
-        printf("A52Q metal kick: SIGKILL %s pid=%d\n",name,proc_pid(p));
-        a52q_devlog("A52Q metal kick: SIGKILL %s pid=%d\n",name,proc_pid(p));
+    if (strncmp(name,(const char *)arg,MAXCOMLEN)==0) {
+        int pid=proc_pid(p);
+        a52v_kick_mark(3,name,pid);
+        printf("A52Q metal kick: SIGKILL %s pid=%d\n",name,pid);
+        a52q_devlog("A52Q metal kick: SIGKILL %s pid=%d\n",name,pid);
         psignal(p,SIGKILL);
+        a52v_kick_mark(4,name,pid);
     }
     return PROC_RETURNED;
+}
+/* V89r22: V89r21 hung at t~205 s, where the perf thread killed backboardd; the
+ * heartbeat runs in that same thread, so a stuck kick looked like a dead
+ * kernel. The kick now runs in its own thread, one listed name at a time in
+ * list order with 3 s between, and every step shows in the heartbeat. */
+static void a52v_kick_thread(void *arg,wait_result_t wr);
+static void a52v_kick_thread(void *arg,wait_result_t wr)
+{
+    (void)wr;
+    const char *at=(const char *)arg;
+    char one[MAXCOMLEN+1];
+    a52v_kick_mark(1,NULL,0);
+    while (*at) {
+        size_t n=0;
+        while (at[n] && at[n]!=',') n++;
+        if (n && n<sizeof(one)) {
+            memcpy(one,at,n);
+            one[n]=0;
+            a52v_kick_mark(2,one,0);
+            proc_iterate(PROC_ALLPROCLIST,a52v_kick_proc,one,NULL,NULL);
+            delay(3000000); /* 3 s */
+        }
+        at+=n;
+        if (*at==',') at++;
+    }
+    a52v_kick_mark(5,NULL,a52v_kick_pid);
+    a52q_devlog("A52Q metal kick: done\n");
 }
 void a52q_metal_kick(void);
 void a52q_metal_kick(void)
 {
-    char list[96]="SpringBoard";
+    static char list[96]="SpringBoard";
+    static int started;
+    if (started) return;
     PE_parse_boot_arg_str("a52qmtlkick",list,sizeof(list));
     if (!list[0] || list[0]=='-') return;
-    proc_iterate(PROC_ALLPROCLIST,a52v_kick_proc,list,NULL,NULL);
+    thread_t thread;
+    if (kernel_thread_start(a52v_kick_thread,list,&thread)!=KERN_SUCCESS) {
+        printf("A52Q metal kick: thread start failed\n");
+        return;
+    }
+    started=1;
+    thread_deallocate(thread);
 }
 
 static int a52v_sample_proc(proc_t p,void *arg)
