@@ -7,11 +7,16 @@ on:
         type: choice
         options: [mockfs, hfs]
         default: mockfs
+      runner:
+        description: 'Build host (macos-15-intel is the proven one; macos-15 is Apple silicon)'
+        type: choice
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
   push:
     branches: [bringup/a52q-diagnostics]
     paths: ['xnu/a52q/**', 'shim/a52q/ufs_*_protocol.h', '.github/workflows/xnu-a52q.yml']
 concurrency:
-  group: xnu-a52q-${{ github.ref }}
+  group: xnu-a52q-${{ github.ref }}-${{ inputs.runner || 'macos-15-intel' }}
   cancel-in-progress: true
 env:
   DXB_SHA: 663906528d1cd5ea8fde7de6f16de73db9511549
@@ -25,7 +30,7 @@ env:
   A52Q_FILESYSTEM: ${{ inputs.filesystem || 'mockfs' }}
 jobs:
   kernel:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +60,7 @@ jobs:
       - name: Select compiler host
         run: |
           brew install jq gum bash cmake ninja
+          sudo mkdir -p /usr/local/bin
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
           sudo chmod +x /usr/local/bin/xcodes
           echo 'DEVELOPER_DIR=/Applications/Xcode_16.0.app/Contents/Developer' >> "$GITHUB_ENV"
