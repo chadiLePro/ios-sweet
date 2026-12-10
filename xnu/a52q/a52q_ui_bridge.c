@@ -34,6 +34,7 @@ static char a52ui_latest[6][240];
 static unsigned a52ui_latest_length[6];
 static int a52ui_latest_busy[6];
 static unsigned a52ui_printed[6];
+extern volatile int a52q_kt_claim; /* a52q_data_proxy.c, V89r23 */
 
 /* Public state only. CRC records supplement ordinary pstore text; after full
  * the fixed slots retain the latest record without changing its header. */
@@ -59,7 +60,9 @@ void a52q_ui_observe(unsigned slot,const char *payload)
         a52ui_latest_length[slot]=(unsigned)n;
         __atomic_store_n(&a52ui_latest_busy[slot],0,__ATOMIC_RELEASE);
     }
-    a52q_early_critical(line,(unsigned)n,slot);
+    /* V89r23: slots 3/4 carry the kick trace once it is armed. */
+    if (!(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && (slot==3 || slot==4)))
+        a52q_early_critical(line,(unsigned)n,slot);
     /* Retain late transitions through a five-minute trial, not just boot. */
     if (__atomic_fetch_add(&a52ui_printed[slot],1U,__ATOMIC_RELAXED)<256)
         for (unsigned i=0;i<(slot ? 3U : 1U);i++) printf("%s",line);
@@ -277,7 +280,8 @@ void a52q_ui_heartbeat(unsigned poweroff)
             length=a52ui_latest_length[slot];
             if (length) memcpy(line,a52ui_latest[slot],length);
             __atomic_store_n(&a52ui_latest_busy[slot],0,__ATOMIC_RELEASE);
-            if (length) a52q_early_critical(line,length,slot);
+            if (length && !(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && (slot==3 || slot==4)))
+                a52q_early_critical(line,length,slot);
         }
     }
     int state=__atomic_load_n(&a52ui_state,__ATOMIC_ACQUIRE);

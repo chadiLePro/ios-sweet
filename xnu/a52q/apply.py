@@ -16,6 +16,7 @@ import struct
 import zlib
 import static_init
 import exit_trace
+import kick_trace
 import keybag_trace
 import software_ui
 import data_fstab
@@ -81,12 +82,16 @@ def apply(root, filesystem='mockfs'):
     changes[static_init.TARGET] = static_init.transform(read(static_init.TARGET))
     changes[exit_trace.TARGET] = exit_trace.transform(read(exit_trace.TARGET))
     changes[exit_trace.REGISTER_TARGET] = exit_trace.exception(read(exit_trace.REGISTER_TARGET))
+    # V89r23: trace the exit of a Metal-kick victim (inert until the kick arms it).
+    changes[kick_trace.EXIT] = kick_trace.exit_c(read(kick_trace.EXIT))
+    changes[kick_trace.TASK] = kick_trace.task_c(read(kick_trace.TASK))
     changes[keybag_trace.VFS] = keybag_trace.vfs(read(keybag_trace.VFS))
     # V85: clonefile fallback for regular files on HFS (installd staging).
     changes[hfs_clone_copy.TARGET] = hfs_clone_copy.transform(read(hfs_clone_copy.TARGET))
     changes[hfs_atomic_write.TARGET]=hfs_atomic_write.transform(read(hfs_atomic_write.TARGET))
     changes[keybag_trace.IOKIT] = keybag_trace.iokit(read(keybag_trace.IOKIT))
     changes[keybag_trace.IOKIT] = graphics_trace.iokit(read(keybag_trace.IOKIT))
+    changes[kick_trace.IOKIT] = kick_trace.iokit(read(kick_trace.IOKIT))
     for ui_name in software_ui.PINS:
         ui_path='iokit/Kernel/arm/'+ui_name
         changes[ui_path]=software_ui.transform(ui_name,read(ui_path))

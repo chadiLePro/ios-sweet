@@ -21,6 +21,7 @@
 #include <kern/kalloc.h>
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
+#include <kern/cpu_number.h>
 #include <sys/mount.h>
 #include <sys/fcntl.h>
 #include <kern/clock.h>
@@ -217,6 +218,75 @@ static void a52v_kick_mark(uint32_t stage,const char *name,int pid)
     a52v_kick_t=a52v_uptime_s();
     __atomic_store_n(&a52v_kick_stage,stage,__ATOMIC_RELEASE);
 }
+/* V89r23 kick trace. V89r21/r22 hung within 5 s of SIGKILL backboardd. Once
+ * the first kill is armed, a52q_kt() records the exit path of the killed pid
+ * (kern_exit.c, task.c) and every IOUserClient::clientDied (any process) in a
+ * 6-entry ring, and writes the ring to RAM-console late slot 4 at once. A
+ * watchdog thread writes it to slot 3 every second, so a stopped watchdog
+ * means the scheduler stopped, and the last ring entry shows the last step.
+ * Lock-free, no allocation; slots 3/4 stop carrying UI observer repeats. */
+volatile int a52q_kt_claim;
+static volatile int a52kt_pid;
+static volatile uint32_t a52kt_seq;
+static uint64_t a52kt_t0;
+#define A52KT_N 6
+static struct {uint32_t ms; uint32_t cpu; char tag[17];} a52kt_ring[A52KT_N];
+static uint32_t a52kt_ms(void);
+static uint32_t a52kt_ms(void)
+{
+    uint64_t ns=0;
+    absolutetime_to_nanoseconds(mach_absolute_time()-a52kt_t0,&ns);
+    return (uint32_t)(ns/NSEC_PER_MSEC);
+}
+static unsigned a52kt_line(char *line,unsigned cap,const char *kind,uint32_t n);
+static unsigned a52kt_line(char *line,unsigned cap,const char *kind,uint32_t n)
+{
+    uint32_t seq=__atomic_load_n(&a52kt_seq,__ATOMIC_ACQUIRE);
+    int k=snprintf(line,cap,"A52KT1 %s n=%u pid=%d seq=%u ms=%u up=%us",kind,n,a52kt_pid,seq,a52kt_ms(),a52v_uptime_s());
+    if (k<=0 || (unsigned)k>=cap) return 0;
+    for (uint32_t i=seq>A52KT_N ? seq-A52KT_N : 0;i<seq;i++) {
+        int a=snprintf(line+k,cap-(unsigned)k," %u/%u/%.16s",a52kt_ring[i%A52KT_N].ms,
+            a52kt_ring[i%A52KT_N].cpu,a52kt_ring[i%A52KT_N].tag);
+        if (a<=0 || (unsigned)(k+a)>=cap-1) break;
+        k+=a;
+    }
+    line[k++]='\n';
+    return (unsigned)k;
+}
+/* pid<0: any process (clientDied); else only the pid being killed. */
+void a52q_kt(int pid,const char *tag,const char *detail);
+void a52q_kt(int pid,const char *tag,const char *detail)
+{
+    if (!__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) || (pid>=0 && pid!=a52kt_pid)) return;
+    uint32_t i=__atomic_fetch_add(&a52kt_seq,1U,__ATOMIC_ACQ_REL);
+    a52kt_ring[i%A52KT_N].ms=a52kt_ms();
+    a52kt_ring[i%A52KT_N].cpu=(uint32_t)cpu_number();
+    snprintf(a52kt_ring[i%A52KT_N].tag,sizeof(a52kt_ring[0].tag),"%s%s",tag,detail ? detail : "");
+    char line[240];
+    unsigned k=a52kt_line(line,sizeof(line),"ev",i+1);
+    if (k) a52q_early_critical(line,k,4);
+}
+static void a52kt_watchdog(void *arg,wait_result_t wr);
+static void a52kt_watchdog(void *arg,wait_result_t wr)
+{
+    (void)arg;(void)wr;
+    for (uint32_t n=1;n<=600;n++) {
+        delay(1000000); /* 1 s */
+        char line[240];
+        unsigned k=a52kt_line(line,sizeof(line),"wd",n);
+        if (k) a52q_early_critical(line,k,3);
+    }
+}
+static void a52kt_arm(int pid);
+static void a52kt_arm(int pid)
+{
+    a52kt_pid=pid;
+    if (__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE)) return;
+    a52kt_t0=mach_absolute_time();
+    __atomic_store_n(&a52q_kt_claim,1,__ATOMIC_RELEASE);
+    thread_t thread;
+    if (kernel_thread_start(a52kt_watchdog,NULL,&thread)==KERN_SUCCESS) thread_deallocate(thread);
+}
 static int a52v_kick_proc(proc_t p,void *arg);
 static int a52v_kick_proc(proc_t p,void *arg)
 {
@@ -227,7 +297,10 @@ static int a52v_kick_proc(proc_t p,void *arg)
         a52v_kick_mark(3,name,pid);
         printf("A52Q metal kick: SIGKILL %s pid=%d\n",name,pid);
         a52q_devlog("A52Q metal kick: SIGKILL %s pid=%d\n",name,pid);
+        a52kt_arm(pid);
+        a52q_kt(pid,"kill ",name);
         psignal(p,SIGKILL);
+        a52q_kt(pid,"sent ",name);
         a52v_kick_mark(4,name,pid);
     }
     return PROC_RETURNED;
