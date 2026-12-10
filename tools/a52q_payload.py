@@ -619,8 +619,8 @@ def main():
                    help='allocate within emulated low RAM instead of testing the phone high-RAM placement')
     a = p.parse_args()
     try:
-        if a.out.exists() or a.memory_mib < 128 or a.memory_mib > 3072 or a.memory_mib % 32:
-            raise ValueError('output exists or invalid memory budget (128..3072 MiB, multiple of 32)')
+        if a.out.exists() or a.memory_mib < 128 or a.memory_mib > 4000 or a.memory_mib % 32:
+            raise ValueError('output exists or invalid memory budget (128..4000 MiB, multiple of 32; placement still checked against the device memory map)')
         kernel = a.kernel.read_bytes()
         validate_kernel(kernel)
         if a.ios_exec_development and (not a.ufs_ios_root_plan or
