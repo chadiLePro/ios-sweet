@@ -328,7 +328,7 @@ class GpuProbeTests(unittest.TestCase):
         self.assertNotIn('a52g_gpu_wr(', p9)
         # The present path: clean the CPU cache, quiet submit, bounded fence wait, fault check,
         # readback of the first 3 frames, and switch-off on any failure.
-        pr = self.body[self.body.index('\na52q_gpu_present(const void *shadow, uint64_t bytes)'):]
+        pr = self.body[self.body.index('\na52k_a52q_gpu_present(const void *shadow, uint64_t bytes)'):]
         pr = pr[:pr.index('\n}\n')]
         order = [pr.index(x) for x in ('flush_dcache64(', 'a52g_ring_put(', 'us < limit', 'CB_FSR', 'a52p.checked < 3u')]
         self.assertEqual(order, sorted(order))
@@ -369,7 +369,7 @@ class GpuProbeTests(unittest.TestCase):
         mp = self.func('a52m_map_page')
         self.assertIn('iova < (1ull << 32) || (iova >> 39)', mp)
         self.assertIn('((ro ? 3u : 1u) << 6)', mp)
-        sub = self.func('a52q_v2_submit')
+        sub = self.func('a52k_a52q_v2_submit')
         self.assertIn('a52g_pkt7(A52G_CP_INDIRECT_BUFFER, 3u)', sub)
         self.assertIn('#define A52G_CP_INDIRECT_BUFFER     0x3fu', self.body)
         order = [sub.rindex(x) for x in ('lck_mtx_lock(a52m.lock);', 'A52G_CACHE_FLUSH_TS', 'a52g_ring_put(q, k)',

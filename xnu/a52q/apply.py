@@ -17,6 +17,7 @@ import zlib
 import static_init
 import exit_trace
 import kick_trace
+import display_trace
 import keybag_trace
 import software_ui
 import data_fstab
@@ -95,6 +96,8 @@ def apply(root, filesystem='mockfs'):
     for ui_name in software_ui.PINS:
         ui_path='iokit/Kernel/arm/'+ui_name
         changes[ui_path]=software_ui.transform(ui_name,read(ui_path))
+    # V89r25: display-start checkpoints (inert until the Metal kick arms the trace).
+    changes[display_trace.TARGET]=display_trace.transform(read(display_trace.TARGET))
     hid_path='iokit/Kernel/arm/hid/SweetHID.cpp'
     hid=read(hid_path)
     if hashlib.sha256(hid.encode()).hexdigest()!='cb8afe01c324d084d95e46bfe42575a2e1200f07155326bdd1448ee4c71ccb8a':

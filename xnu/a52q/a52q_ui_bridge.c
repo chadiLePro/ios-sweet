@@ -60,8 +60,8 @@ void a52q_ui_observe(unsigned slot,const char *payload)
         a52ui_latest_length[slot]=(unsigned)n;
         __atomic_store_n(&a52ui_latest_busy[slot],0,__ATOMIC_RELEASE);
     }
-    /* V89r23: slots 3/4 carry the kick trace once it is armed. */
-    if (!(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && (slot==3 || slot==4)))
+    /* V89r23: slots 3/4 carry the kick trace once it is armed; V89r25: slot 2 the display checkpoints. */
+    if (!(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && slot>=2 && slot<=4))
         a52q_early_critical(line,(unsigned)n,slot);
     /* Retain late transitions through a five-minute trial, not just boot. */
     if (__atomic_fetch_add(&a52ui_printed[slot],1U,__ATOMIC_RELAXED)<256)
@@ -280,7 +280,7 @@ void a52q_ui_heartbeat(unsigned poweroff)
             length=a52ui_latest_length[slot];
             if (length) memcpy(line,a52ui_latest[slot],length);
             __atomic_store_n(&a52ui_latest_busy[slot],0,__ATOMIC_RELEASE);
-            if (length && !(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && (slot==3 || slot==4)))
+            if (length && !(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && slot>=2 && slot<=4))
                 a52q_early_critical(line,length,slot);
         }
     }
@@ -565,7 +565,8 @@ fail:
     if (report) {a52ui_rejection(reason,index,observed);a52ui_report(0xe1);}
     __atomic_store_n(&a52ui_busy,0,__ATOMIC_RELEASE);return 0;
 }
-int a52q_ui_flush(void) { return a52ui_flush_internal(1); }
+extern void a52q_kp(unsigned,int); /* a52q_data_proxy.c, V89r25 */
+int a52q_ui_flush(void) { a52q_kp(3,1); int r=a52ui_flush_internal(1); a52q_kp(3,0); return r; }
 /* Panic caller must never re-enter printf or its console locks. */
 int a52q_ui_flush_quiet(void) { return a52ui_flush_internal(0); }
 /* V89r20 heartbeat: swaps/pushes in the current A52PERF window (reset every 30 s). */

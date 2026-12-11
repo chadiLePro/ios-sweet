@@ -266,6 +266,46 @@ void a52q_kt(int pid,const char *tag,const char *detail)
     unsigned k=a52kt_line(line,sizeof(line),"ev",i+1);
     if (k) a52q_early_critical(line,k,4);
 }
+/* V89r25 display-start checkpoints. V89r24: the old backboardd's teardown
+ * finished in 79 ms; the kernel stopped 2-3 s later while the relaunched
+ * backboardd was bringing the display up. Once armed, each checkpoint keeps
+ * the ms (since the first kill, +1; 0 = never) of its last entry and exit,
+ * and every change rewrites "A52KP1 ..." to late slot 2: a point whose entry
+ * is newer than its exit is where a CPU was when everything stopped.
+ * 0 vsync 1 push 2 gpu_present 3 ui_flush 4 compose 5 IOMFB method (sel=)
+ * 6 power change (pw=) 7 v2_submit 8 v2_map 9 v2_unmap 10 v2_window. */
+#define A52KP_N 11
+static volatile uint32_t a52kp_in[A52KP_N],a52kp_out[A52KP_N],a52kp_sel,a52kp_pw,a52kp_cpu[A52KP_N];
+static void a52kp_write(void);
+static void a52kp_write(void)
+{
+    char line[240];
+    int k=snprintf(line,sizeof(line),"A52KP1 ms=%u up=%us sel=%u pw=%u",a52kt_ms()+1,a52v_uptime_s(),a52kp_sel,a52kp_pw);
+    if (k<=0 || (unsigned)k>=sizeof(line)) return;
+    for (unsigned i=0;i<A52KP_N;i++) {
+        int a=snprintf(line+k,sizeof(line)-(unsigned)k," %u/%u/%u",a52kp_in[i],a52kp_out[i],a52kp_cpu[i]);
+        if (a<=0 || (unsigned)(k+a)>=sizeof(line)-1) break;
+        k+=a;
+    }
+    line[k++]='\n';
+    a52q_early_critical(line,(unsigned)k,2);
+}
+void a52q_kp(unsigned id,int enter);
+void a52q_kp(unsigned id,int enter)
+{
+    if (!__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) || id>=A52KP_N) return;
+    uint32_t ms=a52kt_ms()+1;
+    if (enter) {a52kp_in[id]=ms;a52kp_cpu[id]=(uint32_t)cpu_number();}
+    else a52kp_out[id]=ms;
+    a52kp_write();
+}
+/* which 0: IOMFB selector, 1: power state requested (1 on, 0 off). */
+void a52q_kp_val(unsigned which,uint32_t value);
+void a52q_kp_val(unsigned which,uint32_t value)
+{
+    if (!__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE)) return;
+    if (which==0) a52kp_sel=value; else a52kp_pw=value;
+}
 static void a52kt_watchdog(void *arg,wait_result_t wr);
 static void a52kt_watchdog(void *arg,wait_result_t wr)
 {

@@ -178,6 +178,7 @@ static void a52m_hang(uint32_t fence);
 static bool a52g_phase10(void);
 /* Phase 10: the NativeAdreno core for A52Accelerator.cpp (SweetAccelerator). */
 bool a52q_v2_ready(void);
+extern void a52q_kp(unsigned, int); /* a52q_data_proxy.c, V89r25 display-start checkpoints */
 int a52q_v2_window(uint64_t *base, uint64_t *size);
 void a52q_v2_window_free(uint64_t base);
 bool a52q_v2_map(uint64_t iova, const uint64_t *pages, uint32_t n, bool read_only);
@@ -2226,8 +2227,8 @@ a52g_present_off(const char *why, uint32_t a, uint32_t b)
 /* Called by AppleCLCD::push() with the shadow lock held. 1: the GPU copied the
  * whole shadow into the panel; 0: not presenting; -1: just switched off (the
  * caller then repushes everything with the CPU). */
-int
-a52q_gpu_present(const void *shadow, uint64_t bytes)
+static int
+a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 {
 	uint32_t q[128];
 	if (__atomic_load_n(&a52p.state, __ATOMIC_ACQUIRE) != 1) {
@@ -2297,6 +2298,15 @@ a52q_gpu_present(const void *shadow, uint64_t bytes)
 		a52p.last_log = t2;
 	}
 	return 1;
+}
+
+int
+a52q_gpu_present(const void *shadow, uint64_t bytes)
+{
+	a52q_kp(2, 1);
+	int r = a52k_a52q_gpu_present(shadow, bytes);
+	a52q_kp(2, 0);
+	return r;
 }
 
 /* ---- phase 10 (level 13): NativeAdreno core ---- */
@@ -2386,8 +2396,8 @@ a52q_v2_ready(void)
 	return a52m.ready && !a52m.hung;
 }
 
-int
-a52q_v2_window(uint64_t *base, uint64_t *size)
+static int
+a52k_a52q_v2_window(uint64_t *base, uint64_t *size)
 {
 	if (!a52m.ready) {
 		return ENXIO;
@@ -2406,6 +2416,15 @@ a52q_v2_window(uint64_t *base, uint64_t *size)
 	return ENOSPC;
 }
 
+int
+a52q_v2_window(uint64_t *base, uint64_t *size)
+{
+	a52q_kp(10, 1);
+	int r = a52k_a52q_v2_window(base, size);
+	a52q_kp(10, 0);
+	return r;
+}
+
 void
 a52q_v2_window_free(uint64_t base)
 {
@@ -2418,8 +2437,8 @@ a52q_v2_window_free(uint64_t base)
 	lck_mtx_unlock(a52m.lock);
 }
 
-bool
-a52q_v2_map(uint64_t iova, const uint64_t *pages, uint32_t n, bool read_only)
+static bool
+a52k_a52q_v2_map(uint64_t iova, const uint64_t *pages, uint32_t n, bool read_only)
 {
 	bool ok = a52m.ready;
 	if (!ok) {
@@ -2434,8 +2453,17 @@ a52q_v2_map(uint64_t iova, const uint64_t *pages, uint32_t n, bool read_only)
 	return ok;
 }
 
-void
-a52q_v2_unmap(uint64_t iova, uint64_t bytes)
+bool
+a52q_v2_map(uint64_t iova, const uint64_t *pages, uint32_t n, bool read_only)
+{
+	a52q_kp(8, 1);
+	bool r = a52k_a52q_v2_map(iova, pages, n, read_only);
+	a52q_kp(8, 0);
+	return r;
+}
+
+static void
+a52k_a52q_v2_unmap(uint64_t iova, uint64_t bytes)
 {
 	if (!a52m.ready) {
 		return;
@@ -2456,11 +2484,19 @@ a52q_v2_unmap(uint64_t iova, uint64_t bytes)
 	lck_mtx_unlock(a52m.lock);
 }
 
+void
+a52q_v2_unmap(uint64_t iova, uint64_t bytes)
+{
+	a52q_kp(9, 1);
+	a52k_a52q_v2_unmap(iova, bytes);
+	a52q_kp(9, 0);
+}
+
 /* Up to 16 IBs as one submission (Linux a6xx_submit: CP_INDIRECT_BUFFER_PFE
  * per IB, then CACHE_FLUSH_TS with the fence). 0: not taken (*busy: the ring
  * stayed full for 2 s). */
-uint32_t
-a52q_v2_submit(const uint64_t *iova, const uint32_t *dwords, uint32_t n, bool *busy)
+static uint32_t
+a52k_a52q_v2_submit(const uint64_t *iova, const uint32_t *dwords, uint32_t n, bool *busy)
 {
 	uint32_t q[4u * 16u + 5u], k = 0, seq;
 	*busy = false;
@@ -2492,6 +2528,15 @@ a52q_v2_submit(const uint64_t *iova, const uint32_t *dwords, uint32_t n, bool *b
 	}
 	lck_mtx_unlock(a52m.lock);
 	return seq;
+}
+
+uint32_t
+a52q_v2_submit(const uint64_t *iova, const uint32_t *dwords, uint32_t n, bool *busy)
+{
+	a52q_kp(7, 1);
+	uint32_t r = a52k_a52q_v2_submit(iova, dwords, n, busy);
+	a52q_kp(7, 0);
+	return r;
 }
 
 /* A fence that has not passed after a long wait: log the CP and SMMU state
