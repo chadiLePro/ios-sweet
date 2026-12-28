@@ -603,6 +603,8 @@ def main():
     p.add_argument('--display-register-sources', type=Path, help='pinned Samsung display register sources')
     p.add_argument('--development-ui-proof-build', type=Path, help='opt-in no-SEP/CPU UI profile: CRC-confirmed A52 display build')
     p.add_argument('--development-ui-proof-log', type=Path, help='matching physical XNU refresh console; no current UI success implied')
+    p.add_argument('--development-ui-recorded-profile', action='store_true',
+                   help='opt-in instead of the proof pair: committed A52 splash profile, display NOT retested; kernel register guards still apply')
     p.add_argument('--development-var-plan',type=Path,help='planned separate RO var extent; installation needs new explicit approval')
     p.add_argument('--text-console',action='store_true',help='opt-in bitmap mirror of the existing console; requires guarded hardware UI profile')
     p.add_argument('--abort-reason',action='store_true',help='opt-in bounded backboardd exception-text probe')
@@ -740,15 +742,19 @@ def main():
             from a52q_boot_manifest import measurement
             local_manifest = measurement(hashlib.sha256(kernel).hexdigest(), ufs_root['sha256'], dt_hash)
         ui_profile=None
-        if a.development_ui_proof_build or a.development_ui_proof_log:
-            if (not a.development_ui_proof_build or not a.development_ui_proof_log or
+        if a.development_ui_proof_build or a.development_ui_proof_log or a.development_ui_recorded_profile:
+            proof_args = (a.development_ui_proof_build, a.development_ui_proof_log)
+            if ((any(proof_args) if a.development_ui_recorded_profile else not all(proof_args)) or
                     not a.ufs_ios_root_plan or not a.ios_exec_development or display_test or a.qemu_dtb):
                 raise ValueError('development UI profile needs persistent hardware root and exact physical display proof')
             for marker in (b'a52q_dev_keybag',b'a52q_ui',b'A52G1 %s %08x'):
                 if marker not in kernel:raise ValueError('kernel lacks opted-in development UI implementation')
-            from a52q_ui_profile import configuration as ui_configuration
-            ui_profile=ui_configuration(json.loads(a.development_ui_proof_build.read_text()),
-                a.development_ui_proof_log.read_bytes(),hashlib.sha256(kernel).hexdigest(),ufs_root['sha256'])
+            from a52q_ui_profile import configuration as ui_configuration, recorded_configuration
+            if a.development_ui_recorded_profile:
+                ui_profile=recorded_configuration(hashlib.sha256(kernel).hexdigest(),ufs_root['sha256'],dt_hash)
+            else:
+                ui_profile=ui_configuration(json.loads(a.development_ui_proof_build.read_text()),
+                    a.development_ui_proof_log.read_bytes(),hashlib.sha256(kernel).hexdigest(),ufs_root['sha256'])
         if a.text_console:
             if ui_profile is None or b'A52Q text console:' not in kernel:
                 raise ValueError('text console needs guarded UI profile and compiled renderer')

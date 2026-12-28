@@ -23,6 +23,19 @@ class UIProfileTests(unittest.TestCase):
         self.assertEqual(result['display_scale'],3)
         self.assertEqual(result['geometry'],[1080,2400,4320]);self.assertIsNone(result['physical_panel_hz'])
 
+    def test_recorded_profile_is_explicit_and_never_claims_proof(self):
+        tree=ui.EXPECTED['live_dtb_sha256']
+        cfg=ui.recorded_configuration('b'*64,'a'*64,tree)
+        self.assertIsNone(cfg['physical_kernel_console_sha256'])
+        self.assertIn('not retested',cfg['display_proof'])
+        self.assertEqual(cfg['guards'],ui.EXPECTED['guards']);ui.adt_node(cfg)
+        with self.assertRaises(ValueError):ui.recorded_configuration('b'*64,'a'*64,'0'*64)
+        for bad in (dict(cfg,physical_kernel_console_sha256='d'*64),dict(cfg,display_proof=True),
+                    {k:v for k,v in cfg.items() if k!='display_proof'},
+                    {k:v for k,v in cfg.items() if k!='physical_kernel_console_sha256'},
+                    dict(cfg,reg=[0x9c004000,0x9e4000])):
+            with self.assertRaises(ValueError):ui.validate_config(bad)
+
     def test_payload_requires_exact_full_root_flags_and_nodes(self):
         import hashlib,struct,adt
         from test_a52q_payload import fixture

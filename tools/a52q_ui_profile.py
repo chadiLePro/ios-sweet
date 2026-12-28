@@ -10,13 +10,20 @@ from a52q_display_selftest import validate_config as validate_display, decode_ke
 from mkadt import node, u32, u64, cstr
 
 EXPECTED=json.loads((Path(__file__).resolve().parents[1]/'devices/a52q-ui-profile.json').read_text())
+RECORDED='recorded profile; display not retested'
 
 
 def validate_config(config):
     validate_display(config)
     for key in ('reg','geometry','start_register','guards','live_dtb_sha256'):
         if config.get(key)!=EXPECTED[key]:raise ValueError('UI profile differs from captured A52 splash: '+key)
-    for key in ('kernel_sha256','root_sha256','physical_kernel_console_sha256'):
+    # The recorded-profile option has no refresh proof and must say so; it can
+    # never carry a proof hash, and a proof-backed profile can never omit one.
+    recorded='display_proof' in config
+    if recorded and (config['display_proof']!=RECORDED or 'physical_kernel_console_sha256' not in config or
+                     config['physical_kernel_console_sha256'] is not None):
+        raise ValueError('recorded UI profile must declare that the display was not retested')
+    for key in ('kernel_sha256','root_sha256')+(() if recorded else ('physical_kernel_console_sha256',)):
         if not isinstance(config.get(key),str) or not re.fullmatch('[0-9a-f]{64}',config[key]):
             raise ValueError('UI profile lacks bound kernel/root/physical proof')
     if config.get('software_vsync_us')!=16667 or config.get('physical_panel_hz') is not None:
@@ -40,6 +47,23 @@ def configuration(build,console,kernel_sha256,root_sha256):
                 physical_kernel_console_sha256=hashlib.sha256(console).hexdigest(),
                 software_vsync_us=16667,physical_panel_hz=None,display_scale=3,
                 scope='development no-SEP and CPU surface bridge; Apple services/visible UI unverified')
+    validate_config(result);return result
+
+
+def recorded_configuration(kernel_sha256,root_sha256,live_dtb_sha256):
+    """Opt-in: reuse the committed A52 splash profile without a new refresh test.
+
+    The kernel compares all 13 live registers with its own built-in copy and
+    rejects any mismatch, so this drops a rehearsal, not that runtime guard.
+    """
+    if live_dtb_sha256!=EXPECTED['live_dtb_sha256']:
+        raise ValueError('recorded UI profile belongs to a different live device tree')
+    result=dict({k:EXPECTED[k] for k in ('reg','geometry','start_register','guards','live_dtb_sha256')},
+                nonce=int.from_bytes(os.urandom(8),'little') or 1,
+                kernel_sha256=kernel_sha256,root_sha256=root_sha256,
+                physical_kernel_console_sha256=None,display_proof=RECORDED,
+                software_vsync_us=16667,physical_panel_hz=None,display_scale=3,
+                scope='development no-SEP and CPU surface bridge; display NOT retested; Apple services/visible UI unverified')
     validate_config(result);return result
 
 

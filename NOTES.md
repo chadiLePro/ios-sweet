@@ -376,6 +376,28 @@ Observed:
 - installd logs are byte-identical to post-V84: none of the V85-kernel boots logged anything from installd.
 - PosterBoard store 59: Extensions/ still empty, GalleryCache unchanged. No wallpaper.
 
+### Update 2026-12-28 (later): UFS proofs and shorter display route
+
+- OBSERVED, UFS capture (image 4a7aceb6...): 9/9 registers CRC-valid, stage 0x80,
+  esr 0, idle controller. Console sha256 71d48043...
+- OBSERVED, UFS NOP (image dbd94940...): stage 0xa4, OCS 0, response 0x20000000,
+  doorbell 0, base restored. Console sha256 568cf23e...
+- BUILT, NOT RUN: UFS one-block RECOVERY read, image 51e951fe... In QEMU it only
+  reaches the expected hardware refusal 0xd0.
+- BOOT still holds the NOP image (restore was stopped by the user); the original
+  is d6bf0307... in the session backup and must go back after the trials.
+- New opt-in packager flag --development-ui-recorded-profile: uses
+  devices/a52q-ui-profile.json without a new display proof, records
+  "display not retested" and requires the same live DTB. The proof route is
+  unchanged. The kernel still compares all 13 live registers with its built-in
+  copy and rejects a mismatch. The repaired panel is NOT yet tested under XNU.
+- Tests: 222 run; the same 3 harness modules fail as before (exec_policy,
+  persona_capability, ui_guard_runtime).
+- CI: #240 (48829988721) and #241 (48829994142) re-run again, both queued for a
+  macOS runner at 11:23Z. No kernel artifact yet.
+- NEXT: one-block read on the phone, kernel artifact, fresh root and /var
+  validation reports (need an HFS+ fsck tool), then the Metal image.
+
 ## Apps: root cause (CONFIRMED from catalogs)
 - The root image has the 32 removable stock apps in os/private/var/staged_system_apps (Calendar, Mail,
   Notes, Reminders, Music, Shortcuts, Maps, Weather, Contacts, Files, ... ; 510877688 bytes). They
