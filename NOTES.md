@@ -401,8 +401,15 @@ Observed:
   persona_capability, ui_guard_runtime).
 - CI: #240 (48829988721) and #241 (48829994142) re-run again, both queued for a
   macOS runner at 11:23Z. No kernel artifact yet.
-- NEXT: decide the /var provenance gap, kernel artifact, kernel-bound root and /var
-  plans, then the Metal image.
+- /var provenance gap: user approved an explicit "not recorded" marker (8624c60).
+- /var 499c205b... was dirty after the last trial. fsck -y on a COPY gives
+  4f5663a6...; only 5 header bytes in block 0 changed. The phone still has the
+  dirty block 0; writing it needs a new explicit approval.
+- GPT capture revalidated (31 partitions; backup entries at LBA 31077343).
+- CI: #240 attempt 4 and #241 attempt 3 failed at 11:37Z, no runner acquired in
+  15 min, 0 steps. Known GitHub capacity problem (actions/runner-images 15291).
+  macos-26 images have no Xcode 16.0, so changing the label alone is not enough.
+- NEXT: kernel artifact, kernel-bound root and /var plans, the Metal image.
 
 ## Apps: root cause (CONFIRMED from catalogs)
 - The root image has the 32 removable stock apps in os/private/var/staged_system_apps (Calendar, Mail,
