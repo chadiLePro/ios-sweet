@@ -1,4 +1,25 @@
-# ACTIVE HANDOFF: V89r35 WRITTEN FOR TRIAL 13, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 13 (V89r35) DONE, NEXT BUILD NOT STARTED (2026-12-28)
+
+Phone: TWRP, V89r35 installed, /var dirty after trial 13: 76ba44b5 (phone-backup/ios-var-after-metal13.hfs.img, equal to
+the phone). /var must be reset before another boot.
+Observed:
+- User: no rectangles, no tearing, no freezes; still does not look like 60. testufo.com in Safari: at most 49..54.
+- The panel ticks at 90 Hz, NOT 60: 18 pictures in 400 ms (45/s) with auto-refresh 2, 36 in 400 ms (90/s) with 1. Kept.
+  One picture takes about 9.1 ms, so the link is now idle only about 2 ms between pictures.
+- Busiest 30 s window: 795 swaps (26.5/s), trial 12: 505 (16.8/s). In it: gaps <=17 ms 1, <=25 85, <=34 343, <=50 208,
+  <=100 157, more 1. Different use in each trial, so the comparison is rough.
+- 3315 of 3719 swaps came with GPU work pending: the missing wait was real. Wait avg 11.3 ms over all swaps, max 78.
+- Panel copies started in time 3077 of 3689; wait for that avg 4.0 ms, done with the shadow lock held.
+- GPU 750 MHz in every window from t=240 s, 42.4..48.5 degC, busy up to 53 % avg, 72 % peak. No fault, hang or recovery.
+- Busy time / swaps in the busiest windows: about 17..27 ms per frame, all clients together (windows do not line up).
+- No crash of mediaserverd or SBRendererService. CommCenter 35, three speech synthesizers 18 each.
+Conclusions (inference): display server work is serial per frame: GPU wait (about 10 ms) + shadow lock held by the panel copy
+(up to about 9) + CPU copy (3.5). The GPU idles meanwhile. Also 60 ticks on a 90 Hz panel give uneven 1-2-1-2 steps.
+Next: (a) the GPU copies the surface in ring order, so swap_end does not wait and no CPU copy is needed; (b) do not hold the
+shadow lock while waiting for the panel link, or flip between two panel buffers (first find out if the MDP can read
+one: address below 4 GiB, its SMMU state); (c) match the frame clock to the panel: 45 or 90, or the panel's 60 Hz mode.
+
+# OLDER: V89r35 AS WRITTEN FOR TRIAL 13 (2026-12-28)
 
 Phone: TWRP. Written with the user's yes, read back in full: /var ce989325, BOOT a293ec19; root 35e3d656 checked, unchanged.
 Start with TWRP Reboot > System. One boot only; /var must be reset before another.
