@@ -614,7 +614,7 @@ def main():
     p.add_argument('--mtl-kick',default='',help='with sweetmtl=2: a52qmtlkick=LIST, comma list of processes the kernel restarts once after the Metal accelerator is ready (kernel default SpringBoard, - = off)')
     p.add_argument('--sweetmtl',type=int,default=0,choices=range(0,3),help='GPU level 13: sweetmtl=N publishes SweetAcceleratorVK (1, Vulkan only) or the Metal IOAcceleratorES (2)')
     p.add_argument('--gpu-perf',type=int,default=1,choices=range(1,8),help='GPU level 13: a52qgpuperf=N GPU speed for clients (1 180, 2 267, 3 355, 4 430, 5 565 MHz; 6 650 and 7 750 only while the GPU sensors are cool)')
-    p.add_argument('--display-sync',type=int,default=0,choices=range(0,16),help='V89r35: a52qdisp=N and a52qfbhz=60; bits 1 wait for the GPU, 2 fixed 60 Hz ticks, 4 copy while the panel link is idle, 8 refresh at every panel tick')
+    p.add_argument('--display-sync',type=int,default=0,choices=range(0,64),help='V89r35: a52qdisp=N and a52qfbhz=60; bits 1 wait for the GPU, 2 fixed 60 Hz ticks, 4 copy while the panel link is idle, 8 refresh at every panel tick, 16 panel at 60 Hz, 32 the GPU copies finished frames')
     p.add_argument('--gpu-client-mb',type=int,default=0,choices=(0,256,512,1024),help='V89r33: entitled_max_task_pmem=N, the footprint limit GPU clients are raised to')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')

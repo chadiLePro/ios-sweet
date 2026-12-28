@@ -634,7 +634,7 @@ int main(void) {
         ui = (A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8')
         code = ui[ui.index('#define A52UI_TICK_NS'):ui.index('extern unsigned a52q_gpu_disp(unsigned);')]
         code += 'struct a52ui_scan { unsigned n,busy,sent; uint64_t us; };\n'
-        code += ui[ui.index('static int a52ui_scan_fits'):ui.index('void a52q_ui_refresh_tune(void);')]
+        code += ui[ui.index('static int a52ui_scan_fits'):ui.index("/* V89r36: the panel's own 60 Hz mode")]
         main = """
 int main(void) {
 	uint64_t due = 0, now = 5000000000ull, first = now;
@@ -680,6 +680,120 @@ int main(void) {
                                          'a52ui_scan_faster(&a,&b)', '*cfg=was;')]
         self.assertEqual(order, sorted(order))
         self.assertEqual(tune.count('\n    *cfg='), 2)
+
+    def test_panel_60hz_packets_c(self):
+        """V89r36: the packets the panel gets, against Samsung's values and the Linux layout."""
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('no C compiler')
+        ui = (A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8')
+        code = ui[ui.index('/* length, bytes: [0] 60 Hz'):ui.index('/* Wait for a picture to end')]
+        code += 'struct a52ui_scan { unsigned n,busy,sent; uint64_t us; };\n'
+        code += ui[ui.index('static int a52ui_scan_near'):ui.index('void a52q_ui_refresh_tune(void);')]
+        main = """
+int main(void) {
+	for (int r = 0; r < 2; r++) for (int i = 0; i < 10; i++) {
+		uint32_t w[3] = {0};
+		unsigned len = a52ui_dcs_packet(w, &a52ui_rate[r][i][1], a52ui_rate[r][i][0]);
+		const uint8_t *b = (const uint8_t *)w;
+		for (unsigned k = 0; k < len; k++) printf("%02x", b[k]);
+		printf(" ");
+	}
+	struct a52ui_scan s90 = { 1, 1, 18, 400070 }, s60 = { 1, 1, 12, 400070 }, none = { 0, 0, 0, 0 };
+	assert(a52ui_scan_near(&s90, 45) && !a52ui_scan_near(&s90, 30) && a52ui_scan_near(&s60, 30) && !a52ui_scan_near(&s60, 45));
+	assert(!a52ui_scan_near(&none, 30));
+	return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / 'p.c'
+            c.write_text('#include <assert.h>\n#include <stdint.h>\n#include <stdio.h>\n' + code + main)
+            subprocess.run([cc, '-Wall', '-Werror', '-o', str(Path(d) / 'p'), str(c)], check=True)
+            got = subprocess.run([str(Path(d) / 'p')], check=True, capture_output=True, text=True).stdout.split()
+        # samsung,vrr_tx_cmds_revD with the bytes __ss_vrr sets, inside level1_key enable/disable
+        sent = [['f05a5a', '6000' + a, 'b00008f2', 'f2' + b, 'b0002c6a', '6a' + c, 'b0002868', '68' + d, 'f70f', 'f0a5a5']
+                for a, b, c, d in (('00', '04', '80', '22'), ('04', 'b4', 'c0', '02'))]
+        want = []
+        for p in sent[0] + sent[1]:
+            p = '%02x0029c0' % (len(p) // 2) + p
+            want.append(p + 'f' * (-len(p) % 8))
+        self.assertEqual(got, want)
+        fn = strip(ui)[strip(ui).index('static int a52ui_panel_rate('):]
+        fn = fn[:fn.index('\n}\n')]
+        self.assertIn('for (us=0;us<20000u &&', fn)                     # bounded
+        self.assertLess(fn.index('a52ui_link_gap()'), fn.index('*a52ui_dcs[A52C_TRIG]=1;'))
+        self.assertEqual(1080 * 4 * 2400 & ~0xfff, 0x9c9e3400 - 0x9c000000 & ~0xfff)  # page of the last pixels
+
+    def test_gpu_frame_copy_c(self):
+        """V89r36: the copy packets, replayed in software: every pixel lands where the CPU copy puts it."""
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('no C compiler')
+        gpu = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
+        code = gpu[gpu.index('static void\na52g_r2d_rect('):gpu.index('/* Copy a byte range (multiple of 4')]
+        names = sorted(set(re.findall(r'\b(A6XX_\w+|A52G_\w+)\b', code)))
+        regs = {n: 0x1000 + 0x40 * i for i, n in enumerate(names)}
+        regs['A52G_COPY_PITCH'] = 4096
+        defs = ''.join('#define %s 0x%xu\n' % kv for kv in regs.items())
+        main = """
+#define SW 1152u
+#define SH 2436u
+static uint32_t surf[SW * SH], shadow[1080u * 2400u + 64], reg[0x8000];
+int main(void) {
+	uint32_t q[160], n = 0;
+	for (uint32_t i = 0; i < SW * SH; i++) surf[i] = i * 2654435761u;
+	uint64_t gva = 0x500000000ull;
+	a52g_frame_rows(q, &n, gva, SW * 4, 22, 18);
+	assert(n + 24 < 160);
+	int blits = 0;
+	for (uint32_t i = 0; i < n;) {
+		uint32_t cnt = q[i] & 0xffff, op = q[i] >> 16; i++;
+		if (op & 0x8000) { if ((op & 0x7fff) == A52G_CP_BLIT) {
+			blits++;
+			uint32_t *s = &reg[A6XX_SP_PS_2D_SRC_INFO], *d = &reg[A6XX_RB_2D_DST_INFO], *st = &reg[A6XX_GRAS_2D_SRC_TL_X], *dt = &reg[A6XX_GRAS_2D_DST_TL];
+			uint64_t sa = s[2] | (uint64_t)s[3] << 32, da = d[1];
+			uint32_t sp = (s[4] >> 9) << 6, dp = d[3] << 6;
+			assert(!(sa & 63) && !(da & 63) && sp == SW * 8 && dp == 8640);
+			uint32_t x0 = st[0] >> 8, x1 = st[1] >> 8, y0 = st[2] >> 8, y1 = st[3] >> 8, dx = dt[0] & 0xffff, dy = dt[0] >> 16;
+			assert((dt[1] & 0xffff) - dx == x1 - x0 && (dt[1] >> 16) - dy == y1 - y0 && (s[1] & 0x7fff) > x1 && (s[1] >> 15) > y1);
+			for (uint32_t y = y0; y <= y1; y++) for (uint32_t x = x0; x <= x1; x++) {
+				uint64_t so = sa - gva + (uint64_t)y * sp + x * 4, dof = da - GVA_SHADOW + (uint64_t)(dy + y - y0) * dp + (dx + x - x0) * 4;
+				assert(so + 4 <= sizeof(surf) && dof + 4 <= 4320ull * 2400);
+				shadow[dof / 4] = surf[so / 4];
+			}
+		} } else for (uint32_t k = 0; k < cnt; k++) reg[op + k] = q[i + k];
+		i += cnt;
+	}
+	assert(blits == 2);
+	for (uint32_t y = 0; y < 2400; y++) for (uint32_t x = 0; x < 1080; x++) assert(shadow[y * 1080 + x] == surf[(y + 18) * SW + x + 22]);
+	n = 0; a52g_r2d_copy(q, &n, 0x40001000u, 0x40002000u, 1024, 7);         /* the present copy is what it was */
+	uint32_t *p = q; for (; *p != a52g_pkt4(A6XX_SP_PS_2D_SRC_INFO, 5u); p++) {}
+	assert(p[2] == (1024u | 7u << 15) && p[3] == 0x40001000u && p[4] == 0 && p[5] == 64u << 9);
+	for (; *p != a52g_pkt4(A6XX_GRAS_2D_SRC_TL_X, 4u); p++) {}
+	assert(p[-1] == 64 && p[1] == 0 && p[2] == 1023u << 8 && p[3] == 0 && p[4] == 6u << 8 && p[6] == 0 && p[7] == (1023u | 6u << 16));
+	return 0;
+}
+"""
+        head = ('#include <assert.h>\n#include <stdint.h>\n' + defs + '#define GVA_SHADOW 0x41000000u\n#define A52Q_UI_STRIDE 4320u\n'
+                '#define A52Q_UI_WIDTH 1080u\n#define A52Q_UI_HEIGHT 2400u\n'
+                'static uint32_t a52g_pkt4(uint32_t r, uint32_t n) { return r << 16 | n; }\n'
+                'static uint32_t a52g_pkt7(uint32_t o, uint32_t n) { return (o | 0x8000u) << 16 | n; }\n')
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / 'f.c'
+            c.write_text(head + code + main)
+            subprocess.run([cc, '-Wall', '-Werror', '-fsanitize=address,undefined', '-o', str(Path(d) / 'f'), str(c)], check=True)
+            subprocess.run([str(Path(d) / 'f')], check=True)
+
+    def test_gpu_frames_keep_the_cpu_path(self):
+        gpu = strip((A52Q / 'a52q_gpu.c').read_text(encoding='utf-8'))
+        ready = gpu[gpu.index('\na52q_gpu_frame_ready(void)\n{'):]
+        ready = ready[:ready.index('\n}\n')]
+        for need in ('a52q_gpu_disp(32u)', 'a52p.checked >= 3u', '!a52m.hung', '!a52f.bad'):
+            self.assertIn(need, ready)
+        self.assertIn('a52g_pw(POOL_SCRATCH + SCRATCH_FRAME_TS, a52f.seq);', gpu)  # a recovery ends every wait
+        self.assertEqual(gpu.count('return a52q_gpu_frame_is_gpu() ? 2 : -1;'), 2)
+        frame = (A52Q / 'display_60.py').read_text(encoding='utf-8')
+        self.assertLess(frame.index('a52q_gpu_settle();\n\t\tcompose(rec);'), frame.index('def transform'))
 
     def test_heat_control_never_ends_and_starts_last(self):
         src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')

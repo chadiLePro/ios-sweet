@@ -507,6 +507,86 @@ static int a52ui_scan_faster(const struct a52ui_scan *a,const struct a52ui_scan 
 {
     return (uint64_t)b->sent*a->us*10u>=(uint64_t)a->sent*b->us*17u;
 }
+/* V89r36: the panel's own 60 Hz mode. The bootloader starts it at 90 Hz (Samsung
+ * ss_vrr_init), trial 13 measured that. Values: Samsung ss_dsi_panel_S6E3FC3_AMS646YD04.c
+ * __ss_vrr for panel revision D and later (this phone: id 80000A = G) in the packets of
+ * samsung,vrr_tx_cmds_revD of the live device tree, between the level 1 key packets.
+ * Sent as Linux dsi_host.c does: one packet in memory per DMA, software trigger (TRIG_CTRL
+ * is 4 here). The packet lies in the 3 KiB after the picture, inside the reservation and
+ * in the 4 KiB page of the last pixels, which the display unit already reads. */
+#define A52UI_DCS_OFFSET ((uint32_t)A52Q_UI_STRIDE*A52Q_UI_HEIGHT)
+enum { A52C_DMACTRL, A52C_BASE, A52C_LEN, A52C_TRIG, A52C_INTR, A52C_COUNT };
+static const uint64_t a52ui_dcs_address[A52C_COUNT] = {
+    0xae9403cULL, 0xae94048ULL, 0xae9404cULL, 0xae94090ULL, 0xae94110ULL,
+};
+static volatile uint32_t *a52ui_dcs[A52C_COUNT];
+/* length, bytes: [0] 60 Hz, [1] 90 Hz */
+static const uint8_t a52ui_rate[2][10][5] = {
+    { {3,0xf0,0x5a,0x5a}, {3,0x60,0x00,0x00}, {4,0xb0,0x00,0x08,0xf2}, {2,0xf2,0x04}, {4,0xb0,0x00,0x2c,0x6a},
+      {2,0x6a,0x80}, {4,0xb0,0x00,0x28,0x68}, {2,0x68,0x22}, {2,0xf7,0x0f}, {3,0xf0,0xa5,0xa5} },
+    { {3,0xf0,0x5a,0x5a}, {3,0x60,0x00,0x04}, {4,0xb0,0x00,0x08,0xf2}, {2,0xf2,0xb4}, {4,0xb0,0x00,0x2c,0x6a},
+      {2,0x6a,0xc0}, {4,0xb0,0x00,0x28,0x68}, {2,0x68,0x02}, {2,0xf7,0x0f}, {3,0xf0,0xa5,0xa5} },
+};
+/* A DCS long write as the controller reads it: header, payload, 0xff up to a word. */
+static unsigned a52ui_dcs_packet(uint32_t *w,const uint8_t *p,unsigned n)
+{
+    uint8_t b[12];
+    unsigned len=(4u+n+3u)&~3u;
+    for (unsigned i=0;i<12u;i++) b[i]=i>=4u && i<4u+n ? p[i-4u] : 0xffu;
+    b[0]=(uint8_t)n;b[1]=0;b[2]=0x29;b[3]=0xc0;
+    for (unsigned i=0;i<len/4u;i++) w[i]=b[4*i]|(uint32_t)b[4*i+1]<<8|(uint32_t)b[4*i+2]<<16|(uint32_t)b[4*i+3]<<24;
+    return len;
+}
+/* Wait for a picture to end, so that the idle time after it is all there. */
+static int a52ui_link_gap(void)
+{
+    int was=0;
+    for (unsigned us=0;us<100000u;us+=20u) {
+        int busy=a52q_ui_link_busy();
+        if (was && !busy) return 1;
+        was=busy;
+        delay(20);
+    }
+    return 0;
+}
+static int a52ui_panel_rate(unsigned which)
+{
+    extern void a52q_devlog(const char *,...);
+    if (which>1u || !a52ui_frame || a52ui_fb_len<A52UI_DCS_OFFSET+16u) return 0;
+    for (unsigned i=0;i<A52C_COUNT;i++)
+        if (!a52ui_dcs[i] && !(a52ui_dcs[i]=(volatile uint32_t *)ml_io_map(a52ui_dcs_address[i],4))) return 0;
+    volatile uint32_t *mem=a52ui_frame+A52UI_DCS_OFFSET/4u;
+    uint32_t was=*a52ui_dcs[A52C_DMACTRL];
+    unsigned sent=0,us=0;
+    if (!a52ui_link_gap()) { a52q_devlog("A52DISP: no gap on the panel link, no command sent\n"); return 0; }
+    /* from memory, high speed, not broadcast */
+    *a52ui_dcs[A52C_DMACTRL]=(was|0x10000000u)&~0x84000000u;
+    for (;sent<10u;sent++) {
+        uint32_t w[3]={0};
+        unsigned len=a52ui_dcs_packet(w,&a52ui_rate[which][sent][1],a52ui_rate[which][sent][0]);
+        if ((*a52ui_regs[6]&6u) && !a52ui_link_gap()) break;
+        for (unsigned i=0;i<len/4u;i++) mem[i]=w[i];
+        *a52ui_dcs[A52C_INTR]=(*a52ui_dcs[A52C_INTR]&0x02aaaaaau)|1u;  /* clear only DMA done */
+        *a52ui_dcs[A52C_BASE]=(uint32_t)A52Q_UI_PHYS+A52UI_DCS_OFFSET;
+        *a52ui_dcs[A52C_LEN]=len;
+        __asm__ volatile("dsb sy" ::: "memory");
+        *a52ui_dcs[A52C_TRIG]=1;
+        __asm__ volatile("dsb sy" ::: "memory");
+        for (us=0;us<20000u && (!(*a52ui_dcs[A52C_INTR]&1u) || (*a52ui_regs[6]&2u));us+=5u) delay(5);
+        if (us>=20000u) break;
+    }
+    a52q_devlog("A52DISP: panel %u Hz: %u of 10 commands sent, last %u us, dma ctrl %#x intr %#x status %#x fifo %#x ack %#x\n",
+        which ? 90u : 60u,sent,us,was,*a52ui_dcs[A52C_INTR],*a52ui_regs[6],a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_ACK));
+    *a52ui_dcs[A52C_DMACTRL]=was;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return sent==10u;
+}
+/* Every second tick: 45 pictures a second at 90 Hz, 30 at 60 Hz (10 % either way). */
+static int a52ui_scan_near(const struct a52ui_scan *s,unsigned per_second)
+{
+    uint64_t got=s->us ? s->sent*1000000ull*10u/s->us : 0;
+    return got>=per_second*9ull && got<=per_second*11ull;
+}
 void a52q_ui_refresh_tune(void);
 void a52q_ui_refresh_tune(void)
 {
@@ -518,6 +598,24 @@ void a52q_ui_refresh_tune(void)
     a52ui_scan_link(&a);
     uint32_t was=*cfg,errors=a52ui_diag_read(A52D_FIFO)&A52Q_UI_DSI_FIFO_ERRORS;
     a52q_devlog(fmt,"before",was,a.sent,a.us,a.busy,a.n,a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_INTR));
+    if (a52q_gpu_disp(16u) && was==(A52Q_UI_PP_AUTOREFRESH_EN|2u) && a52ui_scan_near(&a,45u)) {
+        int sent=a52ui_panel_rate(0);
+        delay(100000);
+        a52ui_scan_link(&a);
+        a52q_devlog(fmt,"60 Hz",*cfg,a.sent,a.us,a.busy,a.n,a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_INTR));
+        if (sent && a52ui_scan_near(&a,30u)) {
+            a52q_devlog("A52DISP: panel at 60 Hz WORKS, kept\n");
+        } else {
+            a52q_devlog("A52DISP: panel at 60 Hz FAILED\n");
+            if (!sent) return;
+            (void)a52ui_panel_rate(1);
+            delay(100000);
+            a52ui_scan_link(&a);
+            a52q_devlog(fmt,"90 Hz again",*cfg,a.sent,a.us,a.busy,a.n,a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_INTR));
+        }
+    } else if (a52q_gpu_disp(16u)) {
+        a52q_devlog("A52DISP: panel at 60 Hz not tried\n");
+    }
     if (!a52q_gpu_disp(8u)) return;
     if (was!=(A52Q_UI_PP_AUTOREFRESH_EN|2u) || !a52ui_scan_fits(&a)) {
         a52q_devlog("A52DISP: every panel tick not tried: %s\n",was!=(A52Q_UI_PP_AUTOREFRESH_EN|2u) ? "other setting" : "does not fit");

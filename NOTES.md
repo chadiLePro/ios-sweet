@@ -1,4 +1,19 @@
-# ACTIVE HANDOFF: TRIAL 13 (V89r35) DONE, NEXT BUILD NOT STARTED (2026-12-28)
+# ACTIVE HANDOFF: V89r36 BUILT FOR TRIAL 14, NOT WRITTEN YET (2026-12-28)
+
+Two changes, each behind its own a52qdisp bit (now 63; user asked for the panel at 60 Hz):
+- 16: a52ui_panel_rate() sends the panel's own 60 Hz commands (Samsung ss_dsi_panel_S6E3FC3_AMS646YD04.c __ss_vrr, revision
+  >= D, this phone 80000A = G) by DSI command DMA from 0x9c9e3400, the 3 KiB after the picture. Before the auto-refresh
+  change, in the idle gap after a picture. Expected: 45 -> 30 pictures/s with auto-refresh 2, then 60/s with 1.
+  Rate wrong: the 90 Hz commands are sent. A command that does not finish: logged, nothing more is changed.
+  Risk: the DMA read address is new to the hardware; a stuck DMA would stop the picture until restart. Off: bit 16.
+- 32: one surface covering the panel is copied to the shadow by the GPU, queued behind its drawing (a52q_gpu_show,
+  a52q_gpu_frame). swap_end waits only for the frame BEFORE. First 3 varied pictures compared at 4096 pixels; one wrong
+  ends it. Everything else keeps the r35 path. The panel copy itself is unchanged (still one panel buffer).
+Kernel kernel/local-v89r36 02f511f9..., BOOT images/a52q-ios-metal14-UNTESTED.img c188da7d..., plans ios-image14/, root 35e3d656
+and clean /var ce989325 as r35. 265 tests, the same 3 known modules fail. Rollback: r35 BOOT a293ec19... (bits 15).
+Look for in the log: "panel at 60 Hz", "GPU frame check", "frames by GPU n CPU n", A52FRAME.
+
+# OLDER: TRIAL 13 (V89r35) DONE (2026-12-28)
 
 Phone: TWRP, V89r35 installed, /var dirty after trial 13: 76ba44b5 (phone-backup/ios-var-after-metal13.hfs.img, equal to
 the phone). /var must be reset before another boot.

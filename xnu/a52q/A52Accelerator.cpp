@@ -122,6 +122,119 @@ SweetAcceleratorVK::start(IOService *provider)
 	return true;
 }
 
+/* V89r36: the surfaces backboardd hands to the display, mapped for the GPU's copy of the
+ * finished frame. They cycle through two or three; four stay mapped, in a window of their
+ * own, each kept (retained and wired) until its last copy has passed. */
+extern "C" {
+void flush_dcache64(addr64_t addr, unsigned count, int phys);
+bool a52q_gpu_frame_done(uint32_t seq);
+uint32_t a52q_gpu_frame(uint64_t src, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y);
+bool a52q_gpu_show(void *memory, uintptr_t cpu, uint32_t offset, uint32_t pitch, uint32_t x, uint32_t y);
+}
+#define A52SCAN_SLOTS   4
+#define A52SCAN_BYTES   (32ull << 20)
+struct A52Scan {
+	IOMemoryDescriptor *md;
+	uint64_t bytes;
+	uint32_t seq;
+	uint64_t used;
+};
+static A52Scan a52scan[A52SCAN_SLOTS];
+static IOLock *a52scan_lock;
+static uint64_t a52scan_base, a52scan_uses, *a52scan_pages;
+
+static void
+a52scan_drop(unsigned i)
+{
+	a52q_v2_unmap(a52scan_base + i * A52SCAN_BYTES, a52scan[i].bytes);
+	a52scan[i].md->complete();
+	a52scan[i].md->release();
+	bzero(&a52scan[i], sizeof(a52scan[i]));
+}
+
+/* The slot of this memory, mapped now if it is new; -1: not possible. */
+static int
+a52scan_slot(IOMemoryDescriptor *md)
+{
+	int free = -1, oldest = -1;
+	uint64_t bytes = md->getLength(), iova;
+
+	for (unsigned i = 0; i < A52SCAN_SLOTS; i++) {
+		if (a52scan[i].md == md && a52scan[i].bytes == bytes) {
+			return (int)i;
+		}
+	}
+	for (unsigned i = 0; i < A52SCAN_SLOTS; i++) {
+		/* only this table still holds it: the surface is gone */
+		if (a52scan[i].md != NULL && a52scan[i].md->getRetainCount() == 1 && a52q_gpu_frame_done(a52scan[i].seq)) {
+			a52scan_drop(i);
+		}
+		if (a52scan[i].md == NULL) {
+			free = (int)i;
+		} else if (a52q_gpu_frame_done(a52scan[i].seq) && (oldest < 0 || a52scan[i].used < a52scan[oldest].used)) {
+			oldest = (int)i;
+		}
+	}
+	if (free < 0 && oldest >= 0) {
+		a52scan_drop((unsigned)oldest);
+		free = oldest;
+	}
+	if (free < 0 || bytes == 0 || bytes > A52SCAN_BYTES || (bytes & 4095) || md->prepare() != kIOReturnSuccess) {
+		return -1;
+	}
+	iova = a52scan_base + (unsigned)free * A52SCAN_BYTES;
+	for (uint64_t off = 0; off < bytes;) {
+		uint64_t start = off;
+		uint32_t n = 0;
+		for (; n < A52V2_PAGEBUF && off < bytes; n++, off += 4096) {
+			IOByteCount seg = 0;
+			addr64_t pa = md->getPhysicalSegment(off, &seg, kIOMemoryMapperNone);
+			if (pa == 0 || (pa & 4095)) {
+				break;
+			}
+			a52scan_pages[n] = pa;
+		}
+		if ((n < A52V2_PAGEBUF && off < bytes) || !a52q_v2_map(iova + start, a52scan_pages, n, true)) {
+			a52q_v2_unmap(iova, bytes);
+			md->complete();
+			return -1;
+		}
+	}
+	md->retain();
+	a52scan[free].md = md;
+	a52scan[free].bytes = bytes;
+	return free;
+}
+
+/* From AppleCLCD::swap, which holds the surface. false: the CPU has to copy it. */
+bool
+a52q_gpu_show(void *memory, uintptr_t cpu, uint32_t offset, uint32_t pitch, uint32_t x, uint32_t y)
+{
+	IOMemoryDescriptor *md = (IOMemoryDescriptor *)memory;
+	uint32_t seq = 0;
+
+	if (a52scan_lock == NULL || md == NULL || cpu == 0 ||
+	    offset + (uint64_t)pitch * (y + 2400ull) > md->getLength()) {
+		return false;
+	}
+	IOLockLock(a52scan_lock);
+	uint64_t size = 0;
+	if (a52scan_base != 0 || a52q_v2_window(&a52scan_base, &size) == 0) {
+		int i = a52scan_slot(md);
+		if (i >= 0) {
+			/* what the CPU drew into it (nothing, if the GPU did) must be in memory */
+			flush_dcache64((addr64_t)(cpu + offset + (uint64_t)y * pitch), 2400u * pitch, FALSE);
+			seq = a52q_gpu_frame(a52scan_base + (unsigned)i * A52SCAN_BYTES + offset, cpu + offset, pitch, x, y);
+			a52scan[i].used = ++a52scan_uses;
+			if (seq != 0) {
+				a52scan[i].seq = seq;
+			}
+		}
+	}
+	IOLockUnlock(a52scan_lock);
+	return seq != 0;
+}
+
 /* From the GPU thread once phase 10's gate is met. 1 published, 0 sweetmtl=0, -1 failed. */
 int
 a52q_accel_start(void)
@@ -134,6 +247,8 @@ a52q_accel_start(void)
 	if (which == 0) {
 		return 0;
 	}
+	a52scan_pages = (uint64_t *)IOMallocData(sizeof(uint64_t) * A52V2_PAGEBUF);
+	a52scan_lock = a52scan_pages != NULL ? IOLockAlloc() : NULL;
 	s = which == 2 ? (IOService *)OSTypeAlloc(SweetAccelerator) : (IOService *)OSTypeAlloc(SweetAcceleratorVK);
 	if (s == NULL || provider == NULL || !s->init() || !s->attach(provider)) {
 		OSSafeReleaseNULL(s);

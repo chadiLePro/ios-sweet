@@ -456,6 +456,7 @@ extern void a52q_km(unsigned method, unsigned step, uint64_t arg);
 #define A52G_EV_CACHE_INVALIDATE    49u        /* vgt_event_type CACHE_INVALIDATE (0x31, A6XX): UCHE */
 #define A52G_CP_INDIRECT_BUFFER     0x3fu      /* CP_INDIRECT_BUFFER_PFE: lo, hi, dwords */
 #define SCRATCH_V2_TS               0x150u     /* client fences (CACHE_FLUSH_TS) */
+#define SCRATCH_FRAME_TS            0x160u     /* V89r36: frames copied by the GPU */
 #define GVA_V2_TEST                 0x100000000ull  /* self test, first client window */
 #define A52M_WINDOWS                32u        /* window i: (i + 1) * 4 GiB, 4 GiB long */
 #define A52M_TCHUNK                 0x100000u  /* 256 tables: an L2 per GiB, an L3 per 2 MiB in use */
@@ -515,6 +516,14 @@ static struct {
 	uint32_t seen, recovered, bad_addresses;
 	uint64_t seen_at;
 } a52m;
+
+/* V89r36: finished frames copied by the GPU. gpu: the shadow's newest picture is the GPU's
+ * (changed with the shadow lock held). client: the client work queued before the last copy. */
+static struct {
+	uint32_t seq, client, good, tries;
+	volatile bool bad, gpu;
+	uint64_t n, cpu, wait_ns, wait_max;
+} a52f;
 
 #define a52g_log(...) do { printf(__VA_ARGS__); a52q_devlog(__VA_ARGS__); } while (0)
 
@@ -2044,10 +2053,11 @@ a52g_phase8(void)
 	return copied && !bad && clean;
 }
 
-/* r2d copy of a w x h RGBA8 rectangle, both sides linear with A52G_COPY_PITCH
- * (the phase 8 copy job without its fences). */
+/* r2d copy of a w x h RGBA8 rectangle between two linear images (the phase 8 copy job
+ * without its fences). Addresses and pitches are multiples of 64; sx/sy, dx: first pixel. */
 static void
-a52g_r2d_copy(uint32_t *q, uint32_t *n, uint32_t src, uint32_t dst, uint32_t w, uint32_t h)
+a52g_r2d_rect(uint32_t *q, uint32_t *n, uint64_t src, uint32_t spitch, uint32_t sx, uint32_t sy, uint32_t dst,
+    uint32_t dpitch, uint32_t dx, uint32_t w, uint32_t h)
 {
 	uint32_t cntl = (0xfu << 20) | (A52G_FMT6_8888_UNORM << 8) | (A52G_R2D_UNORM8 << 24);
 	uint32_t k = *n;
@@ -2056,12 +2066,12 @@ a52g_r2d_copy(uint32_t *q, uint32_t *n, uint32_t src, uint32_t dst, uint32_t w, 
 	q[k++] = a52g_pkt4(A6XX_SP_2D_DST_FORMAT, 1u); q[k++] = (A52G_FMT6_8888_UNORM << 3) | (0xfu << 12);
 	q[k++] = a52g_pkt4(A6XX_RB_2D_UNKNOWN_8C01, 1u); q[k++] = 0;
 	q[k++] = a52g_pkt4(A6XX_SP_PS_2D_SRC_INFO, 5u);
-	q[k++] = A52G_FMT6_8888_UNORM | (1u << 20) | (1u << 22); q[k++] = w | (h << 15);
-	q[k++] = src; q[k++] = 0; q[k++] = (A52G_COPY_PITCH >> 6) << 9;
+	q[k++] = A52G_FMT6_8888_UNORM | (1u << 20) | (1u << 22); q[k++] = (sx + w) | ((sy + h) << 15);
+	q[k++] = (uint32_t)src; q[k++] = (uint32_t)(src >> 32); q[k++] = (spitch >> 6) << 9;
 	q[k++] = a52g_pkt4(A6XX_RB_2D_DST_INFO, 4u); q[k++] = A52G_FMT6_8888_UNORM; q[k++] = dst; q[k++] = 0;
-	q[k++] = A52G_COPY_PITCH >> 6;
-	q[k++] = a52g_pkt4(A6XX_GRAS_2D_SRC_TL_X, 4u); q[k++] = 0; q[k++] = (w - 1u) << 8; q[k++] = 0; q[k++] = (h - 1u) << 8;
-	q[k++] = a52g_pkt4(A6XX_GRAS_2D_DST_TL, 2u); q[k++] = 0; q[k++] = (w - 1u) | ((h - 1u) << 16);
+	q[k++] = dpitch >> 6;
+	q[k++] = a52g_pkt4(A6XX_GRAS_2D_SRC_TL_X, 4u); q[k++] = sx << 8; q[k++] = (sx + w - 1u) << 8; q[k++] = sy << 8; q[k++] = (sy + h - 1u) << 8;
+	q[k++] = a52g_pkt4(A6XX_GRAS_2D_DST_TL, 2u); q[k++] = dx; q[k++] = (dx + w - 1u) | ((h - 1u) << 16);
 	q[k++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[k++] = A52G_EV_LABEL;
 	q[k++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
 	q[k++] = a52g_pkt4(A6XX_RB_DBG_ECO_CNTL, 1u); q[k++] = A52G_RB_DBG_ECO_CNTL_BLIT;
@@ -2069,6 +2079,24 @@ a52g_r2d_copy(uint32_t *q, uint32_t *n, uint32_t src, uint32_t dst, uint32_t w, 
 	q[k++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
 	q[k++] = a52g_pkt4(A6XX_RB_DBG_ECO_CNTL, 1u); q[k++] = 0;
 	*n = k;
+}
+
+static void
+a52g_r2d_copy(uint32_t *q, uint32_t *n, uint32_t src, uint32_t dst, uint32_t w, uint32_t h)
+{
+	a52g_r2d_rect(q, n, src, A52G_COPY_PITCH, 0, 0, dst, A52G_COPY_PITCH, 0, w, h);
+}
+
+/* V89r36: a surface's visible part into the shadow. The shadow's 4320-byte rows are not a
+ * multiple of 64: even and odd rows go separately with twice the pitch, and the odd ones
+ * start 32 bytes (8 pixels) early, at a multiple of 64. */
+static void
+a52g_frame_rows(uint32_t *q, uint32_t *n, uint64_t src, uint32_t pitch, uint32_t x, uint32_t y)
+{
+	const uint32_t row = A52Q_UI_STRIDE, w = A52Q_UI_WIDTH, h = A52Q_UI_HEIGHT / 2u;
+	src += (uint64_t)y * pitch;
+	a52g_r2d_rect(q, n, src, 2u * pitch, x, 0, GVA_SHADOW, 2u * row, 0, w, h);
+	a52g_r2d_rect(q, n, src + pitch, 2u * pitch, x, 0, GVA_SHADOW + row - 32u, 2u * row, 8u, w, h);
 }
 
 /* Copy a byte range (multiple of 4, both ends 4 KiB aligned) as 1024-px rows
@@ -2273,7 +2301,8 @@ a52m_bad_address(uint32_t fsr)
 
 /* V89r35 boot-arg a52qdisp, one bit per change: 1 wait for the GPU before the CPU copies
  * a finished frame, 2 fixed 60 Hz ticks, 4 start the panel copy while the panel link is
- * idle, 8 refresh the panel at every tick (a52q_ui_refresh_tune). */
+ * idle, 8 refresh the panel at every tick (a52q_ui_refresh_tune). V89r36: 16 the panel's
+ * own 60 Hz mode, 32 the GPU copies the finished frame (a52q_gpu_frame). */
 unsigned a52q_gpu_disp(unsigned bit);
 unsigned
 a52q_gpu_disp(unsigned bit)
@@ -2314,6 +2343,129 @@ a52q_gpu_settle(void)
 	}
 }
 
+/* V89r36: with bit 32 the GPU copies the frame, queued behind the work that draws it. So
+ * swap_end neither waits for that work nor copies 10 MB; it waits only until the work of
+ * the frame before is done, which keeps at most two frames queued. */
+bool a52q_gpu_frame_ready(void);
+bool
+a52q_gpu_frame_ready(void)
+{
+	return a52q_gpu_disp(32u) && __atomic_load_n(&a52p.state, __ATOMIC_ACQUIRE) == 1 && a52p.checked >= 3u &&
+	       a52m.ready && !a52m.hung && !a52f.bad;
+}
+
+bool a52q_gpu_frame_done(uint32_t seq);
+bool
+a52q_gpu_frame_done(uint32_t seq)
+{
+	return (int32_t)(a52g_pr(POOL_SCRATCH + SCRATCH_FRAME_TS) - seq) >= 0;
+}
+
+/* Who writes the shadow next; with the shadow lock held. To the GPU: CPU data leaves the
+ * cache first. To the CPU: queued copies end first, then stale cache lines go. */
+void a52q_gpu_frame_owner(bool gpu);
+void
+a52q_gpu_frame_owner(bool gpu)
+{
+	if (a52f.gpu == gpu) {
+		return;
+	}
+	for (unsigned us = 0; !gpu && us < 200000u && !a52m.hung && !a52q_gpu_frame_done(a52f.seq); us += 20u) {
+		delay(20);
+	}
+	flush_dcache64((addr64_t)(uintptr_t)a52p.shadow, (unsigned)a52p.bytes, FALSE);
+	__atomic_store_n(&a52f.gpu, gpu, __ATOMIC_RELEASE);
+}
+
+bool a52q_gpu_frame_is_gpu(void);
+bool
+a52q_gpu_frame_is_gpu(void)
+{
+	return __atomic_load_n(&a52f.gpu, __ATOMIC_ACQUIRE);
+}
+
+/* The first pictures are compared with the surface; one wrong pixel ends it for good. */
+static bool
+a52g_frame_check(uint32_t seq, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y)
+{
+	unsigned us = 0;
+	while (!a52q_gpu_frame_done(seq) && us < 200000u && !a52m.hung) {
+		delay(20);
+		us += 20u;
+	}
+	bool done = a52q_gpu_frame_done(seq);
+	uint32_t wrong = 0, varied = 0, first = 0;
+	flush_dcache64((addr64_t)(uintptr_t)a52p.shadow, (unsigned)a52p.bytes, FALSE);
+	flush_dcache64((addr64_t)(cpu + (uint64_t)y * pitch), A52Q_UI_HEIGHT * pitch, FALSE);
+	for (uint32_t i = 0; i < 4096u; ++i) {
+		uint32_t py = (i * 1201u) % A52Q_UI_HEIGHT, px = (i * 769u) % A52Q_UI_WIDTH;
+		uint32_t s = *(const volatile uint32_t *)(cpu + (uint64_t)(y + py) * pitch + 4u * (x + px));
+		uint32_t d = *(const volatile uint32_t *)((uintptr_t)a52p.shadow + (uint64_t)py * A52Q_UI_STRIDE + 4u * px);
+		first = i ? first : s;
+		varied += s != first;
+		wrong += s != d;
+	}
+	++a52f.tries;
+	a52f.good += done && !wrong && varied > 64u;
+	if (!done || wrong || a52f.good == 3u || a52f.tries == 1u) {
+		a52g_log("A52DISP: GPU frame check %u: %u/4096 pixels wrong, %u vary, %s after %u us\n", a52f.tries, wrong, varied,
+		    done ? "done" : "NOT DONE", us);
+	}
+	return done && !wrong;
+}
+
+/* Queue the copy of a panel-sized part of the surface at GPU address src (cpu: the same
+ * bytes for the first checks). 0: not queued, the CPU has to do it. */
+uint32_t a52q_gpu_frame(uint64_t src, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y);
+uint32_t
+a52q_gpu_frame(uint64_t src, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y)
+{
+	uint32_t q[160], n = 0;
+	uint32_t ccu = GVA_GPU + POOL_SCRATCH + SCRATCH_CCU_TS, ts = GVA_GPU + POOL_SCRATCH + SCRATCH_FRAME_TS;
+	uint64_t t0 = mach_absolute_time(), ns = 0;
+	if (!a52q_gpu_frame_ready() || !a52f.gpu || (src & 63u) || (pitch & 63u) || pitch > 0x4000u ||
+	    4u * ((uint64_t)x + A52Q_UI_WIDTH) > pitch || y > 0x1000u) {
+		return 0;
+	}
+	(void)a52q_v2_wait(a52f.client, 100000000ull);
+	absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+	uint32_t seq = a52f.seq + 1u;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_EV_PC_CCU_FLUSH_COLOR; q[n++] = ccu; q[n++] = 0; q[n++] = seq;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[n++] = A52G_EV_PC_CCU_INV_COLOR;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[n++] = A52G_EV_CACHE_INVALIDATE;
+	q[n++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+	q[n++] = a52g_pkt4(A6XX_RB_CCU_CNTL, 1u); q[n++] = A52G_RB_CCU_CNTL_BYPASS;
+	a52g_frame_rows(q, &n, src, pitch, x, y);
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_EV_PC_CCU_FLUSH_COLOR; q[n++] = ccu; q[n++] = 0; q[n++] = seq;
+	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_CACHE_FLUSH_TS; q[n++] = ts; q[n++] = 0; q[n++] = seq;
+	lck_mtx_lock(a52m.lock);
+	bool queued = !a52m.hung && a52g_ring_put(q, n);
+	if (queued) {
+		a52f.seq = seq;
+		a52f.client = a52m.seq;
+	}
+	lck_mtx_unlock(a52m.lock);
+	if (!queued) {
+		return 0;
+	}
+	++a52f.n;
+	a52f.wait_ns += ns;
+	a52f.wait_max = ns > a52f.wait_max ? ns : a52f.wait_max;
+	if (a52f.good < 3u && a52f.tries < 200u && !a52g_frame_check(seq, cpu, pitch, x, y)) {
+		a52f.bad = true;
+		a52g_log("A52DISP: GPU frames OFF, the CPU copies them\n");
+		return 0;
+	}
+	return seq;
+}
+
+void a52q_gpu_frame_cpu(void);
+void
+a52q_gpu_frame_cpu(void)
+{
+	(void)__atomic_fetch_add(&a52f.cpu, 1, __ATOMIC_RELAXED);
+}
+
 /* How much later the next display tick should be: the link was still busy at this one. */
 uint64_t a52q_gpu_phase_ns(void);
 uint64_t
@@ -2349,7 +2501,8 @@ a52g_present_sync(void)
 
 /* Called by AppleCLCD::push() with the shadow lock held. 1: the GPU copied the
  * whole shadow into the panel; 0: not presenting; -1: just switched off (the
- * caller then repushes everything with the CPU). */
+ * caller then repushes everything with the CPU); 2: late, and the shadow is the GPU's:
+ * try again at the next tick. */
 static int
 a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 {
@@ -2365,10 +2518,12 @@ a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 		if (a52m_stalled()) {
 			a52m_hang(a52m.seq);
 		}
-		return -1;
+		return a52q_gpu_frame_is_gpu() ? 2 : -1;
 	}
 	uint64_t t0 = mach_absolute_time(), t1, t2, ns;
-	flush_dcache64((addr64_t)(uintptr_t)shadow, (unsigned)bytes, FALSE);
+	if (!a52q_gpu_frame_is_gpu()) {
+		flush_dcache64((addr64_t)(uintptr_t)shadow, (unsigned)bytes, FALSE);
+	}
 	if (a52q_gpu_disp(4u) && a52m.ready) {
 		a52g_present_sync();
 	}
@@ -2402,7 +2557,7 @@ a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 		if (a52p.late++ == 0) {
 			a52g_log("A52GPU: present frame late (%#x, want %#x); CPU push for now\n", ts, seq);
 		}
-		return -1;
+		return a52q_gpu_frame_is_gpu() ? 2 : -1;
 	}
 	if (ts != seq || fsr) {
 		return a52g_present_off(ts != seq ? "fence timeout" : "gpu smmu fault", ts, fsr);
@@ -2443,6 +2598,8 @@ a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 		a52g_log("A52DISP: copies in time %llu not %llu wait avg %llu us; swaps %llu with GPU work pending %llu wait avg %llu max %llu us late %llu\n",
 		    a52p.in_time, a52p.not_in_time, a52p.sync_ns / a52p.n / 1000u, a52p.settle_n, a52p.settle_pending,
 		    a52p.settle_n ? a52p.settle_ns / a52p.settle_n / 1000u : 0, a52p.settle_max / 1000u, a52p.settle_late);
+		a52g_log("A52DISP: frames by GPU %llu CPU %llu, wait for the frame before avg %llu max %llu us\n", a52f.n, a52f.cpu,
+		    a52f.n ? a52f.wait_ns / a52f.n / 1000u : 0, a52f.wait_max / 1000u);
 		a52p.last_log = t2;
 	}
 	return 1;
@@ -2453,6 +2610,9 @@ a52q_gpu_present(const void *shadow, uint64_t bytes)
 {
 	a52q_kp(2, 1);
 	int r = a52k_a52q_gpu_present(shadow, bytes);
+	if (r <= 0) {
+		a52q_gpu_frame_owner(false);    /* the CPU reads the shadow now */
+	}
 	a52q_kp(2, 0);
 	return r;
 }
@@ -2862,6 +3022,7 @@ a52g_recover(void)
 	a52m.seq = a52m.seen = seq;             /* every earlier fence counts as passed: that work is dropped */
 	a52m.seen_at = mach_absolute_time();
 	a52g_pw(POOL_SCRATCH + SCRATCH_PRESENT_TS, a52p.seq);
+	a52g_pw(POOL_SCRATCH + SCRATCH_FRAME_TS, a52f.seq);
 	__asm__ volatile ("dsb sy" ::: "memory");
 	return true;
 }

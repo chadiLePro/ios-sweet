@@ -66,9 +66,13 @@ class LocalRelink(unittest.TestCase):
         edit = relink.display_60(ROOT)
         text = ('extern "C" void a52q_kp(unsigned, int);\nswap\n\tcompose(rec);\n'
                 'fb->fDirty = true; IOLockUnlock(fb->fLock);\n\t}\n\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n#else\n'
-                '\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n')
+                '\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n'
+                '\tIOLockLock(fShadowLock);\n\tuint64_t a52t0 = mach_absolute_time();\n\t/* V76: x */\n'
+                '\t\tif (a52gpu < 0) bzero(fPrev, 1);\n')
         out = edit(text)
-        self.assertIn('swap\n\ta52q_gpu_settle();\n\tcompose(rec);\n', out)      # before the CPU copy and its lock
+        self.assertIn('\t} else {\n\t\ta52q_gpu_frame_cpu();\n\t\ta52q_gpu_settle();\n\t\tcompose(rec);\n\t}\n', out)  # wait, then the CPU copy
+        self.assertIn('\tIOLockLock(fShadowLock);\n\ta52q_gpu_frame_owner(false);\n', out)
+        self.assertIn('if (a52gpu == 2) { IOLockUnlock(fShadowLock); return false; }\n', out)
         self.assertEqual(out.count('setTimeoutUS(a52q_ui_next_tick_us(SWEET_FB_VSYNC_US));'), 1)
         self.assertEqual(out.count('setTimeoutUS(SWEET_FB_VSYNC_US);'), 1)             # the non-A52 branch
         for bad in (out, text.replace('compose(rec)', 'present(rec)')):
