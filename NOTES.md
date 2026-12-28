@@ -1,4 +1,39 @@
-# ACTIVE HANDOFF: IOS TRIAL 6, V89r29 (2026-12-28): GPU LOST AT ~350 s, SAFARI HANG LOCATED
+# ACTIVE HANDOFF: V89r30 BUILT ON THE PC, STAGED, NOT WRITTEN (2026-12-28)
+
+Phone: TWRP. BOOT 6297f6f8, root 6a6adb23, /var bdb8bd52 (all three hashed in full on the phone). Do not boot iOS before
+/var is replaced. The write needs the user's yes; the script is a52-m7.sh check|write (check passed), order /var, root, BOOT.
+
+Conclusions about trial 6 (corrects the section below):
+- OBSERVED: FSR 0x2 = GPU translation fault at the stop. "perf level 4 ACKED return 0" is in a52q-dev.log (430 MHz ran).
+- INFERRED: the GPU context bank had no HUPCF (Linux sets it), so one bad access ended all later ones. The driver also
+  unmapped freed buffers the GPU could still be using; possible source of the bad address, not proven.
+- preload_shaders_mask does nothing in 20H392: it is read and captured, no use of it was found. Not used.
+- The apps' blocker is AppleMobileFileIntegrity selector 6 (code asked by cdhash) plus the root-only admission rule.
+
+Changes, none tried on the phone:
+- a52q_gpu.c: HUPCF on the GPU bank; faults logged and cleared; a late frame falls back to the CPU for that frame only;
+  after 5 s without progress the GPU is reset and restarted (max 20 per boot), log to a52q-dev.log.
+- A52Accelerator.cpp: a freed buffer stays mapped until its last fence has passed.
+- a52q_amfi.c: 153 measured app cdhashes (tests/a52q_staged_app_cdhashes.json) admitted from /dev/a52var0 and confirmed
+  through selector 6 to clients the existing entitlement check allows; third Metal pin ce86ca59.
+- tools/a52q_metal2_add_method.py: -[NBLibrary externFunctionNames] (empty array) added to the built HotMetal2, five
+  4 KiB blocks of the root change. The source has the method too, for the next real build.
+- tools/a52q_hfs_add.py: adds trees/files to a clean HFSX image. fsck_hfs exit 0; every other entry compared equal.
+- /var (marker a52q-dev-prefs-v11): 32 apps in staged_system_apps, containers/Bundle/Application (33:33), 836 saved
+  shader files, LastSystemVersion removed so DataMigrator runs, mtl2-clients = 31 names incl. com.apple.WebKit.GPU.
+  Cost: the first boot runs the data migration again (about 19 s earlier) and the app installs.
+
+Hashes: kernel 3ec6b0f0ae87cb72882bd3ebd228327b2510cd80ee02372f875527666c025a5a,
+image 961051601771edd718b6e985d5d9ac053261caacc59f502474e1c884f6d5d657,
+root b758c19c5f460400d3c3f047f63a1945ac073763f6f559aac5073ff3cbd9de82,
+/var 8761ecb330471aec317ed2e620b190b1ef8a987ac0c5d33a560ef206db7379d1. Boot args as in trial 6.
+Tests: 242 run; the 3 known modules fail (exec_policy, persona_capability, ui_guard_runtime: missing compile/link stubs).
+Rollback: BOOT 8c70e60d + root 6a6adb23 (rold.bin) + /var 38791ea1.
+
+Next: ask, write, trial 7. Check: "A52Q apps:" lines and app icons, "A52GPU: bad address" / "recovery", mediaserverd crash
+count, new MISSING lines in mtl2.log (apps may hit further missing selectors), Safari pages. Open: wallpaper, idle heat.
+
+# (previous) IOS TRIAL 6, V89r29 (2026-12-28): GPU LOST AT ~350 s, SAFARI HANG LOCATED
 
 BOOT 6297f6f8 is still installed. /var is now bdb8bd52 (backup phone-backup/ios-var-after-metal6.hfs.img, full hash
 matches the phone); it must be reset before any boot. Original BOOT not restored. User: froze in Safari after Metal.

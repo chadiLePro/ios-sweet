@@ -66,7 +66,9 @@ class GpuProbeTests(unittest.TestCase):
         # SMMU writes only in the GMU bank and (phase 6) GPU bank setup; firmware only from the ADT.
         smmu_writes = [m.start() for m in re.finditer(r'a52g_wr\(a52g\.smmu', self.body)]
         banks = [(self.body.index(f + '(void)\n{'), len(self.func(f))) for f in ('a52g_smmu_gmu_bank', 'a52g_smmu_gpu_bank',
-                                                                                   'a52g_phase9', 'a52m_tlb')]
+                                                                                   'a52g_phase9', 'a52m_tlb', 'a52g_recover')]
+        i = self.body.index('a52m_bad_address(uint32_t fsr)\n{')     # V89r30: clears the sticky fault status
+        banks.append((i, self.body.index('\n}\n', i) - i))
         self.assertTrue(smmu_writes)
         self.assertTrue(all(any(b < i < b + n for b, n in banks) for i in smmu_writes))
         # Phase 9 only invalidates the GPU bank TLB after adding the present mappings.
@@ -190,7 +192,7 @@ class GpuProbeTests(unittest.TestCase):
         # present ring (CP_RB_WPTR only).
         self.assertEqual(self.body.count('a52g_wr(a52g.gpu,'), 1)
         self.assertIn('a52g_wr(a52g.gpu, dw * 4u, val);', self.func('a52g_gpu_wr'))
-        allowed = [(self.body.index('\n' + f + '(') + 1, len(self.func(f))) for f in ('a52g_phase6', 'a52g_ring', 'a52g_ring_put')]
+        allowed = [(self.body.index('\n' + f + '(') + 1, len(self.func(f))) for f in ('a52g_phase6', 'a52g_ring', 'a52g_ring_put', 'a52g_recover')]
         calls = [m.start() for m in re.finditer(r'a52g_gpu_wr\((?!uint32_t)', self.body)]
         self.assertTrue(calls)
         self.assertTrue(all(any(b < i < b + n for b, n in allowed) for i in calls))
@@ -394,12 +396,14 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_metal_plugin_pins_are_exact_and_root_only(self):
         amfi = strip((A52Q / 'a52q_amfi.c').read_text(encoding='utf-8'))
-        i = amfi.index('metal_pins[2][CS_CDHASH_LEN]')
+        i = amfi.index('metal_pins[3][CS_CDHASH_LEN]')
         block = amfi[i:amfi.index('int root_code_index = a52q_verified_catalog_blob(blob);', i)]
         pins = [bytes(int(x, 16) for x in re.findall(r'0x([0-9a-f]{2})', row))
                 for row in re.findall(r'\{([^{}]*)\}', block[:block.index('};')])]
         self.assertEqual([p.hex() for p in pins], ['5a7747e776f96326b4c837986f4c08d161a10be9',
-                                                   'e17590bf6469a8217cf227ee629fceb032011586'])
+                                                   'e17590bf6469a8217cf227ee629fceb032011586',
+                                                   'ce86ca5996d78cfbd16ab9fde5a38bb1132e3286'])
+        self.assertIn('i < 3; i++', block)
         for need in ('(blob->csb_flags & CS_VALID)', '!blob->csb_entitlements &&',
                      '!blob->csb_entitlements_blob && !blob->csb_der_entitlements_blob',
                      'a52q_readonly_root_vnode(blob->csb_vnode, rootvnode)'):
@@ -568,7 +572,55 @@ class HangWatch(unittest.TestCase):
 
     def test_gpu_opens_are_logged_to_disk(self):
         acc = (A52Q / 'A52Accelerator.cpp').read_text(encoding='utf-8')
-        self.assertIn('a52q_devlog("A52 MTL: %s opens the GPU\\n", fName);', acc)
+        self.assertIn('a52q_devlog("A52 MTL: %s opens the GPU (window %u)\\n", fName, (unsigned)(fWinBase >> 32));', acc)
+
+
+
+class FaultSurvival(unittest.TestCase):
+    """V89r30: one bad address or one stuck job must not end GPU work for the whole boot."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8').replace('\r\n', '\n')
+        cls.acc = (A52Q / 'A52Accelerator.cpp').read_text(encoding='utf-8').replace('\r\n', '\n')
+
+    def fn(self, head, text=None):
+        text = text or self.src
+        i = text.index('\n' + head)
+        return text[i:text.index('\n}\n', i)]
+
+    def test_gpu_bank_serves_accesses_after_a_fault(self):
+        bank = self.fn('a52g_smmu_gpu_bank(void)\n{')
+        self.assertIn('CB_SCTLR, 1u | 2u | 4u | 0x20u | 0x40u | 0x100u)', bank)   # Linux ARM_SMMU_SCTLR_HUPCF = BIT(8)
+        self.assertNotIn('0x100u', self.fn('a52g_smmu_gmu_bank(void)\n{'))        # the GMU bank is unchanged
+
+    def test_present_only_gives_up_before_clients_or_after_a_failed_recovery(self):
+        pr = self.fn('a52k_a52q_gpu_present(')
+        self.assertLess(pr.index('a52m_bad_address(fsr);'), pr.index('"fence timeout"'))
+        self.assertIn('if (ts != seq && a52m.ready && !a52m.hung) {', pr)
+        self.assertLess(pr.index('if (a52p.late && a52m.ready'), pr.index('a52g_ring_put('))
+
+    def test_recovery_order_and_gate(self):
+        r = self.fn('a52g_recover(void)\n{')
+        order = [r.index(s) for s in ('a52g_gx_state("recover")', 'A6XX_CP_SQE_CNTL, 0)', 'A6XX_GBIF_HALT, 1u', 'A6XX_GBIF_HALT, 2u',
+                 'A6XX_GBIF_HALT, 0)', 'A6XX_RBBM_SW_RESET_CMD, 1u', 'delay(200)', 'A6XX_RBBM_SW_RESET_CMD, 0)', 'a52m_tlb()',
+                 'hw_init[i][0]', 'A6XX_CP_SQE_CNTL, 1u', 'recover me_init', 'recover secure off', 'A6XX_RBBM_SECVID_TRUST_CNTL * 4u) != 0',
+                 'recover fence', 'a52m.seq = a52m.seen = seq', 'return true;')]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(self.src.count('hw_init[][2] = {'), 1)                    # one table for start and recovery
+        h = self.fn('a52m_hang(uint32_t fence)\n{')
+        self.assertIn('a52m.recovered < A52M_RECOVERIES && a52g_recover()', h)
+        self.assertLess(h.index('lck_mtx_lock(a52m.lock)'), h.index('a52g_recover()'))
+
+    def test_freed_buffers_stay_mapped_until_their_fence(self):
+        free = self.acc[self.acc.index('case NativeAdrenoMethodBoFree: {'):]
+        free = free[:free.index('case NativeAdrenoMethodBoCpuMap: {')]
+        self.assertLess(free.index('a52q_v2_wait(fLastFence, 0) != 0'), free.index('bo->dead = true;'))
+        reap = self.fn('SweetAcceleratorUserClient::reap(uint64_t iova, uint64_t bytes)\n{', self.acc)
+        self.assertIn('bo->iova < iova + bytes && iova < bo->iova + bo->bytes', reap)
+        self.assertIn('!fBO[handle - 1].dead', self.fn('SweetAcceleratorUserClient::find(uint64_t handle)\n{', self.acc))
+        bomap = self.acc[self.acc.index('case NativeAdrenoMethodBoMap: {'):]
+        self.assertLess(bomap.index('reap(rq->iova, bo->bytes);'), bomap.index('a52q_v2_map('))
 
 
 if __name__ == '__main__':

@@ -36,6 +36,8 @@ static int a52q_xpc_ext_files_verified(vnode_t required);
 static int a52q_xpc_ext_client_allowed(void);
 static int a52q_xpc_ext_query(const uint8_t *hash, size_t bytes);
 static int a52q_verified_catalog_blob(struct cs_blob *blob);
+static int a52q_staged_app_index(const uint8_t *hash, size_t bytes);
+extern void a52q_devlog(const char *fmt, ...);
 
 /* Hash ordinary read-only vnode data, never a write or a trust-cache upload.
  * ubc_cs_blob_add invokes this policy before taking vnode_lock. */
@@ -463,7 +465,19 @@ int a52q_boot_cache_query(const uint8_t *hash, size_t bytes);
 int a52q_boot_cache_query(const uint8_t *hash, size_t bytes)
 {
     if (a52q_xpc_ext_hash_index(hash, bytes) >= 0) return a52q_xpc_ext_query(hash, bytes);
-    if (!a52q_boot_cache_client_allowed()) return 0;
+    if (!a52q_boot_cache_client_allowed()) {
+        if (!a52q_xpc_ext_client_allowed()) return 0;
+        /* V89r30: installd asks this for each ad-hoc signed app it installs. */
+        static unsigned lines;
+        int app = a52q_staged_app_index(hash, bytes);
+        if (__atomic_fetch_add(&lines, 1U, __ATOMIC_RELAXED) < 200) {
+            char name[32];
+            proc_selfname(name, sizeof(name));
+            a52q_devlog("A52Q apps: %s asks about code %02x%02x%02x%02x: %s\n", name, bytes > 3 ? hash[0] : 0,
+                bytes > 3 ? hash[1] : 0, bytes > 3 ? hash[2] : 0, bytes > 3 ? hash[3] : 0, app >= 0 ? "measured Apple app" : "unknown");
+        }
+        return app >= 0;
+    }
     if (a52q_boot_cache_hash_index(hash, bytes) < 0) {
         printf("A52Q local AMFI: unapproved boot-cache hash/length rejected\n");
         return 0;
@@ -476,11 +490,8 @@ int a52q_boot_cache_query(const uint8_t *hash, size_t bytes)
 /* Membership comes from the complete read-only master scan, not a pathname.
  * Core code-page verification remains active. Keep original signed metadata
  * without manufacturing an entitlement context or a debugging entitlement. */
-static int a52q_verified_catalog_blob(struct cs_blob *blob)
+static int a52q_catalog_blob_index(struct cs_blob *blob)
 {
-    extern vnode_t rootvnode;
-    if (!blob || !(blob->csb_flags & CS_VALID) ||
-        !a52q_readonly_root_vnode(blob->csb_vnode, rootvnode)) return -1;
     size_t lo = 0, hi = sizeof(a52q_root_code_pins) / sizeof(a52q_root_code_pins[0]);
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -500,6 +511,52 @@ static int a52q_verified_catalog_blob(struct cs_blob *blob)
         return (int)mid;
     }
     return -1;
+}
+static int a52q_verified_catalog_blob(struct cs_blob *blob)
+{
+    extern vnode_t rootvnode;
+    if (!blob || !(blob->csb_flags & CS_VALID) ||
+        !a52q_readonly_root_vnode(blob->csb_vnode, rootvnode)) return -1;
+    return a52q_catalog_blob_index(blob);
+}
+
+/* V89r30: catalog rows of the code in the 32 stock apps that 20H392 ships in
+ * /private/var/staged_system_apps and installd moves to /var/containers. Only
+ * these exact identities may also run from the writable data volume; every
+ * other row stays root-only. The pages are still hashed when they are used. */
+static const uint16_t a52q_staged_app_pins[] = {
+    4,12,23,44,57,76,83,84,105,108,129,138,147,174,178,181,204,207,
+    224,225,241,275,277,285,297,318,329,412,500,513,518,519,529,552,556,652,
+    699,713,720,721,723,729,748,774,809,820,823,872,906,934,940,957,969,1019,
+    1060,1063,1070,1084,1116,1118,1119,1191,1218,1219,1225,1256,1268,1285,1368,1379,1393,1415,
+    1420,1439,1444,1478,1484,1519,1521,1570,1581,1615,1618,1631,1636,1692,1695,1697,1748,1757,
+    1793,1803,1821,1855,1877,1886,1911,1929,1930,1955,1957,2029,2036,2043,2057,2061,2104,2108,
+    2112,2126,2137,2152,2153,2173,2182,2192,2244,2264,2279,2285,2309,2323,2352,2356,2361,2407,
+    2408,2452,2485,2491,2575,2585,2602,2605,2612,2624,2628,2638,2642,2645,2659,2661,2670,2689,
+    2695,2699,2711,2715,2729,2743,2767,2776,2782
+};
+static int a52q_staged_app_index(const uint8_t *hash, size_t bytes)
+{
+    if (!hash || bytes != CS_CDHASH_LEN) return -1;
+    for (unsigned i = 0; i < sizeof(a52q_staged_app_pins) / sizeof(a52q_staged_app_pins[0]); i++) {
+        if (!memcmp(hash, a52q_root_code_pins[a52q_staged_app_pins[i]].cdhash, CS_CDHASH_LEN)) return a52q_staged_app_pins[i];
+    }
+    return -1;
+}
+static int a52q_data_volume_vnode(vnode_t vp)
+{
+    extern int a52q_ufs_root_named(const char *name);
+    if (!vp || !a52q_ufs_root_named("a52ios0") || vnode_vtype(vp) != VREG) return 0;
+    mount_t mp = vnode_mount(vp);
+    if (!mp || (vfs_flags(mp) & MNT_ROOTFS)) return 0;
+    const struct vfsstatfs *st = vfs_statfs(mp);
+    return st && !strcmp(st->f_fstypename, "hfs") && !strcmp(st->f_mntfromname, "/dev/a52var0");
+}
+static int a52q_verified_app_blob(struct cs_blob *blob)
+{
+    if (!blob || !(blob->csb_flags & CS_VALID) || a52q_staged_app_index(blob->csb_cdhash, CS_CDHASH_LEN) < 0 ||
+        !a52q_data_volume_vnode(blob->csb_vnode)) return -1;
+    return a52q_catalog_blob_index(blob);
 }
 
 static kern_return_t a52q_without_monitor(void *ent, struct cs_blob *blob)
@@ -620,13 +677,17 @@ static kern_return_t a52q_without_monitor(void *ent, struct cs_blob *blob)
          * /System/Library/Extensions. Exact ad-hoc cdhashes of its executable and its
          * Turnip library; entitlement-free, read-only root only. Platform status so
          * backboardd's library validation accepts them; no entitlements are granted. */
-        static const uint8_t metal_pins[2][CS_CDHASH_LEN] = {
+        static const uint8_t metal_pins[3][CS_CDHASH_LEN] = {
             {0x5a,0x77,0x47,0xe7,0x76,0xf9,0x63,0x26,0xb4,0xc8,
              0x37,0x98,0x6f,0x4c,0x08,0xd1,0x61,0xa1,0x0b,0xe9},	/* HotMetal2 */
             {0xe1,0x75,0x90,0xbf,0x64,0x69,0xa8,0x21,0x7c,0xf2,
-             0x27,0xee,0x62,0x9f,0xce,0xb0,0x32,0x01,0x15,0x86}	/* libvulkan_freedreno.dylib */
+             0x27,0xee,0x62,0x9f,0xce,0xb0,0x32,0x01,0x15,0x86},	/* libvulkan_freedreno.dylib */
+            /* V89r30: the same HotMetal2 plus -[NBLibrary externFunctionNames]
+             * (tools/a52q_metal2_add_method.py); the unchanged one stays valid for the older root */
+            {0xce,0x86,0xca,0x59,0x96,0xd7,0x8c,0xfb,0xd1,0x6a,
+             0xb9,0xfd,0xe5,0xa3,0x8b,0xb1,0x13,0x2e,0x32,0x86}	/* HotMetal2 + externFunctionNames */
         };
-        for (unsigned i = 0; i < 2; i++) {
+        for (unsigned i = 0; i < 3; i++) {
             if ((blob->csb_flags & CS_VALID) && !blob->csb_entitlements &&
                 !blob->csb_entitlements_blob && !blob->csb_der_entitlements_blob &&
                 !memcmp(blob->csb_cdhash, metal_pins[i], CS_CDHASH_LEN) &&
@@ -634,7 +695,7 @@ static kern_return_t a52q_without_monitor(void *ent, struct cs_blob *blob)
                 blob->csb_flags |= CS_PLATFORM_BINARY | CS_SIGNED;
                 blob->csb_platform_binary = 1;
                 printf("A52Q exec policy: pinned SweetMetal2 %s admitted from the read-only root; no entitlements\n",
-                    i ? "libvulkan_freedreno" : "HotMetal2");
+                    i == 1 ? "libvulkan_freedreno" : i ? "HotMetal2 (r30)" : "HotMetal2");
                 return KERN_SUCCESS;
             }
         }
@@ -643,6 +704,13 @@ static kern_return_t a52q_without_monitor(void *ent, struct cs_blob *blob)
             blob->csb_flags |= CS_SIGNED | CS_PLATFORM_BINARY;
             blob->csb_platform_binary = 1;
             printf("A52Q boot policy: measured 20H392 root code catalog index %d admitted; signed slots checked, no entitlement context\n", root_code_index);
+            return KERN_SUCCESS;
+        }
+        int app_code_index = a52q_verified_app_blob(blob);
+        if (app_code_index >= 0) {
+            blob->csb_flags |= CS_SIGNED | CS_PLATFORM_BINARY;
+            blob->csb_platform_binary = 1;
+            a52q_devlog("A52Q apps: measured 20H392 app code %d admitted from the data volume\n", app_code_index);
             return KERN_SUCCESS;
         }
     }

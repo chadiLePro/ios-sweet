@@ -693,6 +693,9 @@ static std::string quartzCoreCallers();
  }
  return names;
 }
+// Core Image (mediaserverd: CMCapture's shader preload) asks every library for its unresolved externs. The runtime links whole
+// libraries and reports none. V89r29's trial 6: without this method mediaserverd died on it, 25 times.
+- (NSArray<NSString *> *)externFunctionNames {return @[];}
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name {
  const uint64_t functionBegan=nowUs();
  NmbFunction *handle=name?nmb_function_new(_handle,name.UTF8String):nullptr;gTimeFunction.add(functionBegan);

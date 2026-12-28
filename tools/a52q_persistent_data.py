@@ -12,6 +12,7 @@ import re
 import stat
 import zlib
 from a52q_gpt import from_capture
+from a52q_hfs_add import Volume
 from a52q_hfs_root import validate_volume_headers
 from a52q_persistent_root import ROOT_BYTES
 
@@ -91,11 +92,47 @@ A52Q_DEV_PREFS_V9 = {'preferences/SystemConfiguration/preferences.plist': {
 A52Q_DEV_PREFS_V10 = {'local/mtl2-clients': {
         'before_sha256': '13b060c92573632c4473aa95ce2939ffab2a268215443d9de092d214318d6996',
         'after_sha256': '032653cdd600f69ade4714de1c4457fc9cf6580e2bfcace0a6ec09aa19da72c2'}}
+# V89r30: LastSystemVersion removed again (the exact file from before V69), so DataMigrator runs once more
+# and installs the staged system apps; longer Metal client list (WebKit's GPU process and the stock apps).
+A52Q_DEV_PREFS_V11 = {
+    'mobile/Library/Preferences/com.apple.migration.plist': {
+        'before_sha256': '2c8b8563b740e9fdf44cd9d0ca7a18157f54513d583f19963cc3c7817b81d499',
+        'after_sha256': 'a01000cc62cf0eadd9858f0f349f1a9d04f93eb44778ed37ef9d8590237da8bb'},
+    'local/mtl2-clients': {
+        'before_sha256': '032653cdd600f69ade4714de1c4457fc9cf6580e2bfcace0a6ec09aa19da72c2',
+        'after_sha256': 'fc17a138d19cfdb9ab1bbb3e1e10efb90334b0da5949fe8bd600cc345d072545'}}
+# Folders a marker also adds to (tools/a52q_hfs_add.py), as they are afterwards. Planning recomputes these from the image.
+# staged_system_apps: the 32 apps of the root's /private/var; containers/Bundle: where installd puts them;
+# local/m2v-cache: plus the shaders backboardd and mediaserverd translated in trial 6.
+ADDED_TREES = {'a52q-dev-prefs-v11': {
+        'staged_system_apps': {
+            'folders': 5575, 'files': 3840, 'bytes': 510877688,
+            'manifest_sha256': '2cf65af4fc98bec1fcf998f7ee7f9b57af3efc19bc2655c88991d8d16aec95c9'},
+        'containers/Bundle': {
+            'folders': 1, 'files': 0, 'bytes': 0,
+            'manifest_sha256': '2b1f5153ff56fb5b5f5caf3a6b28b4e81c62de6275a84e442e8654d16ee4a18b'},
+        'local/m2v-cache': {
+            'folders': 508, 'files': 836, 'bytes': 8844291,
+            'manifest_sha256': '78d8570f262371f9100562240bcaa5b1eca013c7eaa6a577a840b36722b35316'},
+}}
+# Root images that are an older root with reviewed file changes: new SHA-256 -> the root the /var was made from.
+# V89r30: five 4 KiB blocks of SweetMetal2.bundle/HotMetal2 (tools/a52q_metal2_add_method.py), nothing else.
+ROOT_REVISIONS = {
+    'b758c19c5f460400d3c3f047f63a1945ac073763f6f559aac5073ff3cbd9de82':
+    '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
+}
+
+
+def var_root(root_sha256):
+    return ROOT_REVISIONS.get(root_sha256, root_sha256)
+
+
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
              'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4,
              'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6,
              'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8,
-             'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9, 'a52q-dev-prefs-v10': A52Q_DEV_PREFS_V10}
+             'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9, 'a52q-dev-prefs-v10': A52Q_DEV_PREFS_V10,
+             'a52q-dev-prefs-v11': A52Q_DEV_PREFS_V11}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
@@ -144,6 +181,8 @@ def validate_runtime_snapshot(snapshot, root_sha256):
     skip = snapshot.get('development_migration_skip') if isinstance(snapshot, dict) else None
     if skip is not None:
         keys.add('development_migration_skip')
+    if skip in ADDED_TREES:
+        keys.add('development_added_trees')
     # Explicit provenance gap: the trial that last wrote this /var was never
     # recorded. Both hashes must then be None (never invented or half-filled).
     # Image hash, fsck, geometry and root binding are checked as usual.
@@ -162,6 +201,8 @@ def validate_runtime_snapshot(snapshot, root_sha256):
         any(not digest_valid(snapshot[k]) for k in ('sha256',)+(() if unrecorded else sources)) or
         any(snapshot[k] is not True for k in ('root_preserved','original_boot_restored','other_file_data_preserved'))):
         raise ValueError('unverified or out-of-range runtime var snapshot')
+    if skip in ADDED_TREES and snapshot['development_added_trees'] != ADDED_TREES[skip]:
+        raise ValueError('unrecognized added folders')
     changes=snapshot['repair_changed_files']
     # Ordinary repair may affect this active log only. A persona migration
     # additionally needs the explicit marker and exact reviewed hash pair below.
@@ -228,6 +269,7 @@ def inspect_data(path, proof, root_sha256):
     if not stat.S_ISREG(info.st_mode) or info.st_size != DATA_BYTES:
         raise ValueError('data image must be a regular 4 GiB file')
     runtime=proof.get('runtime_snapshot')
+    root_sha256=var_root(root_sha256)
     if runtime is not None:
         validate_runtime_snapshot(runtime,root_sha256)
         if proof.get('rsync_checksum_comparison_passed') is True:
@@ -254,6 +296,13 @@ def inspect_data(path, proof, root_sha256):
     volume = validate_volume_headers(first[1024:1536], alt, DATA_BYTES)
     if volume['journaled']:
         raise ValueError('initial data image must be clean and non-journaled')
+    added = (runtime or {}).get('development_added_trees', {})
+    if added:
+        reader = Volume(path)
+        for top, expected in added.items():
+            if reader.manifest('/' + top) != expected:
+                raise ValueError('added folder differs from its record: ' + top)
+        reader.f.close()
     result=dict(bytes=DATA_BYTES, sha256=digest.hexdigest(), volume=volume,
                 header_crc32=zlib.crc32(first), source_root_sha256=root_sha256)
     if runtime is not None:result['runtime_snapshot']=runtime
@@ -289,7 +338,7 @@ def validate_config(config, root):
             config.get('offset_in_partition_bytes') != ROOT_BYTES or
             config.get('partition_index') != 31 or config.get('partition_name') != 'userdata' or
             config.get('root_sha256') != root.get('sha256') or
-            config.get('source_root_sha256') != root.get('sha256') or
+            config.get('source_root_sha256') != var_root(root.get('sha256')) or
             not digest_valid(config.get('sha256')) or not digest_valid(root.get('sha256')) or
             config.get('gpt_crc32') != root.get('gpt_crc32') or
             config.get('gpt_capture_sha256') != root.get('gpt_capture_sha256') or
@@ -304,7 +353,7 @@ def validate_config(config, root):
     if 'seed_directories' in config:
         validate_container_directories(config['seed_directories'])
     if 'runtime_snapshot' in config:
-        validate_runtime_snapshot(config['runtime_snapshot'],root['sha256'])
+        validate_runtime_snapshot(config['runtime_snapshot'],var_root(root['sha256']))
 
 
 def configuration(capture, root, data):

@@ -63,6 +63,8 @@ struct A52V2BO {
 	uint64_t bytes;
 	uint64_t iova;                  /* while mapped, else 0 */
 	bool imported;
+	bool dead;                      /* V89r30: freed by the client, kept until fence passes */
+	uint32_t fence;
 };
 
 class IOAcceleratorES : public IOService {
@@ -162,10 +164,12 @@ class SweetAcceleratorUserClient : public IOUserClient {
 	char fName[32];
 	bool fSystem;
 	bool fCapLogged;
+	uint32_t fDead;                 /* V89r30: slots with dead set */
 
 	A52V2BO *find(uint64_t handle);
 	IOReturn newSlot(IOMemoryDescriptor *md, uint64_t bytes, bool imported, uint64_t *handle);
 	void dropBO(A52V2BO *bo);
+	void reap(uint64_t iova, uint64_t bytes);
 	bool allowed(uint64_t len);
 	IOReturn call(uint32_t method, const void *in, uint32_t inSize, void *out, uint32_t *outSize);
 
@@ -207,7 +211,7 @@ SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UI
 	proc_selfname(fName, sizeof(fName));
 	fSystem = !strcmp(fName, "backboardd") || !strcmp(fName, "SpringBoard");
 	IOLog("A52 MTL: %s opens the GPU (window %#llx, %llu GB)\n", fName, fWinBase, fWinSize >> 30);
-	a52q_devlog("A52 MTL: %s opens the GPU\n", fName); /* V89r29: which clients got this far survives a reset */
+	a52q_devlog("A52 MTL: %s opens the GPU (window %u)\n", fName, (unsigned)(fWinBase >> 32)); /* V89r29: which clients got this far survives a reset */
 	a52q_km(100, 9, fWinBase);
 	return true;
 }
@@ -258,7 +262,8 @@ SweetAcceleratorUserClient::free(void)
 A52V2BO *
 SweetAcceleratorUserClient::find(uint64_t handle)
 {
-	return handle >= 1 && handle <= fBOCap && fBO[handle - 1].md != NULL ? &fBO[handle - 1] : NULL;
+	return handle >= 1 && handle <= fBOCap && fBO[handle - 1].md != NULL &&
+	    !fBO[handle - 1].dead ? &fBO[handle - 1] : NULL;
 }
 
 /* With fLock held: the first free slot (the table doubles when full) */
@@ -287,6 +292,8 @@ SweetAcceleratorUserClient::newSlot(IOMemoryDescriptor *md, uint64_t bytes, bool
 	fBO[i].bytes = bytes;
 	fBO[i].iova = 0;
 	fBO[i].imported = imported;
+	fBO[i].dead = false;
+	fBO[i].fence = 0;
 	*handle = i + 1;
 	return kIOReturnSuccess;
 }
@@ -306,7 +313,31 @@ SweetAcceleratorUserClient::dropBO(A52V2BO *bo)
 		fBytes -= bo->md->getLength();
 	}
 	bo->md->release();
+	if (bo->dead) {
+		fDead--;
+	}
 	bzero(bo, sizeof(*bo));
+}
+
+/* V89r30: a client may free a buffer whose last use is still queued. Unmapping it at
+ * once makes the GPU fault on it, or read pages that already belong to someone else,
+ * so it stays until the fence it was freed behind has passed. With fLock held: drop
+ * those that are done, and wait for any that overlap [iova, iova + bytes). */
+void
+SweetAcceleratorUserClient::reap(uint64_t iova, uint64_t bytes)
+{
+	bool lost = fDead != 0 && !a52q_v2_ready();
+
+	for (uint32_t i = 0; fDead != 0 && i < fBOCap; i++) {
+		A52V2BO *bo = &fBO[i];
+		if (bo->md == NULL || !bo->dead) {
+			continue;
+		}
+		bool wanted = bytes != 0 && bo->iova < iova + bytes && iova < bo->iova + bo->bytes;
+		if (lost || a52q_v2_wait(bo->fence, wanted ? 10000000000ull : 0) == 0 || wanted) {
+			dropBO(bo);
+		}
+	}
 }
 
 /* Wired memory: programs other than backboardd/SpringBoard hold at most
@@ -337,7 +368,8 @@ SweetAcceleratorUserClient::clientMemoryForType(UInt32 type, IOOptionBits *optio
 {
 	a52q_km(101, 0, type);
 	IOLockLock(fLock);
-	IOMemoryDescriptor *md = type >= 1 && type <= fBOCap && fBO[type - 1].md != NULL && !fBO[type - 1].imported ?
+	IOMemoryDescriptor *md = type >= 1 && type <= fBOCap && fBO[type - 1].md != NULL && !fBO[type - 1].imported &&
+	    !fBO[type - 1].dead ?
 	    fBO[type - 1].md : NULL;
 	if (md != NULL) {
 		md->retain();
@@ -437,6 +469,7 @@ SweetAcceleratorUserClient::call(uint32_t method, const void *in, uint32_t inSiz
 		__asm__ volatile ("dsb sy" ::: "memory");
 		a52q_km(method, 2, len);
 		IOLockLock(fLock);
+		reap(0, 0);
 		uint64_t h = 0;
 		IOReturn r = newSlot(md, rq->bytes, false, &h);
 		if (r == kIOReturnSuccess) {
@@ -500,6 +533,9 @@ SweetAcceleratorUserClient::call(uint32_t method, const void *in, uint32_t inSiz
 		} else if (rq->iova < fWinBase || rq->iova + bo->bytes > fWinBase + fWinSize || rq->iova + bo->bytes < rq->iova) {
 			r = kIOReturnBadArgument;
 		}
+		if (r == kIOReturnSuccess) {
+			reap(rq->iova, bo->bytes);
+		}
 		/* the pages in 4K steps (16K VM pages, any 4K-aligned import), mapped in pieces */
 		for (uint64_t off = 0; r == kIOReturnSuccess && off < bo->bytes;) {
 			uint32_t n = 0;
@@ -530,7 +566,12 @@ SweetAcceleratorUserClient::call(uint32_t method, const void *in, uint32_t inSiz
 		V2_IN(NativeAdrenoAbiBoFree);
 		IOLockLock(fLock);
 		A52V2BO *bo = find(rq->handle);
-		if (bo != NULL) {
+		reap(0, 0);
+		if (bo != NULL && bo->iova != 0 && fLastFence != 0 && a52q_v2_wait(fLastFence, 0) != 0) {
+			bo->dead = true;
+			bo->fence = fLastFence;
+			fDead++;
+		} else if (bo != NULL) {
 			dropBO(bo);
 		}
 		IOLockUnlock(fLock);

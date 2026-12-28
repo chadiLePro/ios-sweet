@@ -175,6 +175,8 @@ static int64_t a52m_next(bool in_pool, uint32_t off, bool alloc);
 static bool a52m_map_page(uint64_t iova, uint64_t pa, bool ro);
 static bool a52m_tlb(void);
 static void a52m_hang(uint32_t fence);
+static bool a52m_stalled(void);
+static bool a52g_recover(void);
 static bool a52g_phase10(void);
 /* Phase 10: the NativeAdreno core for A52Accelerator.cpp (SweetAccelerator). */
 bool a52q_v2_ready(void);
@@ -456,7 +458,9 @@ extern void a52q_km(unsigned method, unsigned step, uint64_t arg);
 #define GVA_V2_TEST                 0x100000000ull  /* self test, first client window */
 #define A52M_WINDOWS                16u        /* window i: (i + 1) * 4 GiB, 4 GiB long */
 #define A52M_TPOOL_MAX              0x100000u  /* 256 tables: an L2 per GiB, an L3 per 2 MiB in use */
-#define A52M_WAIT_CAP_NS            (5ull * NSEC_PER_SEC)
+#define A52M_WAIT_CAP_NS            (5ull * NSEC_PER_SEC)   /* no fence passed for this long: hung */
+#define A52M_WAIT_MAX_NS            (30ull * NSEC_PER_SEC)  /* longest wait while fences still pass */
+#define A52M_RECOVERIES             20u
 
 static struct {
 	vm_offset_t gcc, gpucc, smmu;
@@ -479,7 +483,7 @@ static struct {
 	const void *volatile shadow;
 	uint64_t bytes;
 	volatile int state;
-	uint32_t seq, checked;
+	uint32_t seq, checked, late;
 	uint64_t n, ns, max, clean_ns, wait_ns, last_log;
 } a52p;
 
@@ -495,6 +499,9 @@ static struct {
 	uint32_t seq;
 	volatile bool ready, hung;
 	uint32_t faults;
+	/* V89r30: progress of the client fences, recoveries, reported address faults */
+	uint32_t seen, recovered, bad_addresses;
+	uint64_t seen_at;
 } a52m;
 
 #define a52g_log(...) do { printf(__VA_ARGS__); a52q_devlog(__VA_ARGS__); } while (0)
@@ -1664,7 +1671,10 @@ a52g_smmu_gpu_bank(void)
 	a52g_wr(a52g.smmu, c + CB_TCR, (a52g.level >= 13 ? 25u : 32u) | (2u << 12) | (1u << 23)); /* NC walks, OSH, EPD1 */
 	a52g_wr(a52g.smmu, c + CB_MAIR0, 0x0000ff44u);
 	a52g_wr(a52g.smmu, c + CB_FSR, 0xffffffffu);
-	a52g_wr(a52g.smmu, c + CB_SCTLR, 1u | 2u | 4u | 0x20u | 0x40u);           /* M TRE AFE CFRE CFIE */
+	/* V89r30: HUPCF (Linux qcom_adreno_smmu_write_sctlr): after one faulting access
+	 * the following ones are still served. Without it a single bad address from one
+	 * client ends every later GPU access. */
+	a52g_wr(a52g.smmu, c + CB_SCTLR, 1u | 2u | 4u | 0x20u | 0x40u | 0x100u);  /* M TRE AFE CFRE CFIE HUPCF */
 	a52g_wr(a52g.smmu, c + CB_TLBIALL, 0);
 	a52g_wr(a52g.smmu, c + CB_TLBSYNC, 0);
 	bool synced = a52g_wait(a52g.smmu, c + CB_TLBSTATUS, 1u, 0, 10000);
@@ -1746,6 +1756,27 @@ a52g_ring(const uint32_t *dw, uint32_t n, const char *what)
 	return ok;
 }
 
+/* kgsl A618 hw init, also repeated by a52g_recover. */
+static const uint32_t hw_init[][2] = {
+	/* a6xx_enable_64bit: CP VSC GRAS RB PC HLSQ VFD VPC UCHE SP TPL1 SECVID_TSB */
+	{ 0x0842u, 1u }, { 0x0c01u, 1u }, { 0x8601u, 1u }, { 0x8e05u, 1u }, { 0x9e01u, 1u }, { 0xbe05u, 1u },
+	{ 0xa601u, 1u }, { 0x9601u, 1u }, { 0x0e00u, 1u }, { 0xae01u, 1u }, { 0xb601u, 1u }, { 0xf810u, 1u },
+	{ 0x0010u, 3u },                                         /* a615_gbif: RBBM_VBIF_CLIENT_QOS_CNTL */
+	{ 0x050bu, 0xffffffffu },                                /* RBBM_PERFCTR_GPU_BUSY_MASKED */
+	/* UCHE write range max, trap base, write-through base */
+	{ 0x0e05u, 0xffffffc0u }, { 0x0e06u, 0x1ffffu }, { 0x0e09u, 0xfffff000u }, { 0x0e0au, 0x1ffffu },
+	{ 0x0e07u, 0xfffff000u }, { 0x0e08u, 0x1ffffu },
+	{ 0x0e0bu, 0x100000u }, { 0x0e0cu, 0 }, { 0x0e0du, 0x17ffffu }, { 0x0e0eu, 0 },  /* UCHE GMEM: 512 KiB */
+	{ 0x0e18u, 0x804u }, { 0x0e17u, 4u },                    /* UCHE_FILTER_CNTL, CACHE_WAYS */
+	{ 0x08c2u, 0x010000c0u }, { 0x08c1u, 0x8040362cu }, { 0x08c3u, 128u },  /* ROQ (A618), CP_MEM_POOL_SIZE */
+	{ 0x9e00u, 0x300u << 11 },                               /* PC_DBG_ECO_CNTL prim fifo (A618) */
+	{ 0x098du, 1u }, { 0x0500u, 1u },                        /* CP_AHB_CNTL, RBBM_PERFCTR_CNTL */
+	/* atoll: highest-bank-bit 14, min-access-length 32, ubwc-mode 2 -> bit 1, mal 0, mode 0 */
+	{ 0x8e08u, 1u << 1 }, { 0xb604u, 1u << 1 }, { 0xae02u, 1u << 1 }, { 0x0e01u, 1u << 21 },
+	{ 0x001fu, (1u << 30) | 0xcfffffu },                     /* RBBM_INTERFACE_HANG_INT_CNTL */
+	{ 0x0e19u, 1u },                                         /* UCHE_CLIENT_PF */
+};
+
 /* Phase 6 (level 9): after the zap (kgsl loads it before CP start too), still
  * under OOB_GPU with GX on. Step 14: GPU SMMU bank, SQE copy, kgsl A618 hw
  * init and ring registers (CP halted). Step 15: SQE start and CP_ME_INIT
@@ -1755,25 +1786,6 @@ a52g_ring(const uint32_t *dw, uint32_t n, const char *what)
 static bool
 a52g_phase6(void)
 {
-	static const uint32_t hw_init[][2] = {
-		/* a6xx_enable_64bit: CP VSC GRAS RB PC HLSQ VFD VPC UCHE SP TPL1 SECVID_TSB */
-		{ 0x0842u, 1u }, { 0x0c01u, 1u }, { 0x8601u, 1u }, { 0x8e05u, 1u }, { 0x9e01u, 1u }, { 0xbe05u, 1u },
-		{ 0xa601u, 1u }, { 0x9601u, 1u }, { 0x0e00u, 1u }, { 0xae01u, 1u }, { 0xb601u, 1u }, { 0xf810u, 1u },
-		{ 0x0010u, 3u },                                         /* a615_gbif: RBBM_VBIF_CLIENT_QOS_CNTL */
-		{ 0x050bu, 0xffffffffu },                                /* RBBM_PERFCTR_GPU_BUSY_MASKED */
-		/* UCHE write range max, trap base, write-through base */
-		{ 0x0e05u, 0xffffffc0u }, { 0x0e06u, 0x1ffffu }, { 0x0e09u, 0xfffff000u }, { 0x0e0au, 0x1ffffu },
-		{ 0x0e07u, 0xfffff000u }, { 0x0e08u, 0x1ffffu },
-		{ 0x0e0bu, 0x100000u }, { 0x0e0cu, 0 }, { 0x0e0du, 0x17ffffu }, { 0x0e0eu, 0 },  /* UCHE GMEM: 512 KiB */
-		{ 0x0e18u, 0x804u }, { 0x0e17u, 4u },                    /* UCHE_FILTER_CNTL, CACHE_WAYS */
-		{ 0x08c2u, 0x010000c0u }, { 0x08c1u, 0x8040362cu }, { 0x08c3u, 128u },  /* ROQ (A618), CP_MEM_POOL_SIZE */
-		{ 0x9e00u, 0x300u << 11 },                               /* PC_DBG_ECO_CNTL prim fifo (A618) */
-		{ 0x098du, 1u }, { 0x0500u, 1u },                        /* CP_AHB_CNTL, RBBM_PERFCTR_CNTL */
-		/* atoll: highest-bank-bit 14, min-access-length 32, ubwc-mode 2 -> bit 1, mal 0, mode 0 */
-		{ 0x8e08u, 1u << 1 }, { 0xb604u, 1u << 1 }, { 0xae02u, 1u << 1 }, { 0x0e01u, 1u << 21 },
-		{ 0x001fu, (1u << 30) | 0xcfffffu },                     /* RBBM_INTERFACE_HANG_INT_CNTL */
-		{ 0x0e19u, 1u },                                         /* UCHE_CLIENT_PF */
-	};
 	const uint8_t *sqe;
 	unsigned slen;
 	a52g_log("A52GPU: step 14 next: GPU SMMU bank (SID 0), SQE copy, kgsl A618 hw init, ring registers (CP halted)\n");
@@ -2226,6 +2238,21 @@ a52g_present_off(const char *why, uint32_t a, uint32_t b)
 	return -1;
 }
 
+/* V89r30: a client used an address that is not mapped. Report it (at most 24 per
+ * boot), clear the sticky status and carry on: HUPCF keeps the GPU running. */
+static void
+a52m_bad_address(uint32_t fsr)
+{
+	uint32_t c = SMMU_CB((uint32_t)a52g.gcb);
+	if (a52m.bad_addresses++ < 24u) {
+		a52g_log("A52GPU: bad address %u: fsr %#x far %#x%08x fsynr0 %#x (client window %u) done %u issued %u; continuing\n",
+		    a52m.bad_addresses, fsr, a52g_rd(a52g.smmu, c + CB_FAR + 4u), a52g_rd(a52g.smmu, c + CB_FAR),
+		    a52g_rd(a52g.smmu, c + CB_FSYNR0), a52g_rd(a52g.smmu, c + CB_FAR + 4u),
+		    a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS), a52m.seq);
+	}
+	a52g_wr(a52g.smmu, c + CB_FSR, 0xffffffffu);
+}
+
 /* Called by AppleCLCD::push() with the shadow lock held. 1: the GPU copied the
  * whole shadow into the panel; 0: not presenting; -1: just switched off (the
  * caller then repushes everything with the CPU). */
@@ -2238,6 +2265,13 @@ a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 	}
 	if (shadow != a52p.shadow || bytes != a52p.bytes) {
 		return a52g_present_off("shadow changed", (uint32_t)bytes, (uint32_t)a52p.bytes);
+	}
+	/* V89r30: a late copy is still queued: do not add another one behind it */
+	if (a52p.late && a52m.ready && !a52m.hung && a52g_pr(POOL_SCRATCH + SCRATCH_PRESENT_TS) != a52p.seq) {
+		if (a52m_stalled()) {
+			a52m_hang(a52m.seq);
+		}
+		return -1;
 	}
 	uint64_t t0 = mach_absolute_time(), t1, t2, ns;
 	flush_dcache64((addr64_t)(uintptr_t)shadow, (unsigned)bytes, FALSE);
@@ -2262,9 +2296,21 @@ a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 	t2 = mach_absolute_time();
 	uint32_t ts = a52g_pr(POOL_SCRATCH + SCRATCH_PRESENT_TS);
 	uint32_t fsr = a52g_rd(a52g.smmu, SMMU_CB((uint32_t)a52g.gcb) + CB_FSR) & 0xc00001feu;
+	if (fsr && a52m.ready) {
+		a52m_bad_address(fsr);
+		fsr = 0;
+	}
+	if (ts != seq && a52m.ready && !a52m.hung) {
+		/* long client work ahead of the copy: the CPU pushes until it is through */
+		if (a52p.late++ == 0) {
+			a52g_log("A52GPU: present frame late (%#x, want %#x); CPU push for now\n", ts, seq);
+		}
+		return -1;
+	}
 	if (ts != seq || fsr) {
 		return a52g_present_off(ts != seq ? "fence timeout" : "gpu smmu fault", ts, fsr);
 	}
+	a52p.late = 0;
 	uint64_t cns = 0, wns = 0;
 	absolutetime_to_nanoseconds(t2 - t0, &ns);
 	absolutetime_to_nanoseconds(t1 - t0, &cns);
@@ -2395,7 +2441,13 @@ a52m_tlb(void)
 bool
 a52q_v2_ready(void)
 {
-	return a52m.ready && !a52m.hung;
+	if (!a52m.ready) {
+		return false;
+	}
+	lck_mtx_lock(a52m.lock);        /* waits for a recovery that is under way */
+	bool ok = !a52m.hung;
+	lck_mtx_unlock(a52m.lock);
+	return ok;
 }
 
 static int
@@ -2522,7 +2574,12 @@ a52k_a52q_v2_submit(const uint64_t *iova, const uint32_t *dwords, uint32_t n, bo
 	q[k++] = GVA_GPU + POOL_SCRATCH + SCRATCH_V2_TS;
 	q[k++] = 0;
 	q[k++] = seq;
+	uint32_t done = a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS);
 	if (a52g_ring_put(q, k)) {
+		if (done == a52m.seq) {         /* was idle: the 5 s start now */
+			a52m.seen = done;
+			a52m.seen_at = mach_absolute_time();
+		}
 		a52m.seq = seq;
 	} else {
 		seq = 0;
@@ -2541,38 +2598,143 @@ a52q_v2_submit(const uint64_t *iova, const uint32_t *dwords, uint32_t n, bool *b
 	return r;
 }
 
-/* A fence that has not passed after a long wait: log the CP and SMMU state
- * once, then refuse further work (clients see the device lost; present turns
- * itself off and the CPU push takes over). */
+/* Work is queued and no client fence has passed for 5 s. */
+static bool
+a52m_stalled(void)
+{
+	uint64_t now = mach_absolute_time(), ns = 0;
+	lck_mtx_lock(a52m.lock);
+	uint32_t done = a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS);
+	if (done != a52m.seen || done == a52m.seq) {
+		a52m.seen = done;
+		a52m.seen_at = now;
+	}
+	absolutetime_to_nanoseconds(now - a52m.seen_at, &ns);
+	bool stalled = a52m.ready && !a52m.hung && now > a52m.seen_at && ns >= A52M_WAIT_CAP_NS;
+	lck_mtx_unlock(a52m.lock);
+	return stalled;
+}
+
+/* V89r30: restart the GPU core while the GMU keeps it powered (OOB_GPU has been
+ * held since phase 3): halt the bus (Linux a6xx_bus_clear_pending_transactions),
+ * reset (a6xx_gpu_sw_reset, 100 us), then the phase 6 register values, ring, SQE
+ * start, ME_INIT and leaving secure mode. The page tables and client buffers are
+ * not touched. Gate: both packets consumed, secure mode off, a fence written by
+ * the GPU. With a52m.lock held. */
+static bool
+a52g_recover(void)
+{
+	if (!a52g_gx_state("recover")) {
+		return false;
+	}
+	a52g_gpu_wr(A6XX_CP_SQE_CNTL, 0);
+	a52g_gpu_wr(A6XX_GBIF_HALT, 1u);
+	bool client = a52g_wait(a52g.gpu, A6XX_GBIF_HALT_ACK * 4u, 1u, 1u, 10000);
+	a52g_gpu_wr(A6XX_GBIF_HALT, 2u);
+	bool arb = a52g_wait(a52g.gpu, A6XX_GBIF_HALT_ACK * 4u, 2u, 2u, 10000);
+	a52g_gpu_wr(A6XX_GBIF_HALT, 0);
+	a52g_gpu_wr(A6XX_RBBM_SW_RESET_CMD, 1u);
+	(void)a52g_rd(a52g.gpu, A6XX_RBBM_SW_RESET_CMD * 4u);
+	delay(200);
+	a52g_gpu_wr(A6XX_RBBM_SW_RESET_CMD, 0);
+	(void)a52g_rd(a52g.gpu, A6XX_RBBM_SW_RESET_CMD * 4u);
+	delay(100);
+	a52g_gpu_wr(A6XX_RBBM_GBIF_HALT, 0);
+	a52g_wr(a52g.smmu, SMMU_CB((uint32_t)a52g.gcb) + CB_FSR, 0xffffffffu);
+	bool tlb = a52m_tlb();
+	for (unsigned i = 0; i < sizeof(hw_init) / sizeof(hw_init[0]); ++i) {
+		a52g_gpu_wr(hw_init[i][0], hw_init[i][1]);
+	}
+	for (unsigned i = 0; i < 4u * A52G_RING_DW; i += 4u) {
+		a52g_pw(POOL_RING + i, 0);
+	}
+	__asm__ volatile ("dsb sy" ::: "memory");
+	a52g.wptr = 0;
+	a52g_gpu_wr(A6XX_CP_RB_RPTR_ADDR_LO, GVA_GPU + POOL_SCRATCH);
+	a52g_gpu_wr(A6XX_CP_RB_RPTR_ADDR_HI, 0);
+	a52g_gpu_wr(A6XX_CP_RB_CNTL, A52G_RB_CNTL);
+	a52g_gpu_wr(A6XX_CP_RB_BASE, GVA_GPU + POOL_RING);
+	a52g_gpu_wr(A6XX_CP_RB_BASE_HI, 0);
+	a52g_gpu_wr(A6XX_CP_RB_WPTR, 0);
+	a52g_gpu_wr(A6XX_CP_SQE_INSTR_BASE_LO, GVA_GPU + POOL_SQE);
+	a52g_gpu_wr(A6XX_CP_SQE_INSTR_BASE_HI, 0);
+	a52g_log("A52GPU: recover: bus halt %d/%d, tlb %d, rptr %#x, trust %#x; SQE start next\n", client, arb, tlb,
+	    a52g_rd(a52g.gpu, A6XX_CP_RB_RPTR * 4u), a52g_rd(a52g.gpu, A6XX_RBBM_SECVID_TRUST_CNTL * 4u));
+	a52g_gpu_wr(A6XX_CP_SQE_CNTL, 1u);
+	const uint32_t me_init[] = { a52g_pkt7(A52G_CP_ME_INIT, 8u), 0x2fu, 3u, 0x20000000u, 0, 0, 0, 0, 0 };
+	const uint32_t secure[] = { a52g_pkt7(A52G_CP_SET_SECURE_MODE, 1u), 0 };
+	if (!a52g_ring(me_init, 9u, "recover me_init") || !a52g_ring(secure, 2u, "recover secure off") ||
+	    a52g_rd(a52g.gpu, A6XX_RBBM_SECVID_TRUST_CNTL * 4u) != 0) {
+		return false;
+	}
+	uint32_t seq = a52m.seq + 1u ? a52m.seq + 1u : 1u;
+	const uint32_t fence[] = { a52g_pkt7(A52G_CP_EVENT_WRITE, 4u), A52G_CACHE_FLUSH_TS,
+		GVA_GPU + POOL_SCRATCH + SCRATCH_V2_TS, 0, seq };
+	if (!a52g_ring(fence, 5u, "recover fence") || !a52g_scratch_poll(SCRATCH_V2_TS, seq, "recover fence")) {
+		return false;
+	}
+	a52m.seq = a52m.seen = seq;             /* every earlier fence counts as passed: that work is dropped */
+	a52m.seen_at = mach_absolute_time();
+	a52g_pw(POOL_SCRATCH + SCRATCH_PRESENT_TS, a52p.seq);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	return true;
+}
+
+/* No fence has passed for 5 s: log the CP and SMMU state, then restart the GPU
+ * core. The queued work is dropped (a wrong frame) and the clients carry on. If
+ * that fails, or after A52M_RECOVERIES times, refuse further work: clients see
+ * the device lost, present turns itself off and the CPU push takes over. */
 static void
 a52m_hang(uint32_t fence)
 {
-	if (a52m.hung) {
+	extern void proc_selfname(char *buf, int size);
+	char name[32] = "";
+	if (!a52m_stalled()) {
+		return;                         /* another waiter already dealt with it */
+	}
+	proc_selfname(name, sizeof(name));
+	lck_mtx_lock(a52m.lock);
+	if (a52m.hung || a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS) != a52m.seen || a52m.seen == a52m.seq) {
+		lck_mtx_unlock(a52m.lock);
 		return;
 	}
 	a52m.hung = true;
-	++a52m.faults;
-	a52g_log("A52GPU: v2 fence %u not reached (done %u, issued %u): rptr %#x wptr %#x rbbm_status %#x hw_fault %#x "
-	    "protect_status %#x cp_status_1 %#x; GPU work refused from now\n", fence,
-	    a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS), a52m.seq, a52g_rd(a52g.gpu, A6XX_CP_RB_RPTR * 4u), a52g.wptr,
+	a52g_log("A52GPU: v2 fence %u not reached (done %u, issued %u, seen by %s): rptr %#x wptr %#x rbbm_status %#x hw_fault %#x "
+	    "protect_status %#x cp_status_1 %#x\n", fence,
+	    a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS), a52m.seq, name, a52g_rd(a52g.gpu, A6XX_CP_RB_RPTR * 4u), a52g.wptr,
 	    a52g_rd(a52g.gpu, A6XX_RBBM_STATUS * 4u), a52g_rd(a52g.gpu, A6XX_CP_HW_FAULT * 4u),
 	    a52g_rd(a52g.gpu, A6XX_CP_PROTECT_STATUS * 4u), a52g_rd(a52g.gpu, A6XX_CP_STATUS_1 * 4u));
 	a52g_gpu_fault_log("v2-hang");
+	bool back = a52m.recovered < A52M_RECOVERIES && a52g_recover();
+	if (back) {
+		++a52m.recovered;
+		a52m.hung = false;
+	} else {
+		++a52m.faults;
+	}
+	a52g_log("A52GPU: recovery %s (%u so far)\n", back ? "WORKED: the GPU runs again" : "FAILED: GPU work refused from now",
+	    a52m.recovered);
+	lck_mtx_unlock(a52m.lock);
 }
 
-/* 0 once the fence has passed, else ETIMEDOUT. timeout 0 looks once; longer
- * waits are capped at 5 s, and a capped wait that fails is a hang. */
+/* 0 once the fence has passed, else ETIMEDOUT. timeout 0 looks once. Waits last at
+ * most 30 s, and only while fences keep passing: 5 s without one is a hang. */
 int
 a52q_v2_wait(uint32_t fence, uint64_t timeout_ns)
 {
 	uint64_t start = mach_absolute_time(), ns = 0;
-	uint64_t limit = timeout_ns > A52M_WAIT_CAP_NS ? A52M_WAIT_CAP_NS : timeout_ns;
+	uint64_t limit = timeout_ns > A52M_WAIT_MAX_NS ? A52M_WAIT_MAX_NS : timeout_ns;
 	for (unsigned i = 0;; ++i) {
 		if ((int32_t)(a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS) - fence) >= 0) {
 			return 0;
 		}
 		absolutetime_to_nanoseconds(mach_absolute_time() - start, &ns);
-		if (ns >= limit || a52m.hung) {
+		bool last = ns >= limit || a52m.hung;
+		if (timeout_ns != 0 && (last || (i & 255u) == 255u) && a52m_stalled()) {
+			a52m_hang(fence);
+			continue;
+		}
+		if (last) {
 			break;
 		}
 		if (i < 200u) {
@@ -2580,9 +2742,6 @@ a52q_v2_wait(uint32_t fence, uint64_t timeout_ns)
 		} else {
 			a52g_sleep(1);
 		}
-	}
-	if (limit == A52M_WAIT_CAP_NS) {
-		a52m_hang(fence);
 	}
 	return ETIMEDOUT;
 }
