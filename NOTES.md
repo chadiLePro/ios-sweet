@@ -382,9 +382,15 @@ Observed:
   esr 0, idle controller. Console sha256 71d48043...
 - OBSERVED, UFS NOP (image dbd94940...): stage 0xa4, OCS 0, response 0x20000000,
   doorbell 0, base restored. Console sha256 568cf23e...
-- BUILT, NOT RUN: UFS one-block RECOVERY read, image 51e951fe... In QEMU it only
-  reaches the expected hardware refusal 0xd0.
-- BOOT still holds the NOP image (restore was stopped by the user); the original
+- OBSERVED, UFS one-block read (image 51e951fe...): stage 0xb3, last LBA 31077375,
+  block 4096, CRC32 1080028829, all equal to the TWRP baseline. Console 358ea210...
+- fsck_hfs 540.1 -n -f on the phone captures: root and /var both exit 0, no repair.
+- Root 6a6adb23...: 44/44 dyld cache files match the pinned SHA-256 (they are hard
+  links), launchd/dyld/SpringBoard match recorded SHA-256. inspect_master accepts
+  the new report (session backup folder, ios-root-2026-12-28.verified.json).
+- OPEN: the /var runtime_snapshot needs source_boot/source_kernel SHA-256 of the last
+  iOS trial. NOTES stop recording trial hashes at V89; not found, not invented.
+- BOOT still holds the read-test image 51e951fe...; the original
   is d6bf0307... in the session backup and must go back after the trials.
 - New opt-in packager flag --development-ui-recorded-profile: uses
   devices/a52q-ui-profile.json without a new display proof, records
@@ -395,8 +401,8 @@ Observed:
   persona_capability, ui_guard_runtime).
 - CI: #240 (48829988721) and #241 (48829994142) re-run again, both queued for a
   macOS runner at 11:23Z. No kernel artifact yet.
-- NEXT: one-block read on the phone, kernel artifact, fresh root and /var
-  validation reports (need an HFS+ fsck tool), then the Metal image.
+- NEXT: decide the /var provenance gap, kernel artifact, kernel-bound root and /var
+  plans, then the Metal image.
 
 ## Apps: root cause (CONFIRMED from catalogs)
 - The root image has the 32 removable stock apps in os/private/var/staged_system_apps (Calendar, Mail,
