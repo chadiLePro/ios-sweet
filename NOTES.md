@@ -1,4 +1,7 @@
-# ACTIVE HANDOFF: V89r34 BUILT FOR TRIAL 12, NOT WRITTEN YET
+# ACTIVE HANDOFF: V89r34 WRITTEN FOR TRIAL 12, NOT BOOTED YET (2026-12-28)
+
+Phone: TWRP. Written with the user's yes, all three read back in full: /var ce989325, root 35e3d656, BOOT 11c674f8.
+Start with TWRP Reboot > System. One boot only; /var must be reset before another.
 
 Trial 11 (V89r33, 2026-12-28), observed:
 - GMU acknowledged level 7 (750 MHz) at 38.8 degC and it stayed there; GPU sensors 37.9 to 46.9 degC over six
@@ -27,7 +30,7 @@ Boot-args and /var (ce989325, marker v14) are V89r33's.
 - BOOT images/a52q-ios-metal12-UNTESTED.img 11c674f8360b8c7cccc8bb3ccf69c5dd911030ada21c796c5d7d32cf46ec77fd
 - Tests: 66 kernel tests pass; full suite 259 tests, 43 modules pass, the same 3 modules fail as before.
 - Rollback: V89r33 BOOT 6cc54632 + root 47351d30 + /var ce989325. /var after trial 11: 51fbbee1 (on the PC).
-Next: write after the user's yes, trial 12, then compare "measured clock", "A52FRAME", "limits at", mediaserverd
+Next: trial 12, then compare "measured clock", "A52FRAME", "limits at", mediaserverd
 crashes and surface refusals with the numbers above.
 
 # OLDER: V89r33 AS WRITTEN FOR TRIAL 11 (2026-12-28)
