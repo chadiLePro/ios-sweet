@@ -451,6 +451,91 @@ int a52q_ui_set_fast(int on)
     __atomic_store_n(&a52ui_fast,1,__ATOMIC_RELEASE);
     return 1;
 }
+/* V89r35 display timing. DSI_STATUS bit 2: the MDP is sending a picture to the panel. */
+int a52q_ui_link_busy(void);
+int a52q_ui_link_busy(void)
+{
+    return a52ui_regs[6] && (*a52ui_regs[6]&4u)!=0;
+}
+/* Next timer tick at a fixed time instead of 16.7 ms after the work ended; ticks that
+ * already passed are skipped. shift moves the ticks later (panel link was busy). */
+#define A52UI_TICK_NS 16666667ull
+static uint64_t a52ui_tick(uint64_t *due,uint64_t now,uint64_t shift)
+{
+    uint64_t next=*due+A52UI_TICK_NS+shift;
+    if (!*due || next>now+2u*A52UI_TICK_NS) next=now+A52UI_TICK_NS;
+    while (next<now+1000000u) next+=A52UI_TICK_NS;
+    *due=next;
+    return next-now;
+}
+extern unsigned a52q_gpu_disp(unsigned);
+extern uint64_t a52q_gpu_phase_ns(void);
+uint32_t a52q_ui_next_tick_us(uint32_t);
+uint32_t a52q_ui_next_tick_us(uint32_t fixed_us)
+{
+    static uint64_t due;                            /* only the display timer calls this */
+    uint64_t now=0;
+    if (!a52q_gpu_disp(2u)) return fixed_us;
+    absolutetime_to_nanoseconds(mach_absolute_time(),&now);
+    return (uint32_t)(a52ui_tick(&due,now,a52q_gpu_phase_ns())/1000u);
+}
+/* The bootloader left INTF_1 auto-refresh at every second panel tick (AUTOREFRESH_CONFIG
+ * 0x80000002; Linux dpu_hw_intf.c: BIT31 | frame count). Count the pictures sent and how
+ * long each takes. */
+struct a52ui_scan { unsigned n,busy,sent; uint64_t us; };
+static void a52ui_scan_link(struct a52ui_scan *s)
+{
+    uint64_t start=mach_absolute_time(),ns=0;
+    int was=1;
+    *s=(struct a52ui_scan){0};
+    while (ns<400000000ull) {
+        int busy=a52q_ui_link_busy();
+        s->n++;s->busy+=(unsigned)busy;s->sent+=busy && !was;was=busy;
+        delay(50);
+        absolutetime_to_nanoseconds(mach_absolute_time()-start,&ns);
+    }
+    s->us=ns/1000u;
+}
+/* 20..60 pictures a second now, and one fits in half the time with 1.5 ms to spare. */
+static int a52ui_scan_fits(const struct a52ui_scan *s)
+{
+    if (!s->n || s->sent<8u || s->sent>24u) return 0;
+    uint64_t each=s->us*s->busy/s->n/s->sent,half=s->us/s->sent/2u;
+    return each>=500u && each+1500u<=half;
+}
+static int a52ui_scan_faster(const struct a52ui_scan *a,const struct a52ui_scan *b)
+{
+    return (uint64_t)b->sent*a->us*10u>=(uint64_t)a->sent*b->us*17u;
+}
+void a52q_ui_refresh_tune(void);
+void a52q_ui_refresh_tune(void)
+{
+    extern void a52q_devlog(const char *,...);
+    static const char fmt[]="A52DISP: %s: auto-refresh %#x sent %u in %llu us, link busy %u/%u, fifo %#x intr %#x\n";
+    volatile uint32_t *cfg=a52ui_intf_tear[A52P_AUTO];
+    struct a52ui_scan a,b;
+    if (!cfg || !a52ui_regs[6]) { a52q_devlog("A52DISP: registers not mapped\n"); return; }
+    a52ui_scan_link(&a);
+    uint32_t was=*cfg,errors=a52ui_diag_read(A52D_FIFO)&A52Q_UI_DSI_FIFO_ERRORS;
+    a52q_devlog(fmt,"before",was,a.sent,a.us,a.busy,a.n,a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_INTR));
+    if (!a52q_gpu_disp(8u)) return;
+    if (was!=(A52Q_UI_PP_AUTOREFRESH_EN|2u) || !a52ui_scan_fits(&a)) {
+        a52q_devlog("A52DISP: every panel tick not tried: %s\n",was!=(A52Q_UI_PP_AUTOREFRESH_EN|2u) ? "other setting" : "does not fit");
+        return;
+    }
+    *cfg=A52Q_UI_PP_AUTOREFRESH_EN|1u;
+    __asm__ volatile("dsb sy" ::: "memory");
+    delay(50000);
+    a52ui_scan_link(&b);
+    uint32_t now_errors=a52ui_diag_read(A52D_FIFO)&A52Q_UI_DSI_FIFO_ERRORS;
+    a52q_devlog(fmt,"every tick",*cfg,b.sent,b.us,b.busy,b.n,a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_INTR));
+    if (a52ui_scan_faster(&a,&b) && !(now_errors&~errors)) { a52q_devlog("A52DISP: every panel tick WORKS, kept\n"); return; }
+    *cfg=was;
+    __asm__ volatile("dsb sy" ::: "memory");
+    delay(50000);
+    a52ui_scan_link(&b);
+    a52q_devlog(fmt,"put back",*cfg,b.sent,b.us,b.busy,b.n,a52ui_diag_read(A52D_FIFO),a52ui_diag_read(A52D_INTR));
+}
 void a52q_ui_perf_compose(uint64_t t0)
 {
     uint64_t ns=a52perf_ns(t0);

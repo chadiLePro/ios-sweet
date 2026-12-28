@@ -488,6 +488,8 @@ static struct {
 	volatile int state;
 	uint32_t seq, checked, late;
 	uint64_t n, ns, max, clean_ns, wait_ns, last_log;
+	uint64_t sync_ns, in_time, not_in_time, phase_ns;              /* V89r35 */
+	uint64_t settle_n, settle_pending, settle_ns, settle_max, settle_late;
 } a52p;
 
 /* Phase 10 state. lock: the ring (present and clients) and the tables.
@@ -2269,6 +2271,82 @@ a52m_bad_address(uint32_t fsr)
 	a52g_wr(a52g.smmu, c + CB_FSR, 0xffffffffu);
 }
 
+/* V89r35 boot-arg a52qdisp, one bit per change: 1 wait for the GPU before the CPU copies
+ * a finished frame, 2 fixed 60 Hz ticks, 4 start the panel copy while the panel link is
+ * idle, 8 refresh the panel at every tick (a52q_ui_refresh_tune). */
+unsigned a52q_gpu_disp(unsigned bit);
+unsigned
+a52q_gpu_disp(unsigned bit)
+{
+	static unsigned bits, known;
+	if (!known) {
+		unsigned v = 0;
+		(void)PE_parse_boot_argn("a52qdisp", &v, sizeof(v));
+		bits = v;
+		__atomic_store_n(&known, 1u, __ATOMIC_RELEASE);
+	}
+	return bits & bit;
+}
+
+extern int a52q_ui_link_busy(void);
+extern int a52q_v2_wait(uint32_t fence, uint64_t timeout_ns);
+
+/* backboardd hands over a frame once its GPU work is queued, not finished; Apple's
+ * display hardware waits for it. Without the shadow lock held. */
+void a52q_gpu_settle(void);
+void
+a52q_gpu_settle(void)
+{
+	if (!a52q_gpu_disp(1u) || !a52m.ready || a52m.hung) {
+		return;
+	}
+	uint32_t fence = __atomic_load_n(&a52m.seq, __ATOMIC_ACQUIRE);
+	uint64_t t0 = mach_absolute_time(), ns = 0;
+	bool pending = (int32_t)(a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS) - fence) < 0;
+	int late = pending ? a52q_v2_wait(fence, 100000000ull) : 0;
+	absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+	(void)__atomic_fetch_add(&a52p.settle_n, 1, __ATOMIC_RELAXED);
+	(void)__atomic_fetch_add(&a52p.settle_pending, pending, __ATOMIC_RELAXED);
+	(void)__atomic_fetch_add(&a52p.settle_ns, ns, __ATOMIC_RELAXED);
+	(void)__atomic_fetch_add(&a52p.settle_late, late != 0, __ATOMIC_RELAXED);
+	if (ns > a52p.settle_max) {
+		a52p.settle_max = ns;
+	}
+}
+
+/* How much later the next display tick should be: the link was still busy at this one. */
+uint64_t a52q_gpu_phase_ns(void);
+uint64_t
+a52q_gpu_phase_ns(void)
+{
+	uint64_t ns = __atomic_exchange_n(&a52p.phase_ns, 0, __ATOMIC_RELAXED);
+	return ns > 1000000u ? 1000000u : ns;
+}
+
+/* The copy writes the picture the panel link reads. Started while the link is idle and
+ * nothing is queued ahead, it stays ahead of the reader. At most 10 ms, then copy anyway. */
+static void
+a52g_present_sync(void)
+{
+	uint64_t t0 = mach_absolute_time(), ns = 0, link = 0;
+	bool ok = false;
+	while (ns < 10000000u && !a52m.hung) {
+		bool idle = a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS) == __atomic_load_n(&a52m.seq, __ATOMIC_ACQUIRE);
+		bool busy = a52q_ui_link_busy() != 0;
+		if (idle && !busy) {
+			ok = true;
+			break;
+		}
+		link += idle ? 20000u : 0u;
+		delay(20);
+		absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+	}
+	a52p.sync_ns += ns;
+	a52p.in_time += ok;
+	a52p.not_in_time += !ok;
+	__atomic_store_n(&a52p.phase_ns, link, __ATOMIC_RELAXED);
+}
+
 /* Called by AppleCLCD::push() with the shadow lock held. 1: the GPU copied the
  * whole shadow into the panel; 0: not presenting; -1: just switched off (the
  * caller then repushes everything with the CPU). */
@@ -2291,6 +2369,9 @@ a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 	}
 	uint64_t t0 = mach_absolute_time(), t1, t2, ns;
 	flush_dcache64((addr64_t)(uintptr_t)shadow, (unsigned)bytes, FALSE);
+	if (a52q_gpu_disp(4u) && a52m.ready) {
+		a52g_present_sync();
+	}
 	t1 = mach_absolute_time();
 	uint32_t seq = ++a52p.seq;
 	uint32_t n = a52g_copy_bytes(q, GVA_SHADOW, GVA_PANEL, (uint32_t)bytes, seq);
@@ -2359,6 +2440,9 @@ a52k_a52q_gpu_present(const void *shadow, uint64_t bytes)
 		a52g_log("A52GPU: present n=%llu avg_us=%llu max_us=%llu clean_us=%llu gpu_us=%llu\n", (unsigned long long)a52p.n,
 		    (unsigned long long)(a52p.ns / a52p.n / 1000u), (unsigned long long)(a52p.max / 1000u),
 		    (unsigned long long)(a52p.clean_ns / a52p.n / 1000u), (unsigned long long)(a52p.wait_ns / a52p.n / 1000u));
+		a52g_log("A52DISP: copies in time %llu not %llu wait avg %llu us; swaps %llu with GPU work pending %llu wait avg %llu max %llu us late %llu\n",
+		    a52p.in_time, a52p.not_in_time, a52p.sync_ns / a52p.n / 1000u, a52p.settle_n, a52p.settle_pending,
+		    a52p.settle_n ? a52p.settle_ns / a52p.settle_n / 1000u : 0, a52p.settle_max / 1000u, a52p.settle_late);
 		a52p.last_log = t2;
 	}
 	return 1;
@@ -3015,6 +3099,8 @@ a52g_perf_request(unsigned level)
 	return ok;
 }
 
+extern void a52q_ui_refresh_tune(void);
+
 static void
 a52g_heat_thread(void *arg, wait_result_t result)
 {
@@ -3026,6 +3112,9 @@ a52g_heat_thread(void *arg, wait_result_t result)
 	struct a52g_meter m = { 0 };
 	for (unsigned s = 0;; ++s) {
 		a52g_meter_run(&m);             /* about 1 s */
+		if (s == 5u) {
+			a52q_ui_refresh_tune();
+		}
 		uint32_t s0 = 0, s1 = 0;
 		int heat = -1;
 		for (unsigned k = 0; k < 3u && heat < 0; ++k) { /* the valid bit is clear during an update; Linux reads up to 3 times too */

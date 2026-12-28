@@ -32,7 +32,10 @@ UNITS = [('osfmk/arm64/sweet_early.c', 'osfmk', 'sweet_early.o'),
          ('bsd/dev/a52q_ui_bridge.c', 'bsd', 'a52q_ui_bridge.o'),
          ('bsd/dev/sweet_rpmh.c', 'bsd', 'sweet_rpmh.o'),              # includes a52q_gpu.c
          ('bsd/dev/sweet_touch.c', 'bsd', 'sweet_touch.o'),            # includes a52q_touch.c
+         ('iokit/Kernel/arm/SweetFramebuffer.cpp', 'iokit', 'SweetFramebuffer.cpo'),       # tree file + display_60.py
          ('iokit/Kernel/arm/SweetPlatformExpert.cpp', 'iokit', 'SweetPlatformExpert.cpo')]  # A52Accelerator.cpp
+FRAMEBUFFER = 'iokit/Kernel/arm/SweetFramebuffer.cpp'
+DISPLAY_60 = ('import display_60\n', '    changes[display_60.TARGET]=display_60.transform(changes[display_60.TARGET])\n')
 # Cortex-A55/A76: LRCPC but not LRCPC2, so ldapur/stlur must never be emitted.
 CPU = ['-mcpu=cortex-a55', '-march=armv8.2-a+crypto+rcpc', '-Xclang', '-target-feature', '-Xclang', '-rcpc-immo']
 # Reviewed one-instruction fixes of base objects. The matching source change is an
@@ -106,14 +109,30 @@ def staged(source, name):
     return text
 
 
+def display_60(source):
+    """V89r35: the source's edit of the staged SweetFramebuffer.cpp, None without one."""
+    path = Path(source) / 'xnu/a52q/display_60.py'
+    if not path.exists():
+        return None
+    apply = (path.parent / 'apply.py').read_text()
+    if any(apply.count(s) != 1 for s in DISPLAY_60):
+        raise SystemExit('display_60.py is not applied by apply.py')
+    spec = importlib.util.spec_from_file_location('display_60_' + str(abs(hash(path))), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.transform
+
+
 def others(source):
     out = {}
     for top in ('xnu/a52q', 'shim/a52q'):
         for p in sorted((Path(source) / top).rglob('*')):
-            if p.is_file() and '__pycache__' not in p.parts and p.name not in (*STAGED, 'text_console.py'):
+            if p.is_file() and '__pycache__' not in p.parts and p.name not in (*STAGED, 'text_console.py', 'display_60.py'):
                 data = p.read_bytes().replace(b'\r\n', b'\n')
                 if p.name == 'apply.py':
                     data = data.replace(SOURCE_FIX.encode(), b'', 1)
+                    for line in DISPLAY_60:
+                        data = data.replace(line.encode(), b'', 1)
                 elif p.name == 'software_ui.py':
                     data = data.replace(SURFACE_FIX[1].encode(), SURFACE_FIX[0].encode(), 1)
                 out[p.relative_to(source).as_posix()] = hashlib.sha256(data).hexdigest()
@@ -240,17 +259,28 @@ def main():
     for name, folder in STAGED.items():
         if hashlib.sha256(staged(a.base_source, name).encode()).hexdigest() != report[f'{folder}/{name}']:
             raise SystemExit('base source does not reproduce the artifact: ' + name)
+    fb, kept = tree / 'xnu' / FRAMEBUFFER, a.work / 'SweetFramebuffer.base.cpp'
+    if kept.exists():
+        shutil.copyfile(kept, fb)               # an earlier run edited it
     for f, h in report.items():
         if Path(f).name not in STAGED and hashlib.sha256((tree / 'xnu' / f).read_bytes()).hexdigest() != h:
             raise SystemExit('build tree differs from the artifact: ' + f)
     for name, folder in STAGED.items():
         (tree / 'xnu' / folder / name).write_text(staged(a.source, name))
+    if FRAMEBUFFER not in report:
+        raise SystemExit('the artifact does not record ' + FRAMEBUFFER)
+    shutil.copyfile(fb, kept)
+    edit = display_60(a.source)
+    if edit:
+        fb.write_text(edit(fb.read_text()))
     archive = a.work / (NAME + '.a')
     shutil.copyfile(link / (NAME + '.a'), archive)
     order = run([a.llvm / 'llvm-ar', 't', archive])
-    run([a.llvm / 'llvm-ar', 'x', archive, UNITS[-1][2]], cwd=a.work)
-    base_records = kalloc_records((a.work / UNITS[-1][2]).read_bytes())
-    (a.work / 'xnu_types.h').write_text(type_header(base_records))
+    base_records = {}
+    for m in (u[2] for u in UNITS if u[0].endswith('.cpp')):
+        run([a.llvm / 'llvm-ar', 'x', archive, m], cwd=a.work)
+        base_records[m] = kalloc_records((a.work / m).read_bytes())
+        (a.work / (m + '.types.h')).write_text(type_header(base_records[m]))
     # clang rejects *(void *) inside a check that generates no code: skip it for C++.
     roots = []
     for i, f in enumerate((tree / 'xnu/osfmk/kern/kalloc.h', tree / 'build/xnu.obj/EXPORT_HDRS/osfmk/kern/kalloc.h')):
@@ -276,15 +306,16 @@ def main():
             cmd += ['--driver-mode=g++', *flags('.CXXFLAGS')]
         cmd += flags('.CFLAGS') + CPU + ['-w', f'-fmacro-prefix-map={tree}={RUNNER}']
         if cxx:
-            cmd += ['-include', a.work / 'xnu_types.h', '-ivfsoverlay', a.work / 'vfs.yaml']
+            cmd += ['-include', a.work / (member + '.types.h'), '-ivfsoverlay', a.work / 'vfs.yaml']
         run(cmd + ['-c', tree / 'xnu' / source, '-o', objs / member], cwd=cwd)
         code = run([a.llvm / 'llvm-objdump', '-d', '--mcpu=cortex-a55', '--no-show-raw-insn', objs / member])
         if '<unknown>' in code or re.search(r'\t(?:ldapur|stlur)', code):
             raise SystemExit(member + ' has an instruction the A52 CPU lacks')
     with concurrent.futures.ThreadPoolExecutor(len(UNITS)) as pool:
         list(pool.map(compile_unit, UNITS))
-    if sorted(kalloc_records((objs / UNITS[-1][2]).read_bytes())) != sorted(base_records):
-        raise SystemExit('kalloc type records changed: full build needed')
+    for m, records in base_records.items():
+        if sorted(kalloc_records((objs / m).read_bytes())) != sorted(records):
+            raise SystemExit('kalloc type records changed: full build needed: ' + m)
     fixed = []
     wanted = {'pmap.o': SOURCE_FIX in (a.source / 'xnu/a52q/apply.py').read_text(),
               'SweetSurface.cpo': SURFACE_FIX[1] in (a.source / 'xnu/a52q/software_ui.py').read_text()}
@@ -327,7 +358,7 @@ def main():
     result = hashlib.sha256(out.read_bytes()).hexdigest()
     (a.work / 'SHA256SUMS').write_text(f'{result}  {NAME}\n')
     (a.work / 'relink.json').write_text(json.dumps({'target': 'A52Q', 'base_kernel_sha256': digest, 'kernel_sha256': result,
-        'units': [u[0] for u in UNITS], 'object_fixes': fixed, 'sources_sha256': {n: hashlib.sha256(staged(a.source, n).encode()).hexdigest() for n in STAGED},
+        'units': [u[0] for u in UNITS], 'framebuffer_sha256': hashlib.sha256(fb.read_bytes()).hexdigest(), 'object_fixes': fixed, 'sources_sha256': {n: hashlib.sha256(staged(a.source, n).encode()).hexdigest() for n in STAGED},
         'status': 'locally relinked with upstream clang and ld64; no CTF/dSYM; no boot claim'}, indent=2) + '\n')
     print(result)
 

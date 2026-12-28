@@ -1,4 +1,39 @@
-# ACTIVE HANDOFF: V89r34 WRITTEN FOR TRIAL 12, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: V89r35 BUILT FOR TRIAL 13, NOT WRITTEN YET (2026-12-28)
+
+Trial 12 (V89r34), observed:
+- User: Safari loads at once; one graphics problem left (photo: clean rectangles from other moments of a home screen
+  animation, one black), some tearing, clearly below 60 fps.
+- Measured GPU clock 750/750/750 MHz (min/avg/max) in every 30 s window from t=240 s, sensors 43.7..47.8 degC, no
+  throttling, fault, hang or recovery. Busy 1..37 % average, 80 % peak: the GPU is not what limits the frame rate.
+- Swaps per 30 s at most 505 (16.8/s). Most swap gaps are 34..100 ms. Present avg 8 ms (GPU part 7), max 57 ms.
+- Busy time / swaps is about 15..22 ms of GPU per frame in heavy windows (all clients together, rough): above the
+  16.7 ms of 60 fps, so heavy scenes cannot reach 60 without less GPU work per frame.
+- mediaserverd crashes 54 -> 0 and SBRendererService kills 10 -> 0 (trial 11 -> 12). No surface refusal seen in the
+  kernel log. Still looping: CommCenter 34, three speech synthesizers 18 each; Music 3 (MusicApplication missing).
+- VM low point 3238 free pages (about 50 MB), wired up to 48415 pages (about 756 MB).
+
+Causes found by reading the code:
+- a52qfbhz defaulted to 30: at most 30 panel copies a second. The display timer was re-armed 16.7 ms after the copy
+  ended, so each copy slowed the frame clock that iOS follows.
+- INTF_1 AUTOREFRESH_CONFIG reads 0x80000002 since ios-metal-1: BIT31 | frame count (Linux dpu_hw_intf.c), so the panel
+  is sent a picture every second tick. DSI busy in 11 of 40 old samples (rough: 9 ms per picture if ticks are 60 Hz).
+- compose() copies the surface at swap_end without waiting for the GPU: unfinished tiles (the rectangles). Inference
+  from code and photo; the new counters show how many swaps had GPU work pending.
+- The panel copy goes into the picture being sent, at any moment: tearing.
+
+V89r35: boot-args add a52qdisp=15 a52qfbhz=60. Bits: 1 wait for the GPU before the copy; 2 fixed 60 Hz ticks; 4 start the
+panel copy while the link is idle and nothing is queued (10 ms cap); 8 auto-refresh every tick, only if measured to fit,
+checked afterwards and put back if not faster or with new FIFO errors. xnu/a52q/display_60.py edits SweetFramebuffer.cpp,
+which the relink tool now compiles too. Root and /var contents are V89r34's.
+- kernel dd78d07135d540d4db8f01476ec00b76a8d76df7999967d569f4d7b2b6c23748 (kernel/local-v89r35)
+- BOOT images/a52q-ios-metal13-UNTESTED.img a293ec193f526a04d202f87feae60bfd561e750aff84b53826541c5e7cabb398
+- Tests: 262, 43 modules pass, the same 3 modules fail as before.
+- Before: BOOT 11c674f8, root 35e3d656, /var cdde293c (phone-backup/ios-var-after-metal12.hfs.img). Rollback: that BOOT.
+- Risk: bit 8 changes a display register; if the link stops, the screen stays black until a restart.
+Next: write after the user's yes (/var reset + BOOT), trial 13; read "A52DISP", "A52FRAME", "measured clock".
+Then, if the wait costs frames: let the GPU copy the surface (no CPU copy), and flip between two panel buffers.
+
+# OLDER: V89r34 AS WRITTEN FOR TRIAL 12 (2026-12-28)
 
 Phone: TWRP. Written with the user's yes, all three read back in full: /var ce989325, root 35e3d656, BOOT 11c674f8.
 Start with TWRP Reboot > System. One boot only; /var must be reset before another.

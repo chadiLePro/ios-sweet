@@ -626,6 +626,61 @@ int main(void) {
             subprocess.run([shutil.which('clang') or shutil.which('gcc') or self.skipTest('no C compiler'), '-Wall', '-Werror', '-o', str(Path(d) / 'm'), str(c)], check=True)
             subprocess.run([str(Path(d) / 'm')], check=True)
 
+    def test_display_timing_c(self):
+        """V89r35: the real tick clock and the panel link decisions, compiled and run."""
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('no C compiler')
+        ui = (A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8')
+        code = ui[ui.index('#define A52UI_TICK_NS'):ui.index('extern unsigned a52q_gpu_disp(unsigned);')]
+        code += 'struct a52ui_scan { unsigned n,busy,sent; uint64_t us; };\n'
+        code += ui[ui.index('static int a52ui_scan_fits'):ui.index('void a52q_ui_refresh_tune(void);')]
+        main = """
+int main(void) {
+	uint64_t due = 0, now = 5000000000ull, first = now;
+	now += a52ui_tick(&due, now, 0);
+	for (int i = 1; i < 600; i++) now += a52ui_tick(&due, now + (i % 7) * 2000000u, 0) + (i % 7) * 2000000u;
+	assert(now - first == 600 * A52UI_TICK_NS);                     /* 0..12 ms of work does not slow the clock */
+	uint64_t was = due, wait = a52ui_tick(&due, now + 20000000u, 0);
+	assert(wait >= 1000000u && wait <= A52UI_TICK_NS && (due - was) % A52UI_TICK_NS == 0 && due - was == 2 * A52UI_TICK_NS);
+	was = due;
+	(void)a52ui_tick(&due, was, 1000000u);
+	assert(due - was == A52UI_TICK_NS + 1000000u);
+	assert(a52ui_tick(&due, was + 90000000000ull, 0) <= A52UI_TICK_NS + 1000000u);
+	due = 1ull << 60;
+	assert(a52ui_tick(&due, now, 0) == A52UI_TICK_NS);
+	struct a52ui_scan s30 = { 8000, 2200, 12, 400000 }, s60 = { 8000, 4400, 24, 400000 }, slow = { 8000, 4000, 12, 400000 };
+	assert(a52ui_scan_fits(&s30) && !a52ui_scan_fits(&slow));       /* 9.2 ms fits in 16.7, 16.7 ms does not */
+	assert(a52ui_scan_faster(&s30, &s60) && !a52ui_scan_faster(&s30, &s30));
+	struct a52ui_scan none = { 0, 0, 0, 400000 }, still = { 8000, 0, 0, 400000 }, fast = { 8000, 4400, 48, 400000 };
+	assert(!a52ui_scan_fits(&none) && !a52ui_scan_fits(&still) && !a52ui_scan_fits(&fast) && !a52ui_scan_faster(&s30, &none));
+	return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / 'd.c'
+            c.write_text('#include <assert.h>\n#include <stdint.h>\n' + code + main)
+            subprocess.run([cc, '-Wall', '-Werror', '-o', str(Path(d) / 'd'), str(c)], check=True)
+            subprocess.run([str(Path(d) / 'd')], check=True)
+
+    def test_display_changes_are_separate_bits(self):
+        gpu = strip((A52Q / 'a52q_gpu.c').read_text(encoding='utf-8'))
+        settle, sync = (gpu[gpu.index('\n' + n + '(void)\n{'):] for n in ('a52q_gpu_settle', 'a52g_present_sync'))
+        settle, sync = settle[:settle.index('\n}\n')], sync[:sync.index('\n}\n')]
+        self.assertIn('if (!a52q_gpu_disp(1u) ||', settle)
+        self.assertIn('a52q_v2_wait(fence, 100000000ull)', settle)
+        self.assertIn('ns < 10000000u && !a52m.hung', sync)             # bounded, copy happens anyway
+        self.assertNotIn('lck_mtx_lock', sync)
+        self.assertIn('if (a52q_gpu_disp(4u) && a52m.ready) {', gpu)
+        ui = strip((A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8'))
+        self.assertIn('if (!a52q_gpu_disp(2u)) return fixed_us;', ui)
+        tune = ui[ui.index('void a52q_ui_refresh_tune(void)\n{'):]
+        tune = tune[:tune.index('\n}\n')]
+        order = [tune.index(x) for x in ('if (!a52q_gpu_disp(8u)) return;', '!a52ui_scan_fits(&a)', '*cfg=A52Q_UI_PP_AUTOREFRESH_EN|1u;',
+                                         'a52ui_scan_faster(&a,&b)', '*cfg=was;')]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(tune.count('\n    *cfg='), 2)
+
     def test_heat_control_never_ends_and_starts_last(self):
         src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
         fn = src[src.index('a52g_heat_thread(void *arg'):src.index('a52g_heat_start(void)\n{')]

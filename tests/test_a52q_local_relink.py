@@ -62,6 +62,19 @@ class LocalRelink(unittest.TestCase):
         text = (ROOT / 'xnu/a52q/software_ui.py').read_text(encoding='utf-8')
         self.assertEqual([text.count(s) for s in relink.SURFACE_FIX], [0, 1])
 
+    def test_display_60_edits_each_place_once(self):
+        edit = relink.display_60(ROOT)
+        text = ('extern "C" void a52q_kp(unsigned, int);\nswap\n\tcompose(rec);\n'
+                'fb->fDirty = true; IOLockUnlock(fb->fLock);\n\t}\n\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n#else\n'
+                '\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n')
+        out = edit(text)
+        self.assertIn('swap\n\ta52q_gpu_settle();\n\tcompose(rec);\n', out)      # before the CPU copy and its lock
+        self.assertEqual(out.count('setTimeoutUS(a52q_ui_next_tick_us(SWEET_FB_VSYNC_US));'), 1)
+        self.assertEqual(out.count('setTimeoutUS(SWEET_FB_VSYNC_US);'), 1)             # the non-A52 branch
+        for bad in (out, text.replace('compose(rec)', 'present(rec)')):
+            with self.assertRaises(ValueError):
+                edit(bad)
+
     def test_apply_has_the_same_fix_once(self):
         text = (ROOT / 'xnu/a52q/apply.py').read_text(encoding='utf-8')
         self.assertEqual(text.count(relink.SOURCE_FIX), 1)
