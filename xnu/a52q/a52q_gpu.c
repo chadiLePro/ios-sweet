@@ -89,6 +89,7 @@
 #include <sys/errno.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+extern vm_offset_t ml_io_map_unmappable(vm_offset_t, vm_size_t, unsigned int);
 extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
 extern kern_return_t thread_terminate(thread_t);
 extern void a52q_devlog(const char *fmt, ...);
@@ -761,7 +762,9 @@ a52m_tpool_alloc(void)
 		}
 		a52m.tpool_pa[n] = ptoa_64(pn);
 		flush_dcache64((addr64_t)a52m.tpool_pa[n], A52M_TCHUNK, TRUE);
-		a52m.tpool[n] = ml_io_map((vm_offset_t)a52m.tpool_pa[n], A52M_TCHUNK);
+		/* Not ml_io_map: that takes from an 8 MiB submap all drivers share and panics when it is
+		 * full. Trial 9 stopped there, at the GPU register mapping. This one uses kernel_map. */
+		a52m.tpool[n] = ml_io_map_unmappable((vm_offset_t)a52m.tpool_pa[n], A52M_TCHUNK, VM_WIMG_IO);
 		if (!a52m.tpool[n]) {
 			break;
 		}

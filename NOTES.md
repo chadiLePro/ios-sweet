@@ -1,8 +1,17 @@
-# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), V89r32 WRITTEN FOR TRIAL 9, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), TRIAL 9 (V89r32) PANICKED AT 52 s, V89r32b BUILT FOR TRIAL 10, NOT ON THE PHONE (2026-12-28)
 
-Phone: TWRP. V89r32 written with the user's yes, each part read back in full: /var a4c96b5a, root fd2c1b82, BOOT 48db3339.
-Start with TWRP Reboot > System. One boot only; /var must be reset before another.
-Before: BOOT 91b8b9f0, root b758c19c, /var 91ce15db (phone-backup/ios-var-after-metal8.hfs.img, dirty after trial 8).
+Phone: TWRP, BOOT 48db3339 (V89r32), root fd2c1b82 (current, stays), /var dirty after trial 9 =
+phone-backup/ios-var-after-metal9.hfs.img 655a9a6d (PC hash = phone hash). Do not boot before /var and BOOT are replaced.
+
+TRIAL 9, OBSERVED: user's own boot picture stayed on screen, no Apple logo. USB up, no ping. Console (phone-logs/metal9):
+"kmem_alloc(..., 262144, 0x100021): failed with 3 @vm_kern.c:178", trace a52g_thread > a52g_phase3 > io_map, right after step 12.
+CAUSE (log + source): ml_io_map takes from one 8 MiB submap (arm/io_map.c IO_MAP_SIZE) and panics when it is full. V89r32
+mapped 4 MiB of table chunks there instead of 1, so the GPU register mapping no longer fitted. Everything after step 12,
+including the table reclaim, the Metal startup patch and 565 MHz, has therefore NOT run on the phone yet.
+FIX (V89r32b): the chunks use ml_io_map_unmappable(..., VM_WIMG_IO), which takes from kernel_map. New test for it.
+Kernel 148423c52112bf7131d29729ad9277c6da8f7daaba66f0ae0e3c3b49debd21b2,
+image images/a52q-ios-metal9b-UNTESTED.img d8c56cf8936929b5ebeea264f411b5c35fb886e3dabe1d633f2d427a0ca19c39.
+Root fd2c1b82 and /var a4c96b5a unchanged. Tests: 252 run, the same 3 modules fail. Trial 10 needs /var reset + new BOOT.
 
 TRIAL 8, OBSERVED (user, photos, logs):
 - Much better. First wallpaper ever, apps present, neverssl loads fast, no freeze reported. Spinner at about 3 min (the 15 min
@@ -24,12 +33,12 @@ V89r32, tested on the PC only so far:
   sets the limits too; that source change has NOT been compiled.
 - /var (marker v13): trial 8 state, fsck repaired, 12 names added to local/mtl2-clients. LastSystemVersion still 20H392.
 - a52qgpuperf=5: 565 MHz (was 430). Nothing watches the temperature. 650-825 MHz stay locked for that reason.
-Kernel c866cd017e577c068783b953bd08e95e83c1bd7c77e24f761a15a4f2a780d5b8,
+V89r32 (panicked, replaced by V89r32b above): kernel c866cd017e577c068783b953bd08e95e83c1bd7c77e24f761a15a4f2a780d5b8,
 image images/a52q-ios-metal9-UNTESTED.img 48db33397e15fce323749c4f7a7cd7faa5c0810dce1bcc161da41b23bea39665,
 root fd2c1b8253c78d9fa4847d054656cf72e5ee3d6fa018afd9715615af9fcd934a (ios-root-metal9.hfs.img),
 /var a4c96b5acdc4b116298143a5d11760bb721df1f666bfe47168da1cc1e5b7da59 (ios-var-metal9-clients.hfs.img).
 Tests: 251 run; the same 3 modules fail as before (exec_policy, persona_capability, ui_guard_runtime).
-Check after trial 9: table pool lines, OutOfMemory count, mediaserverd restarts, Photos, posters, heat.
+Check after trial 10: table pool lines, OutOfMemory count, mediaserverd restarts, Photos, posters, heat.
 STILL OPEN: date glyphs, one refused pipeline (Draw Color(2)) in WebKit.GPU, CommCenter loop, thermal control, GPU
 bandwidth vote (still 0).
 

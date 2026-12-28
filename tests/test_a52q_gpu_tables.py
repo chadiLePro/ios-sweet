@@ -85,6 +85,12 @@ class PageTables(unittest.TestCase):
             subprocess.run(['gcc', '-std=gnu11', '-Wall', '-Werror', '-fsanitize=address,undefined', str(c), '-o', str(exe)], check=True)
             self.assertEqual(subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout, 'ok\n')
 
+    def test_chunks_stay_out_of_the_shared_io_submap(self):
+        # io_map.c: IO_MAP_SIZE is 8 MiB for every ml_io_map; a full one panics (trial 9)
+        alloc = between('static void\na52m_tpool_alloc(void)\n{', '\n}\n')
+        self.assertNotIn('ml_io_map(', alloc)
+        self.assertIn('ml_io_map_unmappable((vm_offset_t)a52m.tpool_pa[n], A52M_TCHUNK, VM_WIMG_IO)', alloc)
+
     def test_flush_before_reuse(self):
         unmap = between('static void\na52k_a52q_v2_unmap(', '\n}\n')
         self.assertIn('if (a52m_tlb()) {\n\t\ta52m_reclaim();', unmap)
