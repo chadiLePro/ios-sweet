@@ -1,4 +1,7 @@
-# ACTIVE HANDOFF: V89r36 BUILT FOR TRIAL 14, NOT WRITTEN YET (2026-12-28)
+# ACTIVE HANDOFF: V89r36 WRITTEN FOR TRIAL 14, NOT BOOTED YET (2026-12-28)
+
+Written with the user's yes and read back in full: /var ce989325 (VAR_VERIFIED), BOOT c188da7d (BOOT_VERIFIED). Root was
+checked unchanged (35e3d656) before the write. One boot only, from TWRP Reboot > System; then pull /var.
 
 Two changes, each behind its own a52qdisp bit (now 63; user asked for the panel at 60 Hz):
 - 16: a52ui_panel_rate() sends the panel's own 60 Hz commands (Samsung ss_dsi_panel_S6E3FC3_AMS646YD04.c __ss_vrr, revision
