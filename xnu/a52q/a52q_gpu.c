@@ -456,8 +456,10 @@ extern void a52q_km(unsigned method, unsigned step, uint64_t arg);
 #define A52G_CP_INDIRECT_BUFFER     0x3fu      /* CP_INDIRECT_BUFFER_PFE: lo, hi, dwords */
 #define SCRATCH_V2_TS               0x150u     /* client fences (CACHE_FLUSH_TS) */
 #define GVA_V2_TEST                 0x100000000ull  /* self test, first client window */
-#define A52M_WINDOWS                16u        /* window i: (i + 1) * 4 GiB, 4 GiB long */
-#define A52M_TPOOL_MAX              0x100000u  /* 256 tables: an L2 per GiB, an L3 per 2 MiB in use */
+#define A52M_WINDOWS                32u        /* window i: (i + 1) * 4 GiB, 4 GiB long */
+#define A52M_TCHUNK                 0x100000u  /* 256 tables: an L2 per GiB, an L3 per 2 MiB in use */
+#define A52M_TCHUNKS                4u         /* each contiguous on its own; one is enough to run */
+#define A52M_TABLES                 (A52M_TCHUNKS * (A52M_TCHUNK >> 12))
 #define A52M_WAIT_CAP_NS            (5ull * NSEC_PER_SEC)   /* no fence passed for this long: hung */
 #define A52M_WAIT_MAX_NS            (30ull * NSEC_PER_SEC)  /* longest wait while fences still pass */
 #define A52M_RECOVERIES             20u
@@ -488,13 +490,20 @@ static struct {
 } a52p;
 
 /* Phase 10 state. lock: the ring (present and clients) and the tables.
- * Tables come from tpool (uncached alias, bump allocated, kept for reuse). */
+ * Tables come from the tpool chunks (uncached aliases). A table offset is
+ * chunk * A52M_TCHUNK + offset in the chunk. tlive counts a table's valid
+ * entries; one that reaches 0 is unhooked and goes to tfree after the TLB is
+ * flushed (V89r32: before, no table ever came back, and 256 of them ran out
+ * after a few minutes of apps: every client then saw OutOfMemory). */
 static struct {
 	lck_grp_t *grp;
 	lck_mtx_t *lock;
-	vm_offset_t tpool;
-	uint64_t tpool_pa;
+	vm_offset_t tpool[A52M_TCHUNKS];
+	uint64_t tpool_pa[A52M_TCHUNKS];
 	uint32_t tpool_len, tnext;
+	uint16_t tlive[A52M_TABLES], tlink[A52M_TABLES];        /* tlink: next table + 1 */
+	uint32_t tfree, tpend, tfrees;                          /* heads: table + 1 */
+	bool tfull;
 	uint32_t windows;
 	uint32_t seq;
 	volatile bool ready, hung;
@@ -739,24 +748,28 @@ a52g_map(uint32_t l3, uint32_t va, uint64_t pa, uint32_t len, bool priv)
 static void
 a52m_tpool_alloc(void)
 {
-	static const uint32_t lens[] = { A52M_TPOOL_MAX, A52M_TPOOL_MAX / 2u, A52M_TPOOL_MAX / 4u };
-	for (unsigned i = 0; i < 3u && !a52m.tpool; ++i) {
-		vm_offset_t t = 0;
-		if (kmem_alloc_contig(kernel_map, &t, lens[i], PAGE_MASK, 0, 0, KMA_DATA | KMA_ZERO | KMA_PERMANENT,
+	uint32_t n = 0;
+	while (n < A52M_TCHUNKS) {
+		vm_offset_t c = 0;
+		if (kmem_alloc_contig(kernel_map, &c, A52M_TCHUNK, PAGE_MASK, 0, 0, KMA_DATA | KMA_ZERO | KMA_PERMANENT,
 		    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-			continue;
+			break;
 		}
-		ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)t);
+		ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)c);
 		if (!pn) {
-			continue;
+			break;
 		}
-		a52m.tpool_pa = ptoa_64(pn);
-		a52m.tpool_len = lens[i];
-		flush_dcache64((addr64_t)a52m.tpool_pa, lens[i], TRUE);
-		a52m.tpool = ml_io_map((vm_offset_t)a52m.tpool_pa, lens[i]);
+		a52m.tpool_pa[n] = ptoa_64(pn);
+		flush_dcache64((addr64_t)a52m.tpool_pa[n], A52M_TCHUNK, TRUE);
+		a52m.tpool[n] = ml_io_map((vm_offset_t)a52m.tpool_pa[n], A52M_TCHUNK);
+		if (!a52m.tpool[n]) {
+			break;
+		}
+		++n;
 	}
-	a52g_log("A52GPU: v2 table pool %s: pa %#llx, %u tables\n", a52m.tpool ? "allocated early" : "ALLOCATION FAILED",
-	    (unsigned long long)a52m.tpool_pa, a52m.tpool_len >> 12);
+	a52m.tpool_len = n * A52M_TCHUNK;
+	a52g_log("A52GPU: v2 table pool %s: pa %#llx, %u tables\n", n ? "allocated early" : "ALLOCATION FAILED",
+	    (unsigned long long)a52m.tpool_pa[0], a52m.tpool_len >> 12);
 }
 
 static bool
@@ -2365,18 +2378,72 @@ a52g_pr64(uint32_t off)
 	return (uint64_t)a52g_pr(off) | ((uint64_t)a52g_pr(off + 4u) << 32);
 }
 
+static volatile uint32_t *
+a52m_tva(uint32_t off)
+{
+	return (volatile uint32_t *)(a52m.tpool[off / A52M_TCHUNK] + off % A52M_TCHUNK);
+}
+
 static void
 a52m_tw64(uint32_t off, uint64_t val)
 {
-	*(volatile uint32_t *)(a52m.tpool + off) = (uint32_t)val;
-	*(volatile uint32_t *)(a52m.tpool + off + 4u) = (uint32_t)(val >> 32);
+	volatile uint32_t *p = a52m_tva(off);
+	p[0] = (uint32_t)val;
+	p[1] = (uint32_t)(val >> 32);
 }
 
 static uint64_t
 a52m_tr64(uint32_t off)
 {
-	return (uint64_t)*(volatile uint32_t *)(a52m.tpool + off) |
-	       ((uint64_t)*(volatile uint32_t *)(a52m.tpool + off + 4u) << 32);
+	volatile uint32_t *p = a52m_tva(off);
+	return (uint64_t)p[0] | ((uint64_t)p[1] << 32);
+}
+
+/* A zeroed table from the free list or the unused rest of the pool; -1: none. */
+static int64_t
+a52m_table(void)
+{
+	uint32_t t;
+	if (a52m.tfree) {
+		t = a52m.tfree - 1u;
+		a52m.tfree = a52m.tlink[t];
+		for (uint32_t i = 0; i < 0x1000u; i += 8u) {
+			a52m_tw64((t << 12) + i, 0);
+		}
+		__asm__ volatile ("dsb sy" ::: "memory");       /* zeroes before the entry that points here */
+	} else if (a52m.tnext < a52m.tpool_len) {
+		t = a52m.tnext >> 12;
+		a52m.tnext += 0x1000u;
+	} else {
+		if (!a52m.tfull) {
+			a52m.tfull = true;
+			a52g_log("A52GPU: v2 table pool FULL (%u tables in use)\n", a52m.tpool_len >> 12);
+		}
+		return -1;
+	}
+	a52m.tlive[t] = 0;
+	return (int64_t)t << 12;
+}
+
+/* An empty table, already unhooked: not reusable before a52m_tlb. */
+static void
+a52m_retire(uint32_t off)
+{
+	a52m.tlink[off >> 12] = (uint16_t)a52m.tpend;
+	a52m.tpend = (off >> 12) + 1u;
+}
+
+/* After a TLB flush that completed: the retired tables are free. */
+static void
+a52m_reclaim(void)
+{
+	while (a52m.tpend) {
+		uint32_t t = a52m.tpend - 1u;
+		a52m.tpend = a52m.tlink[t];
+		a52m.tlink[t] = (uint16_t)a52m.tfree;
+		a52m.tfree = t + 1u;
+		a52m.tfrees++;
+	}
 }
 
 /* The next-level table of a table entry (an L1 entry in the pool, an L2 entry
@@ -2388,21 +2455,23 @@ a52m_next(bool in_pool, uint32_t off, bool alloc)
 	uint64_t e = in_pool ? a52g_pr64(off) : a52m_tr64(off);
 	if (e & 1u) {
 		uint64_t pa = e & 0xfffffff000ull;
-		if ((e & 3u) != 3u || pa < a52m.tpool_pa || pa >= a52m.tpool_pa + a52m.tpool_len) {
-			return -1;
+		for (uint32_t c = 0; (e & 3u) == 3u && c < a52m.tpool_len / A52M_TCHUNK; ++c) {
+			if (pa >= a52m.tpool_pa[c] && pa < a52m.tpool_pa[c] + A52M_TCHUNK) {
+				return (int64_t)(c * A52M_TCHUNK + (uint32_t)(pa - a52m.tpool_pa[c]));
+			}
 		}
-		return (int64_t)(pa - a52m.tpool_pa);
-	}
-	if (!alloc || a52m.tnext >= a52m.tpool_len) {
 		return -1;
 	}
-	uint32_t t = a52m.tnext;
-	a52m.tnext += 0x1000u;
-	uint64_t ne = (a52m.tpool_pa + t) | 3u;
+	int64_t t = alloc ? a52m_table() : -1;
+	if (t < 0) {
+		return -1;
+	}
+	uint64_t ne = (a52m.tpool_pa[(uint32_t)t / A52M_TCHUNK] + (uint32_t)t % A52M_TCHUNK) | 3u;
 	if (in_pool) {
 		a52g_pw64(off, ne);
 	} else {
 		a52m_tw64(off, ne);
+		a52m.tlive[off >> 12]++;
 	}
 	return t;
 }
@@ -2423,9 +2492,41 @@ a52m_map_page(uint64_t iova, uint64_t pa, bool ro)
 	if (t3 < 0) {
 		return false;
 	}
-	a52m_tw64((uint32_t)t3 + 8u * (uint32_t)((iova >> 12) & 0x1ffu),
-	    pa | (1u << 10) | (3u << 8) | ((ro ? 3u : 1u) << 6) | 3u);
+	uint32_t e = (uint32_t)t3 + 8u * (uint32_t)((iova >> 12) & 0x1ffu);
+	if (!(a52m_tr64(e) & 1u)) {
+		a52m.tlive[(uint32_t)t3 >> 12]++;
+	}
+	a52m_tw64(e, pa | (1u << 10) | (3u << 8) | ((ro ? 3u : 1u) << 6) | 3u);
 	return true;
+}
+
+/* Clear one page's entry, and unhook the tables this leaves empty. */
+static void
+a52m_unmap_page(uint64_t va)
+{
+	uint32_t l1 = POOL_GPU_L1 + 8u * (uint32_t)((va >> 30) & 0x1ffu);
+	int64_t t2 = a52m_next(true, l1, false);
+	if (t2 < 0) {
+		return;
+	}
+	uint32_t l2 = (uint32_t)t2 + 8u * (uint32_t)((va >> 21) & 0x1ffu);
+	int64_t t3 = a52m_next(false, l2, false);
+	if (t3 >= 0) {
+		uint32_t e = (uint32_t)t3 + 8u * (uint32_t)((va >> 12) & 0x1ffu);
+		if (a52m_tr64(e) & 1u) {
+			a52m_tw64(e, 0);
+			a52m.tlive[(uint32_t)t3 >> 12]--;
+		}
+		if (a52m.tlive[(uint32_t)t3 >> 12] == 0) {
+			a52m_tw64(l2, 0);
+			a52m.tlive[(uint32_t)t2 >> 12]--;
+			a52m_retire((uint32_t)t3);
+		}
+	}
+	if (a52m.tlive[(uint32_t)t2 >> 12] == 0) {
+		a52g_pw64(l1, 0);
+		a52m_retire((uint32_t)t2);
+	}
 }
 
 static bool
@@ -2528,13 +2629,11 @@ a52k_a52q_v2_unmap(uint64_t iova, uint64_t bytes)
 		if (va < (1ull << 32) || (va >> 39)) {
 			continue;
 		}
-		int64_t t2 = a52m_next(true, POOL_GPU_L1 + 8u * (uint32_t)((va >> 30) & 0x1ffu), false);
-		int64_t t3 = t2 < 0 ? -1 : a52m_next(false, (uint32_t)t2 + 8u * (uint32_t)((va >> 21) & 0x1ffu), false);
-		if (t3 >= 0) {
-			a52m_tw64((uint32_t)t3 + 8u * (uint32_t)((va >> 12) & 0x1ffu), 0);
-		}
+		a52m_unmap_page(va);
 	}
-	(void)a52m_tlb();
+	if (a52m_tlb()) {
+		a52m_reclaim();
+	}
 	lck_mtx_unlock(a52m.lock);
 }
 
@@ -2812,11 +2911,11 @@ a52g_phase10(void)
 	if (!a52g_gx_state("before-v2")) {
 		return false;
 	}
-	if (!a52m.tpool) {
+	if (!a52m.tpool_len) {
 		a52g_log("A52GPU: v2 table pool missing (allocated early with the GMU pool)\n");
 		return false;
 	}
-	a52g_log("A52GPU: v2 table pool pa %#llx, %u tables; gpu bank tcr %#x\n", (unsigned long long)a52m.tpool_pa,
+	a52g_log("A52GPU: v2 table pool pa %#llx, %u tables; gpu bank tcr %#x\n", (unsigned long long)a52m.tpool_pa[0],
 	    a52m.tpool_len >> 12, a52g_rd(a52g.smmu, SMMU_CB((uint32_t)a52g.gcb) + CB_TCR));
 
 	uint64_t dst = GVA_V2_TEST + 0x1000u;

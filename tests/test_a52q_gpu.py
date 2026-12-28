@@ -402,7 +402,7 @@ class GpuProbeTests(unittest.TestCase):
                 for row in re.findall(r'\{([^{}]*)\}', block[:block.index('};')])]
         self.assertEqual([p.hex() for p in pins], ['5a7747e776f96326b4c837986f4c08d161a10be9',
                                                    'e17590bf6469a8217cf227ee629fceb032011586',
-                                                   'ce86ca5996d78cfbd16ab9fde5a38bb1132e3286'])
+                                                   '2a591d8bdedc0f27af76bd7f256ea04f1acfea52'])
         self.assertIn('i < 3; i++', block)
         for need in ('(blob->csb_flags & CS_VALID)', '!blob->csb_entitlements &&',
                      '!blob->csb_entitlements_blob && !blob->csb_der_entitlements_blob',

@@ -111,6 +111,10 @@ A52Q_DEV_PREFS_V12 = {
     'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/SystemDataOnly-com.apple.LaunchServices-4035-v2.csstore': {
         'before_sha256': '6f2b03f8cf4bd750d64a1a251106e9648539848987a8ee2735cf34442a7e6c35',
         'after_sha256': '51fae0051bda09003d35eba1746dfaca24b6ff7f2860c859c685813c902b721d'}}
+# V89r32: Metal client list plus PosterBoard, SBRendererService and the wallpaper extensions (they had no Metal device).
+A52Q_DEV_PREFS_V13 = {'local/mtl2-clients': {
+        'before_sha256': 'fc17a138d19cfdb9ab1bbb3e1e10efb90334b0da5949fe8bd600cc345d072545',
+        'after_sha256': 'f236cdbba9a58e115840a6505949455ef17c5dc625f2779d2d5c49f7d974bd7b'}}
 # Folders a marker also adds to (tools/a52q_hfs_add.py), as they are afterwards. Planning recomputes these from the image.
 # staged_system_apps: the 32 apps of the root's /private/var; containers/Bundle: where installd puts them;
 # local/m2v-cache: plus the shaders backboardd and mediaserverd translated in trial 6.
@@ -126,9 +130,12 @@ ADDED_TREES = {'a52q-dev-prefs-v11': {
             'manifest_sha256': '78d8570f262371f9100562240bcaa5b1eca013c7eaa6a577a840b36722b35316'},
 }}
 # Root images that are an older root with reviewed file changes: new SHA-256 -> the root the /var was made from.
-# V89r30: five 4 KiB blocks of SweetMetal2.bundle/HotMetal2 (tools/a52q_metal2_add_method.py), nothing else.
+# Only blocks of SweetMetal2.bundle/HotMetal2 differ. V89r30: five (a method that never worked, tool removed);
+# V89r32: tools/a52q_metal2_startup.py, seven blocks from V89r30's root.
 ROOT_REVISIONS = {
     'b758c19c5f460400d3c3f047f63a1945ac073763f6f559aac5073ff3cbd9de82':
+    '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
+    'fd2c1b8253c78d9fa4847d054656cf72e5ee3d6fa018afd9715615af9fcd934a':
     '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
 }
 
@@ -142,7 +149,8 @@ DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_D
              'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6,
              'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8,
              'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9, 'a52q-dev-prefs-v10': A52Q_DEV_PREFS_V10,
-             'a52q-dev-prefs-v11': A52Q_DEV_PREFS_V11, 'a52q-dev-prefs-v12': A52Q_DEV_PREFS_V12}
+             'a52q-dev-prefs-v11': A52Q_DEV_PREFS_V11, 'a52q-dev-prefs-v12': A52Q_DEV_PREFS_V12,
+             'a52q-dev-prefs-v13': A52Q_DEV_PREFS_V13}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',

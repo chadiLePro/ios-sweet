@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-import a52q_metal2_add_method as metal
+import a52q_metal2_startup as metal
 import a52q_persistent_data as data
 
 NEW, OLD = next(iter(data.ROOT_REVISIONS.items()))
@@ -49,9 +49,9 @@ class Metal7Var(unittest.TestCase):
 
     def test_plugin_tool_takes_only_the_reviewed_input(self):
         with self.assertRaises(ValueError):
-            metal.add_method(b'\xcf\xfa\xed\xfe' + bytes(1000))
+            metal.patch(b'\xcf\xfa\xed\xfe' + bytes(1000))
         amfi = (Path(__file__).resolve().parents[1] / 'xnu/a52q/a52q_amfi.c').read_text(encoding='utf-8')
-        self.assertIn('0xce,0x86,0xca,0x59,0x96,0xd7,0x8c,0xfb,0xd1,0x6a', amfi)
+        self.assertIn('0x2a,0x59,0x1d,0x8b,0xde,0xdc,0x0f,0x27,0xaf,0x76', amfi)
 
 
 if __name__ == '__main__':

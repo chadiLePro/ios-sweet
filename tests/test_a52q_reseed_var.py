@@ -34,6 +34,16 @@ class ReseedVar(unittest.TestCase):
             with self.assertRaises(ValueError):
                 data.validate_runtime_snapshot(bad, ROOT)
 
+    def test_poster_clients(self):
+        pins = data.A52Q_DEV_PREFS_V13
+        self.assertEqual(pins['local/mtl2-clients']['before_sha256'],
+                         data.A52Q_DEV_PREFS_V11['local/mtl2-clients']['after_sha256'])
+        good = snapshot(development_migration_skip='a52q-dev-prefs-v13', repair_changed_files=copy.deepcopy(pins))
+        data.validate_runtime_snapshot(good, ROOT)
+        with self.assertRaises(ValueError):
+            data.validate_runtime_snapshot(snapshot(development_migration_skip='a52q-dev-prefs-v13'), ROOT)
+        self.assertEqual(set(data.ROOT_REVISIONS.values()), {ROOT})
+
     def test_only_the_two_stores(self):
         self.assertEqual(len(data.A52Q_DEV_PREFS_V12), 2)
         self.assertTrue(all(k.endswith('.csstore') for k in data.A52Q_DEV_PREFS_V12))

@@ -10,6 +10,7 @@
 #import <Metal/Metal.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <algorithm>
 #include <atomic>
 #include <initializer_list>
@@ -2043,7 +2044,14 @@ static uint64_t askAnswer(SEL cmd,NSUInteger arg);
 // has not got: running them would claim an Apple GPU's capabilities. They are empty here, so a limit or feature the runtime measured is answered
 // by this file's own answers (installAnswers) and any other stays the base class's neutral 0/NO. Nothing is claimed that nothing measured.
 - (NSUInteger)featureProfile {return 0;}
-- (void)initLimits {}
+// SweetMetal2: but the 2D texture size is measured (Vulkan's maxImageDimension2D on the A618), and Photos stops on an assertion when it
+// reads 0. _MTLDevice's getters read it at 0x84 and 0x88 of what -limits returns (iOS 16.7.x). tools/a52q_metal2_startup.py does the same.
+- (void)initLimits {
+ SEL sel=sel_registerName("limits");
+ if(![self respondsToSelector:sel])return;
+ uint32_t *limits=((uint32_t *(*)(id,SEL))objc_msgSend)(self,sel);
+ if(limits && class_getInstanceSize(objc_getClass("_MTLDevice"))==528)limits[0x84/4]=limits[0x88/4]=16384;
+}
 - (void)initFeatureQueries {}
 - (void)initGPUFamilySupport {}
 - (void)initWorkarounds {}

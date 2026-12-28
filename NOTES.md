@@ -1,6 +1,38 @@
-# ACTIVE HANDOFF: TRIAL 7 DONE (BEST SO FAR), V89r31b WRITTEN FOR TRIAL 8, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), V89r32 BUILT FOR TRIAL 9, NOT ON THE PHONE (2026-12-28)
 
-Phone: TWRP, still V89r30. Do not boot iOS again before /var is replaced.
+Phone: TWRP, BOOT 91b8b9f0 (V89r31b), root b758c19c, /var dirty after trial 8 = phone-backup/ios-var-after-metal8.hfs.img
+91ce15db (PC hash = phone hash). Do not boot iOS again before /var is replaced. Writing V89r32 needs the user's yes.
+
+TRIAL 8, OBSERVED (user, photos, logs):
+- Much better. First wallpaper ever, apps present, neverssl loads fast, no freeze reported. Spinner at about 3 min (the 15 min
+  estimate was wrong). Photos crashes; pink wallpaper previews; missing glyphs in the lock screen date; striped blur, odd
+  text and a black Safari card in the app switcher.
+- OutOfMemory(Device) in backboardd, WebKit.GPU, mediaserverd, Maps, SpringBoard, FindMy.
+- mediaserverd: about 100 restarts, each on -[NBLibrary externFunctionNames].
+- Photos: PXGCreateContext asserts !PXPixelSizeAreaIsZero; it reads the 2D limits of [device limits], which were 0.
+- PosterBoard, SBRendererService and the poster extensions: "not listed: no Metal device"; AegirPoster crashed 43 times.
+CAUSES: page tables came from a 1 MiB pool and were never freed (read in the code; matches the errors). The V89r30
+externFunctionNames patch never worked: its selector reference was outside __objc_selrefs. INFERRED, not proven: the pool
+caused the black/striped areas; the missing Metal device caused the pink previews.
+
+V89r32, built and tested on the PC only:
+- a52q_gpu.c: up to 4 x 1 MiB table chunks (1024 tables), empty tables freed after the TLB flush, 32 client windows (was 16),
+  "table pool FULL" logged once. Real C functions run in tests/test_a52q_gpu_tables.py (address + undefined sanitizers).
+- tools/a52q_metal2_startup.py (replaces a52q_metal2_add_method.py): HotMetal2's -initLimits sets the 2D limits to 16384
+  and adds externFunctionNames with class_addMethod. HotMetal2 1ad0f8b3, cdhash 2a591d8b, seven root blocks. The .mm source
+  sets the limits too; that source change has NOT been compiled.
+- /var (marker v13): trial 8 state, fsck repaired, 12 names added to local/mtl2-clients. LastSystemVersion still 20H392.
+- a52qgpuperf=5: 565 MHz (was 430). Nothing watches the temperature. 650-825 MHz stay locked for that reason.
+Kernel c866cd017e577c068783b953bd08e95e83c1bd7c77e24f761a15a4f2a780d5b8,
+image images/a52q-ios-metal9-UNTESTED.img 48db33397e15fce323749c4f7a7cd7faa5c0810dce1bcc161da41b23bea39665,
+root fd2c1b8253c78d9fa4847d054656cf72e5ee3d6fa018afd9715615af9fcd934a (ios-root-metal9.hfs.img),
+/var a4c96b5acdc4b116298143a5d11760bb721df1f666bfe47168da1cc1e5b7da59 (ios-var-metal9-clients.hfs.img).
+Tests: 251 run; the same 3 modules fail as before (exec_policy, persona_capability, ui_guard_runtime).
+Check after trial 9: table pool lines, OutOfMemory count, mediaserverd restarts, Photos, posters, heat.
+STILL OPEN: date glyphs, one refused pipeline (Draw Color(2)) in WebKit.GPU, CommCenter loop, thermal control, GPU
+bandwidth vote (still 0).
+
+# TRIAL 7 RESULTS AND V89r31 (2026-12-28)
 /var after trial 7: phone-backup/ios-var-after-metal7.hfs.img da598765... (PC hash = phone hash). Not repaired yet. USE IT AS THE
 NEXT BASE: 32 bundles installed, com.apple.migration.plist has LastSystemVersion 20H392, so no migration on the next boot.
 
@@ -19,7 +51,7 @@ V89r31 (source + kernel 58cbeb44..., 55 tests OK, not on the phone): a52q_touch.
 half-bit 2 us with fallback to 5 us, checks every 2/5 ms, landing/lifting reported at once, moves at least every 6 ms, read
 time in the log. Boot-arg a52qtouchhalf=5 restores the nominal old edge time. a52q_local_relink.py now also builds touch.
 
-# V89r31b WRITTEN FOR TRIAL 8 (2026-12-28, user approved), NOT BOOTED YET
+# V89r31b WRITTEN FOR TRIAL 8 (2026-12-28, user approved); booted, results above
 
 Readback: /var 17e97e90 verified, BOOT 91b8b9f0 verified. Root not written. Phone left in TWRP; start with Reboot > System.
 
@@ -74,6 +106,7 @@ Changes, none tried on the phone:
   through selector 6 to clients the existing entitlement check allows; third Metal pin ce86ca59.
 - tools/a52q_metal2_add_method.py: -[NBLibrary externFunctionNames] (empty array) added to the built HotMetal2, five
   4 KiB blocks of the root change. The source has the method too, for the next real build.
+  CORRECTION (trial 8): this patch never worked on the phone; mediaserverd still crashed on it. Replaced in V89r32.
 - tools/a52q_hfs_add.py: adds trees/files to a clean HFSX image. fsck_hfs exit 0; every other entry compared equal.
 - /var (marker a52q-dev-prefs-v11): 32 apps in staged_system_apps, containers/Bundle/Application (33:33), 836 saved
   shader files, LastSystemVersion removed so DataMigrator runs, mtl2-clients = 31 names incl. com.apple.WebKit.GPU.
