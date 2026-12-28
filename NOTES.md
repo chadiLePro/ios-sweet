@@ -1,7 +1,8 @@
-# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), TRIAL 9 (V89r32) PANICKED AT 52 s, V89r32b BUILT FOR TRIAL 10, NOT ON THE PHONE (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), TRIAL 9 (V89r32) PANICKED AT 52 s, V89r32b WRITTEN FOR TRIAL 10, NOT BOOTED YET (2026-12-28)
 
-Phone: TWRP, BOOT 48db3339 (V89r32), root fd2c1b82 (current, stays), /var dirty after trial 9 =
-phone-backup/ios-var-after-metal9.hfs.img 655a9a6d (PC hash = phone hash). Do not boot before /var and BOOT are replaced.
+Phone: TWRP. V89r32b written with the user's yes, both read back in full: /var a4c96b5a, BOOT d8c56cf8. Root fd2c1b82 unchanged.
+Start with TWRP Reboot > System. One boot only; /var must be reset before another.
+Before: BOOT 48db3339, /var 655a9a6d (phone-backup/ios-var-after-metal9.hfs.img, dirty after trial 9).
 
 TRIAL 9, OBSERVED: user's own boot picture stayed on screen, no Apple logo. USB up, no ping. Console (phone-logs/metal9):
 "kmem_alloc(..., 262144, 0x100021): failed with 3 @vm_kern.c:178", trace a52g_thread > a52g_phase3 > io_map, right after step 12.
