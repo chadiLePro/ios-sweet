@@ -13,11 +13,12 @@ on:
         options: [macos-15-intel, macos-15]
         default: macos-15-intel
   push:
-    # gpu/a618: main lacks this file, so GitHub shows no Run button; a push builds hfs on macos-15 (as run 241).
+    # gpu/a618: main lacks this file, so GitHub shows no Run button; a push builds hfs on both
+    # Mac types at once, because either pool can be out of machines for 15 minutes (run 242).
     branches: [bringup/a52q-diagnostics, gpu/a618]
     paths: ['xnu/a52q/**', 'shim/a52q/ufs_*_protocol.h', '.github/workflows/xnu-a52q.yml']
 concurrency:
-  group: xnu-a52q-${{ github.ref }}-${{ inputs.runner || (github.ref_name == 'gpu/a618' && 'macos-15') || 'macos-15-intel' }}
+  group: xnu-a52q-${{ github.ref }}-${{ inputs.runner || (github.ref_name == 'gpu/a618' && 'both') || 'macos-15-intel' }}
   cancel-in-progress: true
 env:
   DXB_SHA: 663906528d1cd5ea8fde7de6f16de73db9511549
@@ -31,7 +32,11 @@ env:
   A52Q_FILESYSTEM: ${{ inputs.filesystem || (github.ref_name == 'gpu/a618' && 'hfs') || 'mockfs' }}
 jobs:
   kernel:
-    runs-on: ${{ inputs.runner || (github.ref_name == 'gpu/a618' && 'macos-15') || 'macos-15-intel' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON((inputs.runner && format('["{0}"]', inputs.runner)) || (github.ref_name == 'gpu/a618' && '["macos-15","macos-15-intel"]') || '["macos-15-intel"]') }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -112,6 +117,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: a52q-xnu-bootstrap-NOT-A-BOOT-IMAGE
+          name: a52q-xnu-bootstrap-NOT-A-BOOT-IMAGE${{ matrix.runner == 'macos-15' && '-arm' || '' }}
           path: out/
           retention-days: 7
