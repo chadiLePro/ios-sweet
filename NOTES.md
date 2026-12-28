@@ -1,4 +1,36 @@
-# ACTIVE HANDOFF: V89r33 WRITTEN FOR TRIAL 11, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: V89r34 BUILT FOR TRIAL 12, NOT WRITTEN YET
+
+Trial 11 (V89r33, 2026-12-28), observed:
+- GMU acknowledged level 7 (750 MHz) at 38.8 degC and it stayed there; GPU sensors 37.9 to 46.9 degC over six
+  minutes, no throttling, GPU fault or hang. The clock itself and GPU load were NOT measured.
+- Swaps per 30 s 176..529 (at most 17.6 per second; iOS swaps only on changes, so not a capability figure).
+  Compose 3.4..3.7 ms average; push 2.9..12.9 ms average, 52 ms maximum.
+- Safari's com.apple.WebKit.GPU opened Metal for the first time and lived until Safari was closed. The page process
+  needed 6.059 s to launch; it finished when a mediaserverd stayed up. Requests themselves took tens of ms.
+- mediaserverd: 31 SIGABRT (-[NBFunction arguments]), 22 SIGSEGV. preload_shaders_mask=0 was present but does not
+  gate the portrait filter prewarm: FigPreloadShadersInternal always calls prewarmPortraitFilterVersion:.
+- SBRendererService: 10 per-process-limit kills at about 28 MB, although the limit is raised at GPU open. Its
+  jetsam properties say InactiveHardMemoryLimit 16. Who lowers it again is not known.
+- backboardd was refused 1125x2436 surfaces (0xe00002bd). The A52Q build capped ALL buffer surfaces at 96 MB
+  (software_ui.py, from the CPU-drawn UI). Probable cause of black/stale areas; not proven before trial 12.
+
+V89r34 changes (each can be reverted alone):
+1. Surface cap 96 -> 384 MB: software_ui.py plus a one-instruction object fix in a52q_local_relink.py.
+2. a52q_raise_limit(): the client limit is checked again at each GPU allocation; logs "limits at ...".
+3. Read-only measurement: "measured clock" (CP perf counter 0 against the 19.2 MHz counter; the four 180 MHz startup
+   steps of trial 11 agree: 720.8 M cycles each), busy samples of RBBM_STATUS, free/wired pages, and "A52FRAME" swap gaps.
+4. Root (tools/a52q_ios_settings.py): CoreImagePortraitFilter Version 0 in CameraSetup.plist, SBRendererService
+   inactive limit 16 -> 96 MB. D22 and D221 copies.
+Boot-args and /var (ce989325, marker v14) are V89r33's.
+- kernel 333078b066ebac9e33443031949db26cad57570856ff76ce321548d33d9b9d7e (kernel/local-v89r34)
+- root 35e3d656c4778f01b27273e59d81cb0257c445c2446092b6087cbbc47f4b1664, 32 blocks from 47351d30
+- BOOT images/a52q-ios-metal12-UNTESTED.img 11c674f8360b8c7cccc8bb3ccf69c5dd911030ada21c796c5d7d32cf46ec77fd
+- Tests: 66 kernel tests pass; full suite 259 tests, 43 modules pass, the same 3 modules fail as before.
+- Rollback: V89r33 BOOT 6cc54632 + root 47351d30 + /var ce989325. /var after trial 11: 51fbbee1 (on the PC).
+Next: write after the user's yes, trial 12, then compare "measured clock", "A52FRAME", "limits at", mediaserverd
+crashes and surface refusals with the numbers above.
+
+# OLDER: V89r33 AS WRITTEN FOR TRIAL 11 (2026-12-28)
 
 Phone: TWRP. V89r33 written with the user's yes, all three read back in full: /var ce989325, root 47351d30, BOOT 6cc54632.
 Start with TWRP Reboot > System. One boot only; /var must be reset before another.
