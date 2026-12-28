@@ -32,6 +32,22 @@ UNITS = [('osfmk/arm64/sweet_early.c', 'osfmk', 'sweet_early.o'),
          ('iokit/Kernel/arm/SweetPlatformExpert.cpp', 'iokit', 'SweetPlatformExpert.cpo')]  # A52Accelerator.cpp
 # Cortex-A55/A76: LRCPC but not LRCPC2, so ldapur/stlur must never be emitted.
 CPU = ['-mcpu=cortex-a55', '-march=armv8.2-a+crypto+rcpc', '-Xclang', '-target-feature', '-Xclang', '-rcpc-immo']
+# Reviewed one-instruction fixes of base objects. The matching source change is an
+# exact block of apply.py; a base source without that block is still accepted.
+#   member, symbol, offset in it, old code, new code
+# V89r28: lsl w0,wN,#14; w1=0x4000; w2=1; b/bl _flush_dcache -> ubfiz x0,xN,#14,#32.
+# The compiler inlined the function into two others: all three places are fixed.
+OBJECT_FIXES = [('pmap.o', symbol, at, (0x53124400 | n << 5, 0x52880001, 0x52800022, call),
+                 (0xd3727c00 | n << 5, 0x52880001, 0x52800022, call)) for symbol, at, n, call in (
+                     ('_pmap_sync_page_attributes_phys', 0, 0, 0x14000000),
+                     ('_pmap_update_compressor_page_internal', 0xb4, 20, 0x94000000),
+                     ('_pmap_set_cache_attributes_internal', 0x128, 20, 0x94000000))]
+SOURCE_FIX = '''    # V89r28: pp is 32 bits, so the shift dropped address bits 32+. All A52 kernel
+    # RAM is above 4 GiB: the first write-combined GPU buffer panicked
+    # ("phystokv_range: illegal PA: 0xedb8c000", really 0x1edb8c000).
+    replace('osfmk/arm/pmap/pmap.c', 'flush_dcache((vm_offset_t) (pp << PAGE_SHIFT), PAGE_SIZE, TRUE);',
+            'flush_dcache((vm_offset_t)pp << PAGE_SHIFT, PAGE_SIZE, TRUE);')
+'''
 CHKSTK = '''.section __TEXT,__text,regular,pure_instructions
 .build_version macos, 15, 0
 .p2align 2
@@ -86,7 +102,10 @@ def others(source):
     for top in ('xnu/a52q', 'shim/a52q'):
         for p in sorted((Path(source) / top).rglob('*')):
             if p.is_file() and '__pycache__' not in p.parts and p.name not in (*STAGED, 'text_console.py'):
-                out[p.relative_to(source).as_posix()] = hashlib.sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+                data = p.read_bytes().replace(b'\r\n', b'\n')
+                if p.name == 'apply.py':
+                    data = data.replace(SOURCE_FIX.encode(), b'', 1)
+                out[p.relative_to(source).as_posix()] = hashlib.sha256(data).hexdigest()
     return out
 
 
@@ -152,6 +171,34 @@ def type_header(records):
         h.append(f'template<> struct a52_xt<{t}> {{ static constexpr char s[] = "{s}"; static constexpr unsigned m = {mask:#x}; }};')
     return '\n'.join(h + ['}', '#define __builtin_xnu_type_signature(...) (a52_xt<__VA_ARGS__>::s)',
                           '#define __builtin_xnu_type_summary(...) (a52_xt<__VA_ARGS__>::m)', '#endif', ''])
+
+
+def cut_addresses(d):
+    """File offsets of a page flush whose address was shifted in 32 bits (V89r28)."""
+    tail, out, i = struct.pack('<2I', 0x52880001, 0x52800022), [], d.find(struct.pack('<2I', 0x52880001, 0x52800022))
+    while i >= 0:
+        if i % 4 == 0 and i >= 4 and struct.unpack_from('<I', d, i - 4)[0] & 0xfffffc1f == 0x53124400:
+            out.append(i - 4)
+        i = d.find(tail, i + 1)
+    return out
+
+
+def fix_object(d, symbol, skip, old, new):
+    """Replace instructions at an offset in one function after matching the old ones."""
+    secs, sym = sections(d)
+    hits = []
+    for i in range(sym[1]):
+        x, kind, sect, _, va = struct.unpack_from('<IBBHQ', d, sym[0] + 16 * i)
+        if not kind & 0xe0 and kind & 0xe == 0xe and d[sym[2] + x:d.index(b'\0', sym[2] + x)].decode() == symbol:
+            hits.append((va, sect))
+    if len(hits) != 1:
+        raise SystemExit('fix target not unique: ' + symbol)
+    va, sect = hits[0]
+    _, base, size, off, _, _ = secs[sect - 1]
+    at = off + va - base + skip
+    if va + skip + 4 * len(old) > base + size or struct.unpack_from(f'<{len(old)}I', d, at) != old:
+        raise SystemExit('fix target has other code: ' + symbol)
+    return d[:at] + struct.pack(f'<{len(new)}I', *new) + d[at + 4 * len(new):]
 
 
 def main():
@@ -227,7 +274,19 @@ def main():
         list(pool.map(compile_unit, UNITS))
     if sorted(kalloc_records((objs / UNITS[-1][2]).read_bytes())) != sorted(base_records):
         raise SystemExit('kalloc type records changed: full build needed')
-    run([a.llvm / 'llvm-ar', 'r', archive, *(objs / m for _, _, m in UNITS)])
+    fixed = []
+    if SOURCE_FIX in (a.source / 'xnu/a52q/apply.py').read_text():
+        for member in dict.fromkeys(f[0] for f in OBJECT_FIXES):
+            run([a.llvm / 'llvm-ar', 'x', archive, member], cwd=a.work)
+            data = (a.work / member).read_bytes()
+            for m, symbol, skip, old, new in OBJECT_FIXES:
+                if m == member:
+                    data = fix_object(data, symbol, skip, old, new)
+            if cut_addresses(data):
+                raise SystemExit('unfixed copies of the page-address bug in ' + member)
+            (objs / member).write_bytes(data)
+            fixed.append(member)
+    run([a.llvm / 'llvm-ar', 'r', archive, *(objs / m for m in [u[2] for u in UNITS] + fixed)])
     if run([a.llvm / 'llvm-ar', 't', archive]) != order:
         raise SystemExit('archive member order changed')
     (a.work / 'chkstk.s').write_text(CHKSTK)
@@ -255,7 +314,7 @@ def main():
     result = hashlib.sha256(out.read_bytes()).hexdigest()
     (a.work / 'SHA256SUMS').write_text(f'{result}  {NAME}\n')
     (a.work / 'relink.json').write_text(json.dumps({'target': 'A52Q', 'base_kernel_sha256': digest, 'kernel_sha256': result,
-        'units': [u[0] for u in UNITS], 'sources_sha256': {n: hashlib.sha256(staged(a.source, n).encode()).hexdigest() for n in STAGED},
+        'units': [u[0] for u in UNITS], 'object_fixes': fixed, 'sources_sha256': {n: hashlib.sha256(staged(a.source, n).encode()).hexdigest() for n in STAGED},
         'status': 'locally relinked with upstream clang and ld64; no CTF/dSYM; no boot claim'}, indent=2) + '\n')
     print(result)
 

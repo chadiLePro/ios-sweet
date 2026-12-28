@@ -1,3 +1,19 @@
+# V89r28 (2026-12-28): FREEZE CAUSE FOUND AND FIXED IN SOURCE, NOT YET TESTED ON THE PHONE
+
+- iOS trial 4 (kernel c1c0823d, BOOT afa088be, /var 38791ea1): user froze at 16:21. RAM log saved. OBSERVED:
+  "A52PN1 cpu=6 phystokv_range: illegal PA: 0xedb8c000; phys base 0x106000000" at up~215 s; A52KM1 last step 2.0
+  (NativeAdrenoMethodBoAlloc entered, not finished), i.e. the first write-combined GPU buffer.
+- CAUSE: osfmk/arm/pmap/pmap.c pmap_sync_page_attributes_phys shifts a 32-bit page number (pp << PAGE_SHIFT), losing
+  address bits 32+. All A52 kernel RAM is above 4 GiB, so any page leaving COPYBACK this way panics. The real page
+  0x1edb8c000 is an inference from the code (bit 32 lost). Not GPU hardware, not the local compiler (same in #241).
+- FIX: apply.py widens the shift; a52q_local_relink.py patches the same instruction in the prebuilt pmap.o in all
+  THREE places (the compiler inlined it into pmap_set_cache_attributes_internal and
+  pmap_update_compressor_page_internal) and refuses if any copy remains. New tests/test_a52q_local_relink.py.
+- Kernel eb271a30 = c1c0823d + 3 instructions + UUID (25 bytes differ, nothing else). Suite: 227 tests, only the 3
+  known harness modules fail.
+- /var after trial 4: 65b5d718, captured with a changed-pieces copy (306 of 4096 MiB, 143 s, full hash matches the phone).
+- Next: put /var back to 38791ea1, write the new image, then test Safari. Whether Metal works past this point is unknown.
+
 # IOS TRIAL 3, V89r27 LOCAL KERNEL (2026-12-28): BOOTS, SAME FREEZE, RAM LOG LOST
 
 - Kernel c1c0823d (tools/a52q_local_relink.py), BOOT afa088be, /var 38791ea1. The locally built kernel boots iOS; GPU

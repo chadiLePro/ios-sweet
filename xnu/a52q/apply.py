@@ -446,6 +446,11 @@ static void a52q_early_map_final(void)
     replace('osfmk/arm64/arm_vm_init.c', '\tset_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);',
             '#if defined(A52Q)\n\tsweet_early_relocate(A52Q_EARLY_VA + (A52Q_RAMLOG_BASE & (ARM_TT_L2_SIZE - 1)));\n#endif\n'
             '\tset_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);')
+    # V89r28: pp is 32 bits, so the shift dropped address bits 32+. All A52 kernel
+    # RAM is above 4 GiB: the first write-combined GPU buffer panicked
+    # ("phystokv_range: illegal PA: 0xedb8c000", really 0x1edb8c000).
+    replace('osfmk/arm/pmap/pmap.c', 'flush_dcache((vm_offset_t) (pp << PAGE_SHIFT), PAGE_SIZE, TRUE);',
+            'flush_dcache((vm_offset_t)pp << PAGE_SHIFT, PAGE_SIZE, TRUE);')
     # V79: on V78 the IOKit service root stayed busy forever (configd's
     # InterfaceNamer never saw *QUIET*, so Settings > About hung). The hold
     # taken in StartIOKitMatching is released only when the IOKit daemon
