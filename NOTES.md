@@ -1,4 +1,28 @@
-# ACTIVE HANDOFF: V89r29 BUILT ON THE PC, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: IOS TRIAL 6, V89r29 (2026-12-28): GPU LOST AT ~350 s, SAFARI HANG LOCATED
+
+BOOT 6297f6f8 is still installed. /var is now bdb8bd52 (backup phone-backup/ios-var-after-metal6.hfs.img, full hash
+matches the phone); it must be reset before any boot. Original BOOT not restored. User: froze in Safari after Metal.
+
+OBSERVED:
+- The kernel stayed alive (ping, touch, heartbeats to 702 s). "present OFF after 721 frames (fence timeout 0x12d1 0x2)"
+  between 330 and 360 s; backboardd then got DeviceLost on every command buffer and crashed (SIGSEGV at 0x308 in
+  CA::OGL::AsynchronousDispatcher::renderer) at 08:17:18. The new backboardd (393) opened the GPU and its main thread
+  stayed in an IOConnectCallStructMethod called from the driver. No swaps from 390 s on.
+- Safari helper: both watch samples (pids 306, 383) show the main thread in AudioSession -> xpc
+  send_message_with_reply_sync. 306 was ended as unresponsive; 383 was not, and mediaserverd 384, the one instance
+  that did not crash, handled an audio session for it at 344.5 s.
+- mediaserverd: 48 crashes. Before Metal the old GLContext SIGSEGV; with Metal SIGABRT,
+  "-[NBLibrary externFunctionNames]: unrecognized selector", about 3 s after start.
+- Present: avg 2.9 ms at n=539 (trial 5: 12.8 ms over 2710 frames, 180 MHz). Workloads were not the same.
+  The "perf level 4 ACKED" line was not found: the RAM ring had already overwritten it.
+SUSPECTED, not separated: the GPU stop comes from mediaserverd's Metal work, or from 430 MHz.
+UNKNOWN: the CP registers at the hang (a52m_hang logs only to the RAM console, overwritten).
+
+Next: keep mediaserverd off Metal and stop its shader preload instead (CMCapture reads preload_shaders_mask from
+com.apple.coremedia; that plist does not exist on /var, so it needs the HFS+ add-file tool, which the apps need too).
+Write a52m_hang registers and the perf ACK to a52q-dev.log.
+
+# (previous) V89r29 BUILT ON THE PC (2026-12-28)
 
 Built, tests run, not tried on the phone. BOOT still holds V89r28 (8c70e60d), /var is ff01cfef (after trial 5).
 
