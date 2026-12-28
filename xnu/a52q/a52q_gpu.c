@@ -188,6 +188,8 @@ int a52q_v2_wait(uint32_t fence, uint64_t timeout_ns);
 uint32_t a52q_v2_faults(void);
 uint64_t a52q_v2_timestamp(void);
 extern int a52q_accel_start(void);
+extern void a52q_kt_start(void); /* a52q_data_proxy.c, V89r27 */
+extern void a52q_km(unsigned method, unsigned step, uint64_t arg);
 
 #define A52G_GCC_PA        0x00100000u
 #define A52G_GCC_LEN       0x80000u
@@ -2619,6 +2621,8 @@ a52g_phase10(void)
 	a52g_log("A52GPU: step 23 next: NativeAdreno core: table pool, 39-bit map at %#llx, IB submit with a fence\n",
 	    (unsigned long long)GVA_V2_TEST);
 	a52g_sleep(31000);
+	a52q_kt_start();
+	a52q_km(110, 0, 0);
 	a52g_log("A52GPU: v2 awake, GX state next\n");
 	if (!a52g_gx_state("before-v2")) {
 		return false;
@@ -2648,8 +2652,10 @@ a52g_phase10(void)
 	uint32_t dws = (uint32_t)(sizeof(ib) / 4u);
 	a52g_log("A52GPU: v2 window %s, map %s, tables %u used; IB submit next\n", win ? "ok" : "FAILED",
 	    mapped ? "ok" : "FAILED", a52m.tnext >> 12);
+	a52q_km(110, 1, mapped);
 	uint32_t fence = mapped ? a52q_v2_submit(&base, &dws, 1u, &busy) : 0;
 	int waited = fence ? a52q_v2_wait(fence, 100ull * NSEC_PER_MSEC) : -1;
+	a52q_km(110, 2, (uint32_t)waited);
 	uint32_t got = a52g_pr(POOL_V2_DST);
 	a52g_log("A52GPU: v2 self test: window %#llx+%#llx map %s fence %u wait %d (done %u) marker %#x want %#x %s; tables %u used\n",
 	    (unsigned long long)base, (unsigned long long)size, mapped ? "ok" : "FAILED", fence, waited,
@@ -2671,6 +2677,7 @@ a52g_phase10(void)
 		return false;
 	}
 	int published = a52q_accel_start();
+	a52q_km(110, 9, (uint32_t)published);
 	a52g_log("A52GPU: v2 accelerator %s\n", published > 0 ? "published (sweetmtl)" :
 	    published == 0 ? "not published (sweetmtl=0)" : "FAILED to publish");
 	return true;

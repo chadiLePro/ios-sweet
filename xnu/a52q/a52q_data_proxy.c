@@ -307,9 +307,12 @@ void a52q_kp_val(unsigned which,uint32_t value)
     if (which==0) a52kp_sel=value; else a52kp_pw=value;
 }
 /* V89r26 GPU user-client trace. The machine stopped ~11 ms after the relaunched
- * backboardd opened the GPU, before any map or submit. For the first 30 s after
- * the kick, keep the last 6 steps "ms/cpu/method.step/arg" in late slot 5.
- * method: NativeAdrenoMethod*, 100 open, 101 clientMemoryForType, 102 free.
+ * backboardd opened the GPU, before any map or submit. V89r27: with the UI up it
+ * stopped at 205-210 s, when the accelerator is published, before the kick was
+ * armed; so a52q_kt_start() (GPU phase 10) now starts all the late traces. For
+ * 60 s from there, keep the last 6 steps "ms/cpu/method.step/arg" in slot 5.
+ * method: NativeAdrenoMethod*, 100 open, 101 clientMemoryForType, 102 free,
+ * 110 GPU phase 10 (0 awake, 1 before submit, 2 fence waited, 9 published).
  * step: 0 enter, 1 buffer allocated, 2 buffer zeroed, 9 return. */
 static volatile uint32_t a52km_seq;
 static struct {uint32_t ms,cpu,method,step; uint64_t arg;} a52km_ring[6];
@@ -318,7 +321,7 @@ void a52q_km(unsigned method,unsigned step,uint64_t arg)
 {
     if (!__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE)) return;
     uint32_t ms=a52kt_ms();
-    if (ms>30000) return;
+    if (ms>60000) return;
     uint32_t seq=__atomic_fetch_add(&a52km_seq,1U,__ATOMIC_ACQ_REL),i=seq%6;
     a52km_ring[i].ms=ms;
     a52km_ring[i].cpu=(uint32_t)cpu_number();
@@ -357,6 +360,9 @@ static void a52kt_arm(int pid)
     thread_t thread;
     if (kernel_thread_start(a52kt_watchdog,NULL,&thread)==KERN_SUCCESS) thread_deallocate(thread);
 }
+/* V89r27: start the traces without a pid; the kick sets it later. */
+void a52q_kt_start(void);
+void a52q_kt_start(void) {a52kt_arm(-1);}
 static int a52v_kick_proc(proc_t p,void *arg);
 static int a52v_kick_proc(proc_t p,void *arg)
 {

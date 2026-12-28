@@ -1,3 +1,19 @@
+# IOS TRIAL 2: HOME SCREEN + SAFARI ON THE REPAIRED PANEL, FREEZE BEFORE THE KICK (2026-12-28)
+
+- BOOT ac478c5c (real boot-args, no ignition level, kernel 25a81e6c), /var e28e58fa. User: iOS came up, touch worked,
+  they were in Safari when it froze at ~15:15 (left TWRP 15:12:01). Log: 0 dlopen failures, swaps 309 at t=180.
+- Last heartbeat up=205 with kick=0/-/0: the Metal kick had NOT started; no A52KT1/A52KP1/A52KM1 lines. So the
+  2026-12-28 idea "the backboardd restart causes the freeze" is wrong or incomplete.
+- Timing: step 23 at 16:02:57-58 + 31 s sleep = v2 self test/accelerator publish at ~208 s; stop between 205 and 210 s.
+  MobileSafari 291 spawned at 194.2 s, WebContent 292 at 195.4 s. /var/local/mtl2-clients = SpringBoard, MobileSafari,
+  com.apple.WebKit.GPU (backboardd always). Trial 1 stopped ~11 ms after backboardd opened the GPU.
+- GUESS (not proven): the first real client that opens the GPU while the UI runs stops the kernel. Phase 10 itself is
+  not excluded. A no-kick image alone would then not be enough while Safari/SpringBoard are listed.
+- V89r27: a52q_kt_start() starts the late traces in GPU phase 10 instead of at the kick; A52KM1 has method 110 steps for
+  phase 10 and covers 60 s. Tests: 224, only the 3 known harness modules fail. NOT built.
+- State: BOOT on the phone is still ac478c5c; /var after the run 86df815e (captured, dirty, no repair yet).
+- CI: #242 (672b434) attempts 1-4 and #243 (c33ac2f, both Mac types) attempts 1-2 got no runner; both queued again.
+
 # IOS TRIAL 1 ON THE REPAIRED PANEL + V89r26 PANIC CAPTURE (2026-12-28): kernel change committed, NOT built
 
 - BOOT de13f647, kernel 25a81e6c. Observed: Apple logo on the repaired panel for ~7 min, no Home Screen, swaps=0.
