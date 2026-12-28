@@ -101,6 +101,16 @@ A52Q_DEV_PREFS_V11 = {
     'local/mtl2-clients': {
         'before_sha256': '032653cdd600f69ade4714de1c4457fc9cf6580e2bfcace0a6ec09aa19da72c2',
         'after_sha256': 'fc17a138d19cfdb9ab1bbb3e1e10efb90334b0da5949fe8bd600cc345d072545'}}
+# V89r31: both LaunchServices stores invalidated again (magic bdsl->xdsl, one byte each), on the /var with all 32 apps.
+# iOS only registers the wallpaper extensions of its frameworks in a full rebuild. V85's rebuild was not stuck: the
+# logs show it at 5 s per system app when the phone was reset after 2 min; the first one took 823 s and finished.
+A52Q_DEV_PREFS_V12 = {
+    'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/com.apple.LaunchServices-4035-v2.csstore': {
+        'before_sha256': 'aac4f843c8da57c270b008c5511f9d7278214db85a999eb2ea55a7a0a6915d8c',
+        'after_sha256': 'fa14c4670c0d1f2ccbb84808e2a52da6db87d3571c6932792ce773d1151329a9'},
+    'mobile/Containers/Data/InternalDaemon/16ABA3AE-1E6E-4EA3-8E87-81543D080B8B/Library/Caches/SystemDataOnly-com.apple.LaunchServices-4035-v2.csstore': {
+        'before_sha256': '6f2b03f8cf4bd750d64a1a251106e9648539848987a8ee2735cf34442a7e6c35',
+        'after_sha256': '51fae0051bda09003d35eba1746dfaca24b6ff7f2860c859c685813c902b721d'}}
 # Folders a marker also adds to (tools/a52q_hfs_add.py), as they are afterwards. Planning recomputes these from the image.
 # staged_system_apps: the 32 apps of the root's /private/var; containers/Bundle: where installd puts them;
 # local/m2v-cache: plus the shaders backboardd and mediaserverd translated in trial 6.
@@ -132,7 +142,7 @@ DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_D
              'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6,
              'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8,
              'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9, 'a52q-dev-prefs-v10': A52Q_DEV_PREFS_V10,
-             'a52q-dev-prefs-v11': A52Q_DEV_PREFS_V11}
+             'a52q-dev-prefs-v11': A52Q_DEV_PREFS_V11, 'a52q-dev-prefs-v12': A52Q_DEV_PREFS_V12}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',
@@ -193,13 +203,20 @@ def validate_runtime_snapshot(snapshot, root_sha256):
         if (snapshot['source_provenance'] != SOURCE_UNRECORDED or
                 any(snapshot.get(k, '') is not None for k in sources)):
             raise ValueError('unrecorded var source must be declared without any source hash')
+    # A capture taken while the trial image is still in BOOT says so: restored is then False, never True.
+    kept = isinstance(snapshot, dict) and 'trial_boot_in_place' in snapshot
+    if kept:
+        keys.add('trial_boot_in_place')
+        if snapshot['trial_boot_in_place'] is not True or unrecorded:
+            raise ValueError('invalid trial BOOT record')
     if (not isinstance(snapshot,dict) or set(snapshot)!=keys or
         snapshot['format']!='a52q-runtime-var-v1' or snapshot['target']!='/dev/block/sda31' or
         type(snapshot['offset_bytes']) is not int or snapshot['offset_bytes']!=ROOT_BYTES or
         type(snapshot['bytes']) is not int or snapshot['bytes']!=DATA_BYTES or
         snapshot['root_sha256']!=root_sha256 or not digest_valid(root_sha256) or
         any(not digest_valid(snapshot[k]) for k in ('sha256',)+(() if unrecorded else sources)) or
-        any(snapshot[k] is not True for k in ('root_preserved','original_boot_restored','other_file_data_preserved'))):
+        any(snapshot[k] is not True for k in ('root_preserved','other_file_data_preserved')) or
+        snapshot['original_boot_restored'] is not (not kept)):
         raise ValueError('unverified or out-of-range runtime var snapshot')
     if skip in ADDED_TREES and snapshot['development_added_trees'] != ADDED_TREES[skip]:
         raise ValueError('unrecognized added folders')

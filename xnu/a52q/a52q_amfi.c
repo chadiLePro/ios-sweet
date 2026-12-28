@@ -833,7 +833,45 @@ static const amfi_t a52q_diagnostic_amfi = {
     },
 };
 static uint64_t a52q_sandbox_seen;
-static int a52q_sandbox_syscall(struct proc *p, int call, __unused user_addr_t arg)
+/*
+ * Sandbox extensions for this permissive policy. libsystem_sandbox (20H392) passes a struct of u64:
+ *   5 issue:   [0] class, [1] type, [2] path/data, [3] flags, [4] token buffer (0x800 bytes), [5] pid, [6] pidversion
+ *   6 consume: [0] token, [1] length with NUL, [2] int64 handle out
+ *   7 release: [0] handle
+ * Nothing here is denied, so a token carries no rights; it only lets clients finish their hand-over
+ * (TCC grants, poster and photo files) instead of treating ENOENT as "access denied".
+ */
+#define A52Q_SBEXT_PREFIX "a52q-ext;"
+#define A52Q_SBEXT_MAX 0x800
+static int64_t a52q_sbext_next;
+static int a52q_sbext_issue(user_addr_t arg)
+{
+    uint64_t a[7];
+    char name[128], token[sizeof(A52Q_SBEXT_PREFIX) + 20 + sizeof(name)];
+    size_t got = 0;
+    int error = copyin(arg, a, sizeof(a));
+    if (error) return error;
+    if (!a[0] || !a[4]) return EINVAL;
+    error = copyinstr((user_addr_t)a[0], name, sizeof(name), &got);
+    if (error) return error;
+    int n = snprintf(token, sizeof(token), A52Q_SBEXT_PREFIX "%llx;%s", (unsigned long long)a[1], name);
+    if (n <= 0 || (size_t)n >= sizeof(token)) return ENAMETOOLONG;
+    return copyout(token, (user_addr_t)a[4], (size_t)n + 1);
+}
+static int a52q_sbext_consume(user_addr_t arg)
+{
+    uint64_t a[3];
+    char head[sizeof(A52Q_SBEXT_PREFIX) - 1];
+    int error = copyin(arg, a, sizeof(a));
+    if (error) return error;
+    if (!a[0] || !a[2] || a[1] <= sizeof(head) || a[1] > A52Q_SBEXT_MAX) return EINVAL;
+    error = copyin((user_addr_t)a[0], head, sizeof(head));
+    if (error) return error;
+    if (memcmp(head, A52Q_SBEXT_PREFIX, sizeof(head)) != 0) return EINVAL;
+    int64_t handle = __c11_atomic_fetch_add((_Atomic int64_t *)&a52q_sbext_next, 1, __ATOMIC_RELAXED) + 1;
+    return copyout(&handle, (user_addr_t)a[2], sizeof(handle));
+}
+static int a52q_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
 {
     if (call >= 0 && call < 64 && !(a52q_sandbox_seen & (1ULL << call))) {
         a52q_sandbox_seen |= 1ULL << call;
@@ -842,9 +880,11 @@ static int a52q_sandbox_syscall(struct proc *p, int call, __unused user_addr_t a
         printf("A52Q Sandbox: %s op %d\n", name, call);
     }
     switch (call) {
-    case 4:
     case 5:
+        return a52q_sbext_issue(arg);
     case 6:
+        return a52q_sbext_consume(arg);
+    case 4:
     case 0x43:
         return ENOENT;
     default:

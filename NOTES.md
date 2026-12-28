@@ -1,4 +1,4 @@
-# ACTIVE HANDOFF: TRIAL 7 DONE (BEST SO FAR), V89r31 TOUCH KERNEL BUILT, NOT WRITTEN (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 7 DONE (BEST SO FAR), V89r31b READY FOR TRIAL 8, NOT WRITTEN (2026-12-28)
 
 Phone: TWRP, still V89r30. Do not boot iOS again before /var is replaced.
 /var after trial 7: phone-backup/ios-var-after-metal7.hfs.img da598765... (PC hash = phone hash). Not repaired yet. USE IT AS THE
@@ -19,9 +19,31 @@ V89r31 (source + kernel 58cbeb44..., 55 tests OK, not on the phone): a52q_touch.
 half-bit 2 us with fallback to 5 us, checks every 2/5 ms, landing/lifting reported at once, moves at least every 6 ms, read
 time in the log. Boot-arg a52qtouchhalf=5 restores the nominal old edge time. a52q_local_relink.py now also builds touch.
 
-NEXT: repair /var; wallpaper: ExtensionKit feature-flag override on /var; mediaserverd crash reason (trial 7 has no new
-report for it); null texture reads; Safari; Sandbox ops 5/6 for Photos (user says all apps but Safari work: recheck need).
+# V89r31b PREPARED FOR TRIAL 8, NOT WRITTEN (needs the user's yes)
 
+Image images/a52q-ios-metal8-UNTESTED.img 91b8b9f0..., kernel 682a3e95... (touch fix + sandbox tokens), root unchanged
+(b758c19c), /var ios-var-metal8-reseed.hfs.img 17e97e90... Boot args unchanged. 248 tests, same 3 modules fail as before.
+Phone checked read-only: BOOT 96105160, root b758c19c, /var da598765 (all as recorded).
+
+WALLPAPER, CAUSE (from the decoded trial 7 logs):
+1. PosterBoard ran without crashing while no provider was registered (pid 248, 96 s). After the Weather app brought
+   com.apple.weather.poster (211 s) it resolved the default wallpaper correctly (7400, iOS 16 collection) and then trapped
+   in activateWithSelectedLockPath: each time: the provider for that wallpaper (CollectionsPoster) is not registered.
+2. Framework extensions are only registered in a full LaunchServices rebuild. Trial 7's migration did not start one
+   (lsd: "no rebuild is in progress, so why is our migrator running?") because the store counted as seeded.
+3. The extension-point cache loads since V85 (124 points registered in trial 7), so the ExtensionKit flag override
+   planned for V84 is NOT needed.
+CORRECTION, V85: its rebuild was not stuck. Special-1a shows it at 5 s per system app when the phone was reset at about
+2 min. The first rebuild ever (Special-03) took 93 s -> 916 s = 823 s and finished: 155 system apps at 5.0 s each,
+placeholders 0.06 s. The 5 s wait starts right after container_set_code_signing_info_for_identifier; cause NOT found.
+=> Trial 8: expect NO UI for about 15 min on the first boot. Do not reset it before 25 min. Interrupted = starts over.
+Extensions (about 500) may add time: unknown.
+
+SANDBOX (a52q_amfi.c): ops 5 and 6 (issue/consume) now return a token and a handle; before, ENOENT. Seen failing in trial 7:
+TCC AddressBook grants, poster paths ("cannot extend access ... errno=2"). Whether this fixes Photos is untested.
+/var record: a capture taken with the trial image still in BOOT now says trial_boot_in_place, original_boot_restored false.
+
+STILL OPEN: Safari pages, null texture reads (black patches), mediaserverd abort reason, CommCenter loop, 5 s wait.
 # TRIAL 7 PREPARATION: V89r30 (2026-12-28)
 
 Phone: TWRP. Written with the user's yes, each read back in full: /var 8761ecb3, root b758c19c, BOOT 96105160.
