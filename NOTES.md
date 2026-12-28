@@ -1,4 +1,23 @@
-# V89r28 (2026-12-28): FREEZE CAUSE FOUND AND FIXED IN SOURCE, NOT YET TESTED ON THE PHONE
+# IOS TRIAL 5, V89r28 (2026-12-28): METAL RUNS, NO FREEZE; WEB PAGES BLACK, GPU AT 180 MHz
+
+- BOOT 8c70e60d (kernel eb271a30), /var 38791ea1. Ran ~17.5 min (left TWRP 16:34:53, back 16:53:00). User: 0 freezes;
+  black screen at ~3.5 min, spinner, then the lock screen (the planned Metal kick). The V89r28 fix holds.
+- OBSERVED in /var/local/mtl2.log: backboardd "device Turnip Adreno (TM) 618 in 2115 ms", SpringBoard "in 4987 ms".
+  Phase 10 gate met, v2 self test ok, present checks 0/64, 2710 presents, no GPU fault or hang line in a52q-dev.log.
+- RAM log LOST (no console-ramoops-0 in TWRP; probably a longer power cut). /var logs used instead.
+- WEB PAGES BLACK. OBSERVED (launchd.log): MobileSafari SIGKILLs com.apple.WebKit.GPU 3.07/3.07/3.08 s after each
+  spawn (3 of 3). It logged nothing to mtl2.log. INFERENCE: a ~3 s WebKit responsiveness limit, and the Metal device
+  open (2-5 s elsewhere) blocks the helper; a hang in the open is not excluded.
+- SLOW. OBSERVED: DCVS is set once to level 1 = 180 MHz (of 825) with bandwidth vote 0 and never raised. The present
+  copy took ~2.4 ms before Metal and ~15 ms per frame after (marginal average); CoreAnimation now shares the GPU.
+- Control Center background is flat light grey (user photo). Cause unknown. There is no wallpaper on this /var.
+- Network: PC adapter is now "Ethernet 4"; ICS had to be moved from Ethernet 3. Then ping 1 ms, the phone set its date
+  from the network (07:46 PST) and Safari cached real data. Before that the clock starts at 1969-12-31 16:00 PST.
+- /var after: ff01cfef, captured as ios-var-after-metal5 (443 of 4096 MiB changed, 120 s, full hash matches).
+- Next: (1) boot-arg for the GPU level, start with a middle step; (2) find what the device open spends its time on,
+  or let WebKit.GPU run without Metal; (3) log WebKit.GPU's open.
+
+# V89r28 (2026-12-28): FREEZE CAUSE FOUND AND FIXED IN SOURCE, TESTED IN TRIAL 5 (ABOVE)
 
 - iOS trial 4 (kernel c1c0823d, BOOT afa088be, /var 38791ea1): user froze at 16:21. RAM log saved. OBSERVED:
   "A52PN1 cpu=6 phystokv_range: illegal PA: 0xedb8c000; phys base 0x106000000" at up~215 s; A52KM1 last step 2.0
