@@ -1199,7 +1199,7 @@ a52g_votes(void)
 {
 	/* RPMh VLVL per GPU level (gpucc-sdmmagpie gfx3d rate_max, sdmmagpie-gpu.dtsi
 	 * 180..825 MHz) with kgsl's off level first; GMU levels off and 200 MHz. */
-	static const uint16_t gx_vlvl[A52G_GX_LEVELS] = { 0, 48, 64, 128, 192, 256, 320, 384, 416 };
+	static const uint16_t gx_vlvl[A52G_GX_LEVELS] = { 0, 48, 64, 128, 192, 256, 320, 384, 384 };
 	static const uint16_t cx_vlvl[A52G_GMU_LEVELS] = { 0, 48 };
 	uint16_t gfx[16], cx[16], mx[16];
 	unsigned ngfx = 0, ncx = 0, nmx = 0;
@@ -1292,7 +1292,7 @@ a52g_gfx_rail_on(void)
 static bool
 a52g_hfi_tables(void)
 {
-	static const uint32_t gx_khz[A52G_GX_LEVELS] = { 0, 180000, 267000, 355000, 430000, 565000, 650000, 800000, 825000 };
+	static const uint32_t gx_khz[A52G_GX_LEVELS] = { 0, 180000, 267000, 355000, 430000, 565000, 650000, 750000, 750000 };
 	static const uint32_t cx_khz[A52G_GMU_LEVELS] = { 0, 200000 };
 	static uint32_t msg[160];
 	uint32_t val = 0;
@@ -2871,8 +2871,9 @@ a52q_v2_timestamp(void)
 }
 
 /* a52qgpuperf=N (default 1 = 180 MHz, unchanged): GPU level for running clients,
- * 2 267, 3 355, 4 430, 5 565 MHz. Capped at 565 MHz (nominal voltage): nothing
- * here watches the temperature. Same DCVS request as step 11, sent after every
+ * 2 267, 3 355, 4 430, 5 565 MHz, and at most that here (nominal voltage). 6 (650)
+ * and 7 (750, this phone's own maximum: kgsl speed bin 5) are only reached by
+ * a52g_heat_thread, which reads the temperature. Same DCVS request as step 11, sent after every
  * earlier gate passed at 180 MHz; without an ACK the GMU keeps its level. */
 #define A52G_PERF_CAP 5u
 static void
@@ -2893,6 +2894,125 @@ a52g_perf_raise(void)
 	a52g_log("A52GPU: perf level %u %s return %#x\n", perf, ok ? "ACKED" : "TIMEOUT", a52g_gmu_rd(GMU_DCVS_RETURN));
 	a52g_oob_clear(OOB_DCVS);
 	(void)a52g_gx_state("after-perf");
+}
+
+/* V89r33: GPU level by temperature. tsens0 (live.dtb: tsens@c222000, TM 0xc263000,
+ * qcom,tsens24xx), sensors 13 and 14 = gpuss-0/1; Linux tsens2xxx.c: TM + 0xa0 + 4n,
+ * bit 21 valid, bits 11:0 signed 0.1 degC. Read only. Stock Android throttles the GPU
+ * at 95 degC; this steps down from 80. */
+#define A52G_TSENS_PA   0x0c263000u
+#define A52G_HEAT_TOP   7u
+static vm_offset_t a52g_tsens;
+
+/* The hotter GPU sensor in 0.1 degC; -1 if either reading is not usable. */
+static int
+a52g_heat(uint32_t s0, uint32_t s1)
+{
+	int hot = -1;
+	const uint32_t s[2] = { s0, s1 };
+	for (unsigned i = 0; i < 2u; ++i) {
+		int t = (int)(s[i] & 0xfffu);
+		if (!(s[i] & (1u << 21)) || t < 50 || t > 1300) {
+			return -1;              /* also negative values: not a running phone */
+		}
+		hot = t > hot ? t : hot;
+	}
+	return hot;
+}
+
+/* The level for the next second. No reading: never above 565 MHz. */
+static unsigned
+a52g_heat_level(unsigned level, unsigned top, int heat)
+{
+	if (heat < 0) {
+		return level > A52G_PERF_CAP ? A52G_PERF_CAP : level;
+	}
+	if (heat >= 950) {
+		return 1u;
+	}
+	if (heat >= 880) {
+		return level > 3u ? 3u : level;
+	}
+	if (heat >= 800) {
+		return level > 3u ? level - 1u : level;
+	}
+	return heat < 720 && level < top ? level + 1u : level;
+}
+
+static bool
+a52g_perf_request(unsigned level)
+{
+	uint32_t check = 1u << (OOB_DCVS + 24u);
+	lck_mtx_lock(a52m.lock);                /* not during a recovery */
+	bool ok = false;
+	if (a52m.ready && !a52m.hung) {
+		a52g_gmu_wr(GMU_DCVS_ACK_OPTION, 0);
+		a52g_gmu_wr(GMU_DCVS_PERF_SETTING, (level & 0xffu) | (3u << 28));
+		a52g_gmu_wr(GMU_DCVS_BW_SETTING, 0);    /* sweet_rpmh_bcm_max votes the bandwidth */
+		a52g_gmu_wr(GMU_H2G_INTR_SET, 1u << (OOB_DCVS + 16u));
+		ok = a52g_gmu_poll(GMU_G2H_INTR_INFO, check, check, 100);
+		a52g_gmu_wr(GMU_G2H_INTR_CLR, check);
+		ok = ok && a52g_gmu_rd(GMU_DCVS_RETURN) == 0;
+		a52g_oob_clear(OOB_DCVS);
+	}
+	lck_mtx_unlock(a52m.lock);
+	return ok;
+}
+
+static void
+a52g_heat_thread(void *arg, wait_result_t result)
+{
+#pragma unused(arg, result)
+	unsigned top = A52G_DEFAULT_PERF, level, refused = 0, logged = 0;
+	(void)PE_parse_boot_argn("a52qgpuperf", &top, sizeof(top));
+	top = top > A52G_HEAT_TOP ? A52G_HEAT_TOP : top < 1u ? 1u : top;
+	level = top > A52G_PERF_CAP ? A52G_PERF_CAP : top;
+	for (unsigned s = 0;; ++s) {
+		a52g_sleep(1000);
+		uint32_t s0 = 0, s1 = 0;
+		int heat = -1;
+		for (unsigned k = 0; k < 3u && heat < 0; ++k) { /* the valid bit is clear during an update; Linux reads up to 3 times too */
+			if (k) {
+				a52g_sleep(2);
+			}
+			s0 = a52g_rd(a52g_tsens, 0xa0u + 4u * 13u);
+			s1 = a52g_rd(a52g_tsens, 0xa0u + 4u * 14u);
+			heat = a52g_heat(s0, s1);
+		}
+		unsigned next = a52g_heat_level(level, top, heat);
+		if (next != level) {
+			bool ok = a52g_perf_request(next);
+			if (logged < 100u) {
+				++logged;
+				a52g_log("A52GPU: heat %d (0.1 degC): level %u -> %u %s\n", heat, level, next, ok ? "ok" : "REFUSED");
+			}
+			refused = ok ? 0 : refused + 1u;
+			level = ok ? next : level;
+			if (refused >= 5u && heat >= 950) {
+				lck_mtx_lock(a52m.lock);        /* hot and the GMU does not slow down: no more GPU work */
+				if (!a52m.hung) {
+					a52m.hung = true;
+					a52g_log("A52GPU: heat %d and 5 refused requests: GPU work stopped\n", heat);
+				}
+				lck_mtx_unlock(a52m.lock);
+			}
+		}
+		if (s % 30u == 0) {
+			a52g_log("A52GPU: heat %d (0.1 degC, raw %#x %#x) level %u\n", heat, s0, s1, level);
+		}
+	}
+}
+
+static void
+a52g_heat_start(void)
+{
+	thread_t thread;
+	a52g_tsens = ml_io_map_unmappable(A52G_TSENS_PA, 0x200u, VM_WIMG_IO);
+	if (!a52g_tsens || kernel_thread_start(a52g_heat_thread, NULL, &thread) != KERN_SUCCESS) {
+		a52g_log("A52GPU: heat control not started; the GPU stays at 565 MHz or less\n");
+		return;
+	}
+	thread_deallocate(thread);
 }
 
 /* Phase 10 (level 13): right after phase 9, same OOB_GPU hold. Step 23: the
@@ -2964,6 +3084,7 @@ a52g_phase10(void)
 		return false;
 	}
 	int published = a52q_accel_start();
+	a52g_heat_start();
 	a52q_km(110, 9, (uint32_t)published);
 	a52g_log("A52GPU: v2 accelerator %s\n", published > 0 ? "published (sweetmtl)" :
 	    published == 0 ? "not published (sweetmtl=0)" : "FAILED to publish");

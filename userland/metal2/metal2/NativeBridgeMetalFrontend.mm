@@ -528,6 +528,8 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
 - (NSDictionary *)functionConstantsDictionary {return @{};}
 - (NSArray *)vertexAttributes {return @[];}
 - (NSArray *)stageInputAttributes {return @[];}
+// Core Image asks for this MTLType and accepts nil (unknown).
+- (id)returnType {return nil;}
 - (NSInteger)patchControlPointCount {return 0;}
 - (MTLPatchType)patchType {return MTLPatchTypeNone;}
 @end

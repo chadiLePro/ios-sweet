@@ -590,7 +590,7 @@ static void a52v_touch_log_flush(void)
  * held); bytes below the published length are never modified, so the
  * consumer writes them without the lock.
  */
-#define A52V_DEVLOG_BYTES (64u*1024u)
+#define A52V_DEVLOG_BYTES (512u*1024u) /* V89r33: 64 KiB was full after about 7 min */
 static char a52v_devlog_buf[A52V_DEVLOG_BYTES];
 static size_t a52v_devlog_len,a52v_devlog_taken;
 static uint32_t a52v_devlog_dropped;

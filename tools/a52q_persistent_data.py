@@ -115,6 +115,12 @@ A52Q_DEV_PREFS_V12 = {
 A52Q_DEV_PREFS_V13 = {'local/mtl2-clients': {
         'before_sha256': 'fc17a138d19cfdb9ab1bbb3e1e10efb90334b0da5949fe8bd600cc345d072545',
         'after_sha256': 'f236cdbba9a58e115840a6505949455ef17c5dc625f2779d2d5c49f7d974bd7b'}}
+# V89r33: ADDED com.apple.coremedia.plist (b'' = absent) with preload_shaders_mask = 0. CMCapture's FigPreloadShadersInternal
+# reads it: no camera filter prewarm in mediaserverd. That prewarm aborted 60 times in trial 10, and Safari's GPU process
+# waits on mediaserverd's audio session at its start and is ended after 3 s.
+A52Q_DEV_PREFS_V14 = {'mobile/Library/Preferences/com.apple.coremedia.plist': {
+        'before_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        'after_sha256': '9fd045adb974826b2857d75037906474a891d2e3cdc1341d527d9854fb2a3f1a'}}
 # Folders a marker also adds to (tools/a52q_hfs_add.py), as they are afterwards. Planning recomputes these from the image.
 # staged_system_apps: the 32 apps of the root's /private/var; containers/Bundle: where installd puts them;
 # local/m2v-cache: plus the shaders backboardd and mediaserverd translated in trial 6.
@@ -137,6 +143,9 @@ ROOT_REVISIONS = {
     '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
     'fd2c1b8253c78d9fa4847d054656cf72e5ee3d6fa018afd9715615af9fcd934a':
     '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
+    # V89r33: the same tool, also returnType; four blocks from V89r32's root.
+    '47351d306b6df84457fc391ebdf04edf18bed76e5497c3d35065c19b70d49ee0':
+    '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
 }
 
 
@@ -150,7 +159,7 @@ DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_D
              'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8,
              'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9, 'a52q-dev-prefs-v10': A52Q_DEV_PREFS_V10,
              'a52q-dev-prefs-v11': A52Q_DEV_PREFS_V11, 'a52q-dev-prefs-v12': A52Q_DEV_PREFS_V12,
-             'a52q-dev-prefs-v13': A52Q_DEV_PREFS_V13}
+             'a52q-dev-prefs-v13': A52Q_DEV_PREFS_V13, 'a52q-dev-prefs-v14': A52Q_DEV_PREFS_V14}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',

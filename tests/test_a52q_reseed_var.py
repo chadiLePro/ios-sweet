@@ -1,5 +1,7 @@
 """V89r31's /var record: the LaunchServices rebuild edit and an honest BOOT state."""
 import copy
+import hashlib
+import plistlib
 import sys
 import unittest
 from pathlib import Path
@@ -43,6 +45,17 @@ class ReseedVar(unittest.TestCase):
         with self.assertRaises(ValueError):
             data.validate_runtime_snapshot(snapshot(development_migration_skip='a52q-dev-prefs-v13'), ROOT)
         self.assertEqual(set(data.ROOT_REVISIONS.values()), {ROOT})
+
+    def test_no_camera_shader_preload(self):
+        pins = data.A52Q_DEV_PREFS_V14
+        self.assertEqual(list(pins), ['mobile/Library/Preferences/com.apple.coremedia.plist'])
+        self.assertEqual(pins[list(pins)[0]]['before_sha256'], hashlib.sha256(b'').hexdigest())
+        self.assertEqual(pins[list(pins)[0]]['after_sha256'], hashlib.sha256(
+            plistlib.dumps({'preload_shaders_mask': 0}, fmt=plistlib.FMT_BINARY)).hexdigest())
+        data.validate_runtime_snapshot(snapshot(development_migration_skip='a52q-dev-prefs-v14',
+                                                repair_changed_files=copy.deepcopy(pins)), ROOT)
+        with self.assertRaises(ValueError):
+            data.validate_runtime_snapshot(snapshot(development_migration_skip='a52q-dev-prefs-v14'), ROOT)
 
     def test_only_the_two_stores(self):
         self.assertEqual(len(data.A52Q_DEV_PREFS_V12), 2)

@@ -1,7 +1,10 @@
 """GPU phases 1-6: Adreno 618 CX power probe, GMU boot, GX via the GMU, GX registers, zap shader, CP start (docs/A52Q-GPU.md)."""
 import hashlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -115,8 +118,8 @@ class GpuProbeTests(unittest.TestCase):
                        '#define GMU_MX_VOTE_IDX         0x1cbfau', '#define GMU_DCVS_PERF_SETTING   0x1cbfdu',
                        '#define GMU_SPTPRAC_PWR_CLK_STATUS 0x1f8d0u', '#define GX_OFF_BITS             0xc0u',
                        '#define OOB_BOOT_SLUMBER        6u', '#define OOB_DCVS                7u',
-                       '{ 0, 48, 64, 128, 192, 256, 320, 384, 416 }',
-                       '{ 0, 180000, 267000, 355000, 430000, 565000, 650000, 800000, 825000 }',
+                       '{ 0, 48, 64, 128, 192, 256, 320, 384, 384 }',
+                       '{ 0, 180000, 267000, 355000, 430000, 565000, 650000, 750000, 750000 }',
                        'a52g_hfi_send(4u, msg, 43u, &val)', 'a52g_hfi_send(3u, msg, 160u, &val)',
                        'a52g_hfi_send(5u, msg, 1u, &val)', 'msg[18] = 0x60000001u;',
                        '((uint32_t)pri[k] << 16) | (j << 8) | k', '(A52G_DEFAULT_PERF & 0xffu) | (3u << 28)'):
@@ -402,7 +405,7 @@ class GpuProbeTests(unittest.TestCase):
                 for row in re.findall(r'\{([^{}]*)\}', block[:block.index('};')])]
         self.assertEqual([p.hex() for p in pins], ['5a7747e776f96326b4c837986f4c08d161a10be9',
                                                    'e17590bf6469a8217cf227ee629fceb032011586',
-                                                   '2a591d8bdedc0f27af76bd7f256ea04f1acfea52'])
+                                                   '056902708c2ecb6a264cbc0a29a16b4d9974c40e'])
         self.assertIn('i < 3; i++', block)
         for need in ('(blob->csb_flags & CS_VALID)', '!blob->csb_entitlements &&',
                      '!blob->csb_entitlements_blob && !blob->csb_der_entitlements_blob',
@@ -543,7 +546,7 @@ class GpuFirmwareNodeTests(unittest.TestCase):
 class GpuPerfLevel(unittest.TestCase):
     def test_raise_is_opt_in_capped_and_before_the_self_test(self):
         src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
-        fn = src[src.index('a52g_perf_raise(void)\n{'):src.index('/* Phase 10 (level 13)')]
+        fn = src[src.index('a52g_perf_raise(void)\n{'):src.index('/* V89r33: GPU level by temperature')]
         order = [fn.index(s) for s in ('perf = A52G_DEFAULT_PERF', '"a52qgpuperf"', 'perf <= A52G_DEFAULT_PERF', 'return;',
                                        'perf = A52G_PERF_CAP', 'GMU_DCVS_PERF_SETTING', 'a52g_oob(OOB_DCVS', 'a52g_oob_clear(OOB_DCVS)')]
         self.assertEqual(order, sorted(order))
@@ -553,9 +556,59 @@ class GpuPerfLevel(unittest.TestCase):
         self.assertLess(p10.index('a52g_perf_raise();'), p10.index('a52q_accel_start()'))
         self.assertEqual(src.count('a52g_perf_raise();'), 1)
 
+    def test_heat_control_c(self):
+        """The real a52g_heat and a52g_heat_level, compiled and run."""
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('no C compiler')
+        src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
+        code = src[src.index('/* The hotter GPU sensor'):src.index('static bool\na52g_perf_request')]
+        main = """
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#define A52G_PERF_CAP 5u
+%s
+#define V(t) ((1u << 21) | ((uint32_t)(t) & 0xfffu))
+int main(void) {
+    assert(a52g_heat(V(298), V(302)) == 302 && a52g_heat(V(700), V(650)) == 700);
+    assert(a52g_heat(298, V(302)) == -1 && a52g_heat(V(302), 0) == -1 && a52g_heat(V(-100), V(300)) == -1);
+    assert(a52g_heat(0xffffffffu, V(300)) == -1 && a52g_heat(0, 0) == -1);
+    for (unsigned l = 1; l <= 7; l++) for (int h = -1; h <= 1300; h++) {
+        unsigned n = a52g_heat_level(l, 7, h);
+        assert(n >= 1 && n <= 7 && n <= l + 1);
+        if (h < 0) assert(n <= 5);
+        if (h >= 720) assert(n <= l);
+        if (h >= 800 && l > 3) assert(n < l);
+        if (h >= 880) assert(n <= 3);
+        if (h >= 950) assert(n == 1);
+    }
+    assert(a52g_heat_level(5, 7, 400) == 6 && a52g_heat_level(6, 7, 400) == 7 && a52g_heat_level(7, 7, 400) == 7);
+    assert(a52g_heat_level(5, 5, 400) == 5);
+    return 0;
+}
+""" % code
+        with tempfile.TemporaryDirectory() as d:
+            c, exe = Path(d) / 'h.c', Path(d) / 'h'
+            c.write_text(main)
+            subprocess.run([cc, '-Wall', '-Werror', '-o', str(exe), str(c)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    def test_heat_control_never_ends_and_starts_last(self):
+        src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
+        fn = src[src.index('a52g_heat_thread(void *arg'):src.index('a52g_heat_start(void)\n{')]
+        self.assertIn('for (unsigned s = 0;; ++s)', fn)
+        self.assertNotIn('thread_terminate', fn)
+        self.assertIn('a52m.hung = true', fn)
+        self.assertIn('k < 3u && heat < 0', fn)
+        p10 = src[src.index('a52g_phase10(void)\n{'):]
+        self.assertLess(p10.index('a52q_accel_start()'), p10.index('a52g_heat_start();'))
+        accel = (A52Q / 'A52Accelerator.cpp').read_text(encoding='utf-8')
+        self.assertEqual(accel.count('memorystatus_act_on_entitled_task_limit(p);'), 1)
+
     def test_payload_option(self):
         tool = (A52Q.parents[1] / 'tools/a52q_payload.py').read_text(encoding='utf-8')
-        self.assertIn("p.add_argument('--gpu-perf',type=int,default=1,choices=range(1,6)", tool)
+        self.assertIn("p.add_argument('--gpu-perf',type=int,default=1,choices=range(1,8)", tool)
         self.assertIn("(f' a52qgpuperf={a.gpu_perf}' if a.gpu_perf != 1 else '')", tool)
 
 

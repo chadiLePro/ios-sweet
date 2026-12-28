@@ -51,7 +51,7 @@ class Metal7Var(unittest.TestCase):
         with self.assertRaises(ValueError):
             metal.patch(b'\xcf\xfa\xed\xfe' + bytes(1000))
         amfi = (Path(__file__).resolve().parents[1] / 'xnu/a52q/a52q_amfi.c').read_text(encoding='utf-8')
-        self.assertIn('0x2a,0x59,0x1d,0x8b,0xde,0xdc,0x0f,0x27,0xaf,0x76', amfi)
+        self.assertIn('0x05,0x69,0x02,0x70,0x8c,0x2e,0xcb,0x6a,0x26,0x4c', amfi)
 
 
 if __name__ == '__main__':

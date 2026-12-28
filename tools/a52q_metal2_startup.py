@@ -7,6 +7,8 @@ small routine in the zero padding that ends __TEXT and points the method there. 
   - adds -[NBLibrary externFunctionNames] with class_addMethod. mediaserverd sends it and aborted on it, about
     100 times in trial 8. V89r30 had added the method to the class's static list instead. That never worked: its selector
     reference lay outside __objc_selrefs, so the runtime never made it the registered selector.
+  - adds -[NBFunction returnType] returning nil (unknown). Core Image asks for it and mediaserverd aborted on that in
+    trial 10; it handles nil (asks nil for its dataType, 0).
 Only the method's code offset, the padding and the ad hoc signature's hashes of those pages change.
 """
 import hashlib
@@ -15,10 +17,11 @@ import sys
 from pathlib import Path
 
 INPUT = '5fa26028034848baba348edf71a51b8742572019968a24da82c2496d5c8fa614'
-OUTPUT = '1ad0f8b3e1880ef275d475103c41db94427d0c6377fc5c915fdbfa2432e0bb74'
+OUTPUT = '77ca4f7cbb94c641ec8a14833f34af2a7952d1544c28a0a0a48a9bb9b2b5d306'
 ENTRY, OLD_IMP = 0xf5f758, 0x1403c              # NBDeviceMethods' list entry of initLimits, and its `ret`
 SELREF, SELNAME = 0x13232c0, 0x10eeaf2          # "initLimits"
 SEL_REGISTER_NAME, CLASS_ADD_METHOD = 0xf5c180, 0xf5b778        # __stubs
+GET_CLASS = 0xf5bcc4
 NB_LIBRARY = 0x1324578
 EMPTY_ARRAY = 0x8610                            # -[NBFunction stageInputAttributes]: returns the constant empty array
 PADDING, PADDING_END = 0x12cf94c, 0x12d0000     # zeros after __eh_frame
@@ -42,7 +45,19 @@ def routine(at, name, types):
     for reg, target in ((0, NB_LIBRARY), (2, EMPTY_ARRAY), (3, types)):
         code += adrp_add(here(), reg, target)
     code.append(call(CLASS_ADD_METHOD))
-    code += [0xa8c17bfd, 0xd65f03c0]                            # ldp x29, x30, [sp], #16; ret
+    names = name + 28                                           # NBFunction, returnType, @16@0:8
+    code += [0xf81f0ff3]                                        # str x19, [sp, #-16]!
+    code += adrp_add(here(), 0, names)
+    code.append(call(GET_CLASS))
+    code.append(0xaa0003f3)                                     # mov x19, x0
+    code += adrp_add(here(), 0, names + 11)
+    code.append(call(SEL_REGISTER_NAME))
+    code += [0xaa0003e1, 0xaa1303e0]                            # mov x1, x0; mov x0, x19
+    code += adrp_add(here(), 2, at - 8)
+    code += adrp_add(here(), 3, types)
+    code.append(call(CLASS_ADD_METHOD))
+    code += [0xf84107f3,                                        # ldr x19, [sp], #16
+             0xa8c17bfd, 0xd65f03c0]                            # ldp x29, x30, [sp], #16; ret
     return struct.pack(f'<{len(code)}I', *code)
 
 
@@ -80,13 +95,14 @@ def patch(source):
     if (word(EMPTY_ARRAY) & 0x9f00001f != 0x90000000 or word(EMPTY_ARRAY + 4) & 0xffc003ff != 0xf9400000 or
             word(EMPTY_ARRAY + 8) != 0xd65f03c0):
         raise ValueError('unexpected code at the borrowed method')
-    strings = b'externFunctionNames\0@16@0:8\0'
+    strings = b'externFunctionNames\0@16@0:8\0NBFunction\0returnType\0'
     name = (PADDING + 15) & ~15
-    at = (name + len(strings) + 15) & ~15
+    at = ((name + len(strings) + 15) & ~15) + 16                # the 8 bytes before it: mov x0, #0; ret
     code = routine(at, name, name + 20)
     if any(data[PADDING:PADDING_END]) or at + len(code) > PADDING_END:
         raise ValueError('padding in use')
     data[name:name + len(strings)] = strings
+    data[at - 8:at] = struct.pack('<2I', 0xd2800000, 0xd65f03c0)
     data[at:at + len(code)] = code
     struct.pack_into('<i', data, ENTRY + 8, at - (ENTRY + 8))
     _, _, hashes, slots, limit = code_directory(data)

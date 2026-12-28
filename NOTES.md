@@ -1,4 +1,36 @@
-# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), TRIAL 9 (V89r32) PANICKED AT 52 s, V89r32b WRITTEN FOR TRIAL 10, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 10 DONE (V89r32b), V89r33 BUILT AND STAGED FOR TRIAL 11, NOT WRITTEN (2026-12-28)
+
+Phone: TWRP, still V89r32b (BOOT d8c56cf8, root fd2c1b82), /var dirty after trial 10 = 7ba7d0c9
+(phone-backup/ios-var-after-metal10.hfs.img). Writing needs the user's yes. Do not boot iOS before /var is reset.
+
+TRIAL 10, OBSERVED:
+- User: Photos works, wallpaper previews fixed; still slow, home slow, blurs glitch, most bugs in Safari.
+- OutOfMemory(Device) 0 times (hundreds in trial 8). 565 MHz ACKED. No GPU recovery line.
+- Safari: com.apple.WebKit.GPU 493 was SIGKILLed 3.0 s after start and never opened the GPU. The kernel sample at 1.5-2 s
+  has its main thread in AudioSession > xpc_connection_send_message_with_reply_sync.
+- mediaserverd: 60 crashes on -[NBFunction returnType] (externFunctionNames is fixed), from CMCapture's shader preload.
+- SBRendererService killed 16 times by its memory limit; Pride and Weather posters too. No other process was refused Metal.
+- present gpu_us average rose from 2.2 to 9.5 ms. The payload still had a52qddr=0 (no DDR/LLCC vote), left from a V89r2 test.
+INFERRED: Safari waits on the crashing mediaserverd; the killed renderer causes the missing home wallpaper and bad blurs.
+
+V89r33 (PC tests only, nothing below has run on the phone):
+- HotMetal2: adds -[NBFunction returnType] = nil; Core Image takes nil as type 0 (disassembled). 77ca4f7c, cdhash 05690270.
+- /var marker v14: com.apple.coremedia preload_shaders_mask = 0, so mediaserverd skips that preload.
+- A52Accelerator.cpp raises each GPU client's memory limit to entitled_max_task_pmem=512 MB (only ever raises).
+- a52qddr=0 removed: DDR/LLCC bandwidth vote on again.
+- a52qgpuperf=7: starts at 565 MHz, then 650/750 (this phone's kgsl maximum) by temperature, checked every second.
+  tsens0 sensors 13/14; +1 level below 72 C, -1 from 80, 355 MHz from 88, 180 MHz from 95; no reading = 565 at most;
+  95 C with 5 refused requests stops GPU work. 800/825 MHz removed from the table.
+- a52q-dev.log buffer 512 KiB (64 KiB was full at 420 s).
+Base /var: trial 10 state, fsck repaired. fsck separated two overlapping files (persistent.db-wal, tasks.plist); contents same.
+Kernel 8783222171164aba2a6a7c107a4560ac6ae9bdd58bbded88757649b12c88ba7e
+Root 47351d306b6df84457fc391ebdf04edf18bed76e5497c3d35065c19b70d49ee0 (ios-root-metal11.hfs.img, 4 blocks from fd2c1b82)
+/var ce9893259ba5abd286a633e5b85306dfa24ed1940361b9dae12bf87771d0a61c (ios-var-metal11.hfs.img)
+Image 6cc5463225c05e28fd631226484d803a8f059c4660d73daf5b147a072fb004c8 (images/a52q-ios-metal11-UNTESTED.img)
+Tests: 255 run, 42 modules pass, the same 3 fail (exec_policy, persona_capability, ui_guard_runtime).
+Check after trial 11: "heat" lines, mediaserverd and SBRendererService crashes, WebKit.GPU opening the GPU, gpu_us.
+STILL OPEN: AegirPoster "foreign render pipeline", Draw Color(2) pipeline, date glyphs, CommCenter and speech crash loops.
+# (previous) TRIAL 8 DONE (BEST SO FAR), TRIAL 9 (V89r32) PANICKED AT 52 s, V89r32b WRITTEN FOR TRIAL 10, NOT BOOTED YET (2026-12-28)
 
 Phone: TWRP. V89r32b written with the user's yes, both read back in full: /var a4c96b5a, BOOT d8c56cf8. Root fd2c1b82 unchanged.
 Start with TWRP Reboot > System. One boot only; /var must be reset before another.
