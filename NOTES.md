@@ -1,7 +1,8 @@
-# ACTIVE HANDOFF: TRIAL 10 DONE (V89r32b), V89r33 BUILT AND STAGED FOR TRIAL 11, NOT WRITTEN (2026-12-28)
+# ACTIVE HANDOFF: V89r33 WRITTEN FOR TRIAL 11, NOT BOOTED YET (2026-12-28)
 
-Phone: TWRP, still V89r32b (BOOT d8c56cf8, root fd2c1b82), /var dirty after trial 10 = 7ba7d0c9
-(phone-backup/ios-var-after-metal10.hfs.img). Writing needs the user's yes. Do not boot iOS before /var is reset.
+Phone: TWRP. V89r33 written with the user's yes, all three read back in full: /var ce989325, root 47351d30, BOOT 6cc54632.
+Start with TWRP Reboot > System. One boot only; /var must be reset before another.
+Before: BOOT d8c56cf8, root fd2c1b82, /var 7ba7d0c9 (phone-backup/ios-var-after-metal10.hfs.img, dirty after trial 10).
 
 TRIAL 10, OBSERVED:
 - User: Photos works, wallpaper previews fixed; still slow, home slow, blurs glitch, most bugs in Safari.
