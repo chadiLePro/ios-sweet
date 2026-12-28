@@ -6,10 +6,11 @@ Start with TWRP Reboot > System. One boot only; /var must be reset before anothe
 PHOTOS (user: does not work; not fixed in V89r30). Trial 6 data:
 - OBSERVED: assetsd (26 reports) throws "assetsd requires TCCPhotosService access"; MobileSlideShow (10 reports) asserts in
   PXZoomableInlineHeadersDataSourceManager init. assetsd's signature does carry the TCC allow entry for Photos.
-- OBSERVED (tccd's log): requests reach tccd, then "Failed to issue Sandbox Extension for kTCCService..." and the client
-  gets kTCCErrorDomain 6. Seen for Contacts and others; see trial 6 logs for the Photos line.
-- INFERRED: the kernel has no Sandbox extension issue call, so tccd's grants fail. Next: implement issue/consume/release for
-  tccd's generic extensions in the kernel, then retest Photos, Contacts, Calendar.
+- OBSERVED (tccd's log, last 14 trace files of trial 6): "Failed to issue Sandbox Extension for" AddressBook (336),
+  MediaLibrary, Microphone, Camera (2 each). There is NO Photos line and no kTCCServicePhotos request in those files.
+- OBSERVED (code): a52q_sandbox_syscall returns ENOENT for ops 4, 5, 6 and 0x43.
+- INFERRED: op 5 is extension issue, op 6 consume, so these grants fail in our kernel. That Photos fails for the same reason
+  is SUSPECTED only. Next: confirm the op numbers in libsystem_sandbox, implement them, trace assetsd's own check.
 Conclusions about trial 6 (corrects the section below):
 - OBSERVED: FSR 0x2 = GPU translation fault at the stop. "perf level 4 ACKED return 0" is in a52q-dev.log (430 MHz ran).
 - INFERRED: the GPU context bank had no HUPCF (Linux sets it), so one bad access ended all later ones. The driver also
