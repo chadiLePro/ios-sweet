@@ -1,3 +1,16 @@
+# IOS TRIAL 3, V89r27 LOCAL KERNEL (2026-12-28): BOOTS, SAME FREEZE, RAM LOG LOST
+
+- Kernel c1c0823d (tools/a52q_local_relink.py), BOOT afa088be, /var 38791ea1. The locally built kernel boots iOS; GPU
+  copy test 0/4096 words wrong, present checks 0/64 differ. User: froze at 16:05.
+- Then iOS was restarted by accident: the second boot overwrote the RAM log, so A52PN1/A52KM1/A52KT1 of the freeze
+  are lost. The TWRP log ring also covers that memory; no /dev/mem. Nothing names the fault yet.
+- Second boot: "A52Q var proxy: initialization failed error=5" (dirty /var), mount[3] exit 1, launchd panic at ~38 s.
+  Expected: every boot needs a clean, plan-matching /var. RULE: after a freeze go straight to TWRP, never boot again.
+- /var logs of the freeze run end at up~192 s (launchd 16:03:12, Safari 260 spawned 16:02:57); step 23 was logged.
+- /var after: dbc20595, captured. fsck on a copy trims the logical size of coresymbolicationd/20H392 to its allocated
+  extents (content hash equal); the /var record does not allow that file, so the plan is not rebuilt from it.
+- Rerun prepared: put /var back to 38791ea1 (1170 chunks of 64 KiB, replay proven on the PC, check pass OK on the
+  phone); BOOT afa088be and its plan then match again. NOT written.
 # V89r27 KERNEL BUILT WITHOUT A MAC (2026-12-28): tools/a52q_local_relink.py; NOT booted
 
 - GitHub had no free macOS runner all day (#242 attempts 1-5, #244 attempt 1). The tool reuses the #241 artifact
