@@ -409,7 +409,13 @@ Observed:
 - CI: #240 attempt 4 and #241 attempt 3 failed at 11:37Z, no runner acquired in
   15 min, 0 steps. Known GitHub capacity problem (actions/runner-images 15291).
   macos-26 images have no Xcode 16.0, so changing the label alone is not enough.
-- NEXT: kernel artifact, kernel-bound root and /var plans, the Metal image.
+- CI SUCCESS: #241 (48829994142) attempt 5, macos-15 Apple silicon, 6db3a4d, hfs.
+  Artifact zip 912ce861..., kernel 25a81e6c6989e68174001776dacf8090b752790e04434a285bfbed3306000260.
+- PACKAGED, NOT BOOTED: BOOT de13f647f961f1fa56ad511f0071f70532d670135de9206e729524a26b09b355,
+  3968 MiB, cpus=8, a52qgpu=13 sweetmtl=2 a52qmtlkick=backboardd,SpringBoard,
+  a52qvarwrite=1, recorded display profile. Root 6a6adb23..., /var 4f5663a6...
+- NEXT: with explicit approval write /var block 0 (userdata offset 16 GiB) and
+  BOOT, start from TWRP Reboot > System, then save ramoops and restore BOOT.
 
 ## Apps: root cause (CONFIRMED from catalogs)
 - The root image has the 32 removable stock apps in os/private/var/staged_system_apps (Calendar, Mail,
