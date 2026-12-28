@@ -474,6 +474,73 @@ static void a52v_sample(uint32_t round)
     kfree_data(buf,A52V_SAMPLE_BYTES);
 }
 
+/* V89r29 hang watch. Safari ends its GPU helper when it does not answer for
+ * 3 s, between two sampler rounds, so nothing showed where it waits. Every
+ * 500 ms look for processes named by boot-arg a52qwatch (comma list of full
+ * names, "-" = off) and append one thread sample of each new pid once it is
+ * 1.5-2 s old to /private/var/a52q-sample.log. At most 12 samples per boot. */
+extern char *proc_best_name(proc_t);
+static char a52v_watch_names[96]="com.apple.WebKit.GPU";
+#define A52V_WATCH_N 12
+static struct {int pid; uint8_t age,done;} a52v_watch_seen[A52V_WATCH_N];
+static uint32_t a52v_watch_used;
+static int a52v_watch_proc(proc_t p,void *arg);
+static int a52v_watch_proc(proc_t p,void *arg)
+{
+    struct a52v_sample_ctx *c=(struct a52v_sample_ctx *)arg;
+    const char *name=proc_best_name(p);
+    if (!name || !a52v_name_listed(a52v_watch_names,name)) return PROC_RETURNED;
+    int pid=proc_pid(p);
+    uint32_t i=0;
+    while (i<a52v_watch_used && a52v_watch_seen[i].pid!=pid) i++;
+    if (i==a52v_watch_used) {
+        if (i==A52V_WATCH_N) return PROC_RETURNED;
+        a52v_watch_seen[i].pid=pid;
+        a52v_watch_used++;
+        return PROC_RETURNED;
+    }
+    if (a52v_watch_seen[i].done || ++a52v_watch_seen[i].age<3) return PROC_RETURNED;
+    task_t task=proc_task(p);
+    if (task!=TASK_NULL && c->n+512<A52V_SAMPLE_BYTES) {
+        a52v_watch_seen[i].done=1;
+        c->n+=a52q_sample_task(name,pid,task,c->buf+c->n,A52V_SAMPLE_BYTES-c->n);
+    }
+    return PROC_RETURNED;
+}
+static void a52v_watch_thread(void *arg,wait_result_t wr);
+static void a52v_watch_thread(void *arg,wait_result_t wr)
+{
+    (void)wr;
+    struct a52v_sample_ctx c={(char *)arg,0};
+    for (;;) {
+        delay(500000);
+        c.n=(size_t)snprintf(c.buf,A52V_SAMPLE_BYTES,"=== A52Q watch uptime_s=%u\n",a52v_uptime_s());
+        size_t head=c.n;
+        proc_iterate(PROC_ALLPROCLIST,a52v_watch_proc,&c,NULL,NULL);
+        if (c.n==head) continue;
+        vfs_context_t ctx=vfs_context_kernel();
+        vnode_t vp=NULLVP;int resid=0;
+        int error=vnode_open("/private/var/a52q-sample.log",O_CREAT|O_APPEND|FWRITE,0644,0,&vp,ctx);
+        if (!error) {
+            error=vn_rdwr(UIO_WRITE,vp,(caddr_t)c.buf,(int)c.n,0,UIO_SYSSPACE,IO_APPEND|IO_UNIT,
+                vfs_context_ucred(ctx),&resid,vfs_context_proc(ctx));
+            vnode_close(vp,FWRITE,ctx);
+        }
+        printf("A52Q watch: bytes=%lu error=%d resid=%d\n",(unsigned long)c.n,error,resid);
+    }
+}
+static void a52v_watch_start(void);
+static void a52v_watch_start(void)
+{
+    PE_parse_boot_arg_str("a52qwatch",a52v_watch_names,sizeof(a52v_watch_names));
+    if (!a52v_watch_names[0] || a52v_watch_names[0]=='-') return;
+    char *buf=kalloc_data(A52V_SAMPLE_BYTES,Z_WAITOK|Z_ZERO);
+    thread_t thread;
+    if (!buf) return;
+    if (kernel_thread_start(a52v_watch_thread,buf,&thread)!=KERN_SUCCESS) {kfree_data(buf,A52V_SAMPLE_BYTES);return;}
+    thread_deallocate(thread);
+}
+
 /* V65 migration skip: boot-arg a52qnomigrate=<comma list of process names>
  * (default empty = off) makes check_for_signature() in kern_exec.c refuse
  * those images, so e.g. migrationpluginwrapper dies before running a plugin.
@@ -602,6 +669,7 @@ static void a52v_sync_start(void)
         a52v_sync_started=0;printf("A52Q var sync: thread start failed\n");return;
     }
     thread_deallocate(thread);
+    a52v_watch_start();
     printf("A52Q var sync: every %u s on /dev/a52var0\n",seconds);
 }
 

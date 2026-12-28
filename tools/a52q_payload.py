@@ -613,6 +613,7 @@ def main():
     p.add_argument('--gpu-firmware',type=Path,help='GPU levels 5-8: directory holding the pinned a618_gmu.bin (kept outside git)')
     p.add_argument('--mtl-kick',default='',help='with sweetmtl=2: a52qmtlkick=LIST, comma list of processes the kernel restarts once after the Metal accelerator is ready (kernel default SpringBoard, - = off)')
     p.add_argument('--sweetmtl',type=int,default=0,choices=range(0,3),help='GPU level 13: sweetmtl=N publishes SweetAcceleratorVK (1, Vulkan only) or the Metal IOAcceleratorES (2)')
+    p.add_argument('--gpu-perf',type=int,default=1,choices=range(1,6),help='GPU level 13: a52qgpuperf=N GPU speed for clients (1 180, 2 267, 3 355, 4 430, 5 565 MHz)')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
@@ -624,6 +625,8 @@ def main():
     try:
         if a.mtl_kick and (a.sweetmtl != 2 or not re.fullmatch(r'-|[A-Za-z0-9._]+(,[A-Za-z0-9._]+)*', a.mtl_kick) or len(a.mtl_kick) > 95):
             raise ValueError('--mtl-kick needs --sweetmtl 2 and a comma list of process names (max 95 chars)')
+        if a.gpu_perf != 1 and a.gpu_probe != 13:
+            raise ValueError('--gpu-perf needs --gpu-probe 13')
         if a.out.exists() or a.memory_mib < 128 or a.memory_mib > 4000 or a.memory_mib % 32:
             raise ValueError('output exists or invalid memory budget (128..4000 MiB, multiple of 32; placement still checked against the device memory map)')
         kernel = a.kernel.read_bytes()
@@ -824,7 +827,8 @@ def main():
                                        (f' a52qgpu={a.gpu_probe}' if a.gpu_probe else '')+
                                        (f' sweetmtl={a.sweetmtl}' if a.sweetmtl else '')+
                                        (f' a52qmtlkick={a.mtl_kick}' if a.mtl_kick else '')+
-                                       (' a52qddr=0' if a.no_ddr_vote else ''))
+                                       (' a52qddr=0' if a.no_ddr_vote else '')+
+                                       (f' a52qgpuperf={a.gpu_perf}' if a.gpu_perf != 1 else ''))
         payload, info = mkpayload.build(str(a.kernel), str(tree_path), boot_args,
                                        ramdisk_path=str(root_path) if root_path else None)
         report = {'target': 'A52Q', 'smp_cpus': a.smp_cpus, 'boot_args': boot_args, 'status': 'bootstrap payload; physical RAM access not yet verified',

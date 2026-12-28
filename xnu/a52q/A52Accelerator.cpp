@@ -40,6 +40,7 @@ uint32_t a52q_v2_faults(void);
 uint64_t a52q_v2_timestamp(void);
 int a52q_accel_start(void);
 void a52q_km(unsigned method, unsigned step, uint64_t arg); /* a52q_data_proxy.c, V89r26 */
+void a52q_devlog(const char *fmt, ...) __printflike(1, 2); /* /var/a52q-dev.log */
 }
 
 #define A52V2_OPEN_TYPE         0x4147          /* Turnip's darwin backend's default */
@@ -206,6 +207,7 @@ SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UI
 	proc_selfname(fName, sizeof(fName));
 	fSystem = !strcmp(fName, "backboardd") || !strcmp(fName, "SpringBoard");
 	IOLog("A52 MTL: %s opens the GPU (window %#llx, %llu GB)\n", fName, fWinBase, fWinSize >> 30);
+	a52q_devlog("A52 MTL: %s opens the GPU\n", fName); /* V89r29: which clients got this far survives a reset */
 	a52q_km(100, 9, fWinBase);
 	return true;
 }

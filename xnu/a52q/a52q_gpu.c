@@ -2609,6 +2609,31 @@ a52q_v2_timestamp(void)
 	return ((uint64_t)hi2 << 32) | lo;
 }
 
+/* a52qgpuperf=N (default 1 = 180 MHz, unchanged): GPU level for running clients,
+ * 2 267, 3 355, 4 430, 5 565 MHz. Capped at 565 MHz (nominal voltage): nothing
+ * here watches the temperature. Same DCVS request as step 11, sent after every
+ * earlier gate passed at 180 MHz; without an ACK the GMU keeps its level. */
+#define A52G_PERF_CAP 5u
+static void
+a52g_perf_raise(void)
+{
+	unsigned perf = A52G_DEFAULT_PERF;
+	(void)PE_parse_boot_argn("a52qgpuperf", &perf, sizeof(perf));
+	if (perf <= A52G_DEFAULT_PERF) {
+		return;
+	}
+	if (perf > A52G_PERF_CAP) {
+		perf = A52G_PERF_CAP;
+	}
+	a52g_gmu_wr(GMU_DCVS_ACK_OPTION, 0);
+	a52g_gmu_wr(GMU_DCVS_PERF_SETTING, (perf & 0xffu) | (3u << 28));
+	a52g_gmu_wr(GMU_DCVS_BW_SETTING, 0);
+	bool ok = a52g_oob(OOB_DCVS, "dcvs-perf");
+	a52g_log("A52GPU: perf level %u %s return %#x\n", perf, ok ? "ACKED" : "TIMEOUT", a52g_gmu_rd(GMU_DCVS_RETURN));
+	a52g_oob_clear(OOB_DCVS);
+	(void)a52g_gx_state("after-perf");
+}
+
 /* Phase 10 (level 13): right after phase 9, same OOB_GPU hold. Step 23: the
  * table pool, then a self test through the client path: an IB (CP_MEM_WRITE
  * of a marker + CP_WAIT_MEM_WRITES) mapped read-only at 4 GiB, its target at
@@ -2624,6 +2649,7 @@ a52g_phase10(void)
 	a52q_kt_start();
 	a52q_km(110, 0, 0);
 	a52g_log("A52GPU: v2 awake, GX state next\n");
+	a52g_perf_raise();
 	if (!a52g_gx_state("before-v2")) {
 		return false;
 	}

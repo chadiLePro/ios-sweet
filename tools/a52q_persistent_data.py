@@ -85,11 +85,17 @@ A52Q_DEV_PREFS_V8 = {k: dict(before_sha256=v['after_sha256'], after_sha256=v['be
 A52Q_DEV_PREFS_V9 = {'preferences/SystemConfiguration/preferences.plist': {
         'before_sha256': '04307c5d50365e8841fdb9c43325429a5e276af8c8f647c805f64e46ffa4c46a',
         'after_sha256': '644f14fb7d01e54079e7ac0555f1420ab959e8534fa1e9c03c01e3668aa4d658'}}
+# V89r29: Metal client list, same 46 bytes long. mediaserverd added: without a Metal device
+# CoreImage falls back to a NULL GLContext and it crashes in a loop (107 times in trial 5).
+# com.apple.WebKit.GPU removed: WebKit ends it after 3 s and opening Metal takes 2-5 s.
+A52Q_DEV_PREFS_V10 = {'local/mtl2-clients': {
+        'before_sha256': '13b060c92573632c4473aa95ce2939ffab2a268215443d9de092d214318d6996',
+        'after_sha256': '032653cdd600f69ade4714de1c4457fc9cf6580e2bfcace0a6ec09aa19da72c2'}}
 DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_DEV_PREFS_V2,
              'a52q-dev-prefs-v3': A52Q_DEV_PREFS_V3, 'a52q-dev-prefs-v4': A52Q_DEV_PREFS_V4,
              'a52q-dev-prefs-v5': A52Q_DEV_PREFS_V5, 'a52q-dev-prefs-v6': A52Q_DEV_PREFS_V6,
              'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8,
-             'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9}
+             'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9, 'a52q-dev-prefs-v10': A52Q_DEV_PREFS_V10}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',

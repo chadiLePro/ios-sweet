@@ -1,3 +1,37 @@
+# ACTIVE HANDOFF: V89r29 BUILT ON THE PC, NOT BOOTED YET (2026-12-28)
+
+Built, tests run, not tried on the phone. BOOT still holds V89r28 (8c70e60d), /var is ff01cfef (after trial 5).
+
+Findings from the trial 5 unified log (tracev3 decoded with strings from the shared cache in the root image):
+- OBSERVED: MobileSafari logs "GPUProcessProxy::didBecomeUnresponsive ... terminating it" 3 s after each
+  com.apple.WebKit.GPU start (pids 497, 513, 538). The helper's last line is "Received Launch Services database",
+  about 20 ms after start. Nothing shows it opening the GPU, so slow Metal start is NOT proven as the cause.
+- OBSERVED: mediaserverd crashed 107 times in that boot (SIGSEGV at 0 in CI::GLContext::GLContext, from CMCapture
+  _prewarmCoreImagePortraitFilterV1). It logged "not listed: no Metal device", so CoreImage fell back to a NULL
+  GLContext. Same loop in boots before Metal. launchd throttling reached 320 s.
+- SUSPECTED: the WebKit helper waits on mediaserverd. It hung at 721, 780 and 893 s; mediaserverd starts nearby were
+  703.6, 784.1 and 944.7 s, each ending in a crash.
+- OBSERVED: PosterBoard "Received 0 extensions" (no wallpaper). Apps: 32 bundles in the root's staged_system_apps,
+  none in /var; installd did not log anything in this boot.
+
+Changes:
+- a52q_gpu.c: a52qgpuperf=N (default 1 = 180 MHz; capped at 5 = 565 MHz), requested in phase 10 after every earlier
+  gate passed at 180 MHz. Payload option --gpu-perf. This image uses 4 = 430 MHz. No thermal management exists.
+- a52q_data_proxy.c: hang watch, one thread sample of each new com.apple.WebKit.GPU at 1.5-2 s to a52q-sample.log
+  (boot-arg a52qwatch, max 12 per boot).
+- A52Accelerator.cpp: each GPU open is also written to /var/a52q-dev.log.
+- /var: local/mtl2-clients is now SpringBoard, MobileSafari, mediaserverd (WebKit.GPU removed), same 46 bytes, one
+  block (3271). Declared as a52q-dev-prefs-v10.
+
+Hashes: kernel ce534002b0261ac89b4b37b43253b7352e8460f9d2f4739a20a5dc8d1469cf89 (local relink on run 241 attempt 5),
+image 6297f6f8d51ab214384c493fe6dbec0e0f580be368c5fe94467664c3bae7340f,
+/var 9f9b8501421026959f5808286c268d03efff68b6643fbb6ff2f7acb9bee93bd2 (fsck_hfs -n -f exit 0).
+Tests: 231 run; 36 modules pass; the 3 known modules fail (exec_policy, persona_capability, ui_guard_runtime).
+
+Next: write (ask first), trial 6. Check: mediaserverd crash count, Safari page drawing, "perf level 4 ACKED", heat.
+Then apps (needs a tool that adds files to the HFS+ /var, and an install trigger) and wallpaper (extension
+registration must be rebuilt; V85's forced LaunchServices rebuild kept the UI from drawing).
+
 # IOS TRIAL 5, V89r28 (2026-12-28): METAL RUNS, NO FREEZE; WEB PAGES BLACK, GPU AT 180 MHz
 
 - BOOT 8c70e60d (kernel eb271a30), /var 38791ea1. Ran ~17.5 min (left TWRP 16:34:53, back 16:53:00). User: 0 freezes;

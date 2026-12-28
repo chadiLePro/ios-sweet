@@ -536,5 +536,40 @@ class GpuFirmwareNodeTests(unittest.TestCase):
         self.assertEqual(a52q_payload.ZAP_B02_SHA256, '61be42f041eb6051eb9f56beb1f98ed97ab21faf2ef2df6b9151ba1a46aae878')
 
 
+class GpuPerfLevel(unittest.TestCase):
+    def test_raise_is_opt_in_capped_and_before_the_self_test(self):
+        src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
+        fn = src[src.index('a52g_perf_raise(void)\n{'):src.index('/* Phase 10 (level 13)')]
+        order = [fn.index(s) for s in ('perf = A52G_DEFAULT_PERF', '"a52qgpuperf"', 'perf <= A52G_DEFAULT_PERF', 'return;',
+                                       'perf = A52G_PERF_CAP', 'GMU_DCVS_PERF_SETTING', 'a52g_oob(OOB_DCVS', 'a52g_oob_clear(OOB_DCVS)')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('#define A52G_PERF_CAP 5u', src)
+        p10 = src[src.index('a52g_phase10(void)\n{'):]
+        self.assertLess(p10.index('a52g_perf_raise();'), p10.index('a52q_v2_submit('))
+        self.assertLess(p10.index('a52g_perf_raise();'), p10.index('a52q_accel_start()'))
+        self.assertEqual(src.count('a52g_perf_raise();'), 1)
+
+    def test_payload_option(self):
+        tool = (A52Q.parents[1] / 'tools/a52q_payload.py').read_text(encoding='utf-8')
+        self.assertIn("p.add_argument('--gpu-perf',type=int,default=1,choices=range(1,6)", tool)
+        self.assertIn("(f' a52qgpuperf={a.gpu_perf}' if a.gpu_perf != 1 else '')", tool)
+
+
+class HangWatch(unittest.TestCase):
+    def test_watch_is_bounded_and_samples_before_the_3_s_limit(self):
+        src = (A52Q / 'a52q_data_proxy.c').read_text(encoding='utf-8')
+        self.assertIn('a52v_watch_names[96]="com.apple.WebKit.GPU"', src)
+        self.assertIn('#define A52V_WATCH_N 12', src)
+        fn = src[src.index('static int a52v_watch_proc(proc_t p,void *arg)\n{'):src.index('static void a52v_watch_start(void)\n{')]
+        self.assertIn('if (i==A52V_WATCH_N) return PROC_RETURNED;', fn)
+        self.assertIn('++a52v_watch_seen[i].age<3', fn)   # third 500 ms look after the first: at most 2 s old
+        self.assertIn('delay(500000);', fn)
+        self.assertEqual(src.count('    a52v_watch_start();'), 1)
+
+    def test_gpu_opens_are_logged_to_disk(self):
+        acc = (A52Q / 'A52Accelerator.cpp').read_text(encoding='utf-8')
+        self.assertIn('a52q_devlog("A52 MTL: %s opens the GPU\\n", fName);', acc)
+
+
 if __name__ == '__main__':
     unittest.main()
