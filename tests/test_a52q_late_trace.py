@@ -42,7 +42,7 @@ class LateTraceTests(unittest.TestCase):
 static uint8_t memory[A52Q_RAMLOG_SIZE+32],copy[A52Q_RAMLOG_SIZE+32];
 static volatile uint8_t *console=memory+16;
 static unsigned position;
-static int busy;
+static int busy,panicking;
 '''+text_console.LATE.replace('__asm__ volatile("dsb sy" ::: "memory");','__atomic_thread_fence(__ATOMIC_SEQ_CST);')+r'''
 int main(void) {
  memset(memory,0xa5,sizeof(memory));memcpy(copy,memory,sizeof(copy));
@@ -69,6 +69,44 @@ int main(void) {
  assert(!memcmp(memory+16+A52Q_RAMLOG_SIZE-512,longline,240));
  assert(!memcmp(memory+16+A52Q_RAMLOG_SIZE-272,longline,240));
  assert(memory[16+A52Q_RAMLOG_SIZE-32]=='\n');
+ return 0;
+}
+'''
+        self.compile_run(source)
+
+    def test_panic_text_survives_a_full_log_and_stops_later_writers(self):
+        source=r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define A52Q_RAMLOG_SIZE 0x40000U
+#define __builtin_arm_rsr64(name) (0x80000300ULL)
+static uint8_t memory[A52Q_RAMLOG_SIZE+32],before[A52Q_RAMLOG_SIZE+32];
+static volatile uint8_t *console=memory+16;
+static unsigned position;
+static int busy,panicking;
+static void _doprnt(const char *fmt,va_list *args,void (*put)(char),int radix)
+{ char b[4096];(void)radix;vsnprintf(b,sizeof(b),fmt,*args);for(char *s=b;*s;s++)put(*s); }
+'''+(text_console.LATE+text_console.PANIC).replace('__asm__ volatile("dsb sy" ::: "memory");','__atomic_thread_fence(__ATOMIC_SEQ_CST);')+r'''
+static void run(const char *fmt,...) { va_list a;va_start(a,fmt);a52q_late_panic(fmt,&a);va_end(a); }
+int main(void) {
+ memset(memory,0xa5,sizeof(memory));memcpy(before,memory,sizeof(before));
+ run("not full %d",1);assert(!memcmp(before,memory,sizeof(before)));
+ position=A52Q_RAMLOG_SIZE-12;busy=1;panicking=1;
+ run("Kernel data abort.\n\t  at pc 0x%016llx, far: 0x%x",0xfffffe00074ae2acULL,0x40);
+ const char want[]="A52PN1 cpu=3 Kernel data abort. at pc 0xfffffe00074ae2ac, far: 0x40\n";
+ uint8_t *late=memory+16+A52Q_RAMLOG_SIZE-4096;
+ assert(!memcmp(late,want,strlen(want)) && !memcmp(late+6*512,want,strlen(want)));
+ assert(!memcmp(memory,before,16+A52Q_RAMLOG_SIZE-4096));
+ assert(!memcmp(late+2*512,before,4*512));
+ assert(!memcmp(memory+16+A52Q_RAMLOG_SIZE,before,16));
+ busy=0;uint32_t *h=(uint32_t *)(memory+16);h[0]=0x43474244;h[1]=h[2]=position;
+ a52q_early_critical("late\n",5,0);assert(!memcmp(late,want,strlen(want)));
+ char big[3000];memset(big,'Z',sizeof(big)-1);big[sizeof(big)-1]=0;run("%s",big);
+ assert(late[1022]=='Z' && late[1023]=='\n' && !memcmp(late+2*512,before,4*512));
+ assert(!memcmp(memory+16+A52Q_RAMLOG_SIZE,before,16));
  return 0;
 }
 '''

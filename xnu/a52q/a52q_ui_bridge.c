@@ -60,8 +60,8 @@ void a52q_ui_observe(unsigned slot,const char *payload)
         a52ui_latest_length[slot]=(unsigned)n;
         __atomic_store_n(&a52ui_latest_busy[slot],0,__ATOMIC_RELEASE);
     }
-    /* V89r23: slots 3/4 carry the kick trace once it is armed; V89r25: slot 2 the display checkpoints. */
-    if (!(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && slot>=2 && slot<=4))
+    /* V89r23: slots 3/4 carry the kick trace once it is armed; V89r25: slot 2 the display checkpoints; V89r26: slot 5 the GPU client steps. */
+    if (!(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && slot>=2))
         a52q_early_critical(line,(unsigned)n,slot);
     /* Retain late transitions through a five-minute trial, not just boot. */
     if (__atomic_fetch_add(&a52ui_printed[slot],1U,__ATOMIC_RELAXED)<256)
@@ -280,7 +280,7 @@ void a52q_ui_heartbeat(unsigned poweroff)
             length=a52ui_latest_length[slot];
             if (length) memcpy(line,a52ui_latest[slot],length);
             __atomic_store_n(&a52ui_latest_busy[slot],0,__ATOMIC_RELEASE);
-            if (length && !(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && slot>=2 && slot<=4))
+            if (length && !(__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE) && slot>=2))
                 a52q_early_critical(line,length,slot);
         }
     }

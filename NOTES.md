@@ -1,3 +1,25 @@
+# IOS TRIAL 1 ON THE REPAIRED PANEL + V89r26 PANIC CAPTURE (2026-12-28): kernel change committed, NOT built
+
+- BOOT de13f647, kernel 25a81e6c. Observed: Apple logo on the repaired panel for ~7 min, no Home Screen, swaps=0.
+- Cause of the logo loop (agent mistake): packaged with --ios-ignition-level 1. libignition then skips "select os
+  cryptex path" and dyld does not search /private/preboot/Cryptexes/OS: 194 "couldn't dlopen libobjc-trampolines"
+  lines, SpringBoard included; older boots on this root: 0. DO NOT use --ios-ignition-level on this root.
+- Real boot-args of the last Metal boots (from launchd logs in the /var backup): debug=0xc serial=3 cpus=8 keepsyms=1
+  -v -noprogress rd=a52ios0 unentitled_ios_sim_launch=1 a52q_dev_keybag=1 a52q_ui=1 a52qscan=backboardd
+  a52qvarwrite=1 a52qgpu=13 sweetmtl=2 a52qmtlkick=backboardd,SpringBoard a52qddr=0
+- FREEZE REPRODUCED with swaps=0, so the guess "needs an active display" below is wrong. Last A52KP1: ms=2400 after
+  SIGKILL backboardd; IOMFB sel 74 returned at 289, v2_window 2389/2389 (a client opened the GPU), vsync 2400/2400,
+  map/unmap/submit never entered. The 1 s watchdog and the heartbeat stopped too.
+- FOUND: the RAM log is full at ~100 s and string() then drops every byte, sweet_early_panic included. A panic at
+  215 s leaves no text. Guess, not proven: the freeze is a panic (it also stops all CPUs).
+- V89r26: text_console.py writes the panic text twice into late slots 0-1 and 6-7 ("A52PN1 cpu=N ..."); a52q_km()
+  records the last 6 GPU user-client steps in slot 5 ("A52KM1", first 30 s after the kick). No behaviour change.
+- Tests: 224, only the 3 known harness modules fail (exec_policy, persona_capability, ui_guard_runtime).
+- After the trial: BOOT d6bf0307 restored and read back, root 6a6adb23 unchanged, /var 2cb705fb captured. fsck -y on a
+  copy: e28e58fa, 5 metadata blocks (0 5 13 21 1048575), all 9168 catalog entries and forks identical. NOT written.
+- Packaged with the real args but the old kernel: BOOT ac478c5c. NOT booted.
+- NEXT: build V89r26, package with the real args, boot once, read A52PN1/A52KM1, then fix the named fault.
+
 # REBUILD OF LOST TRIAL INPUTS (2026-12-28): CPU proof re-measured on the phone; no kernel yet
 
 - The old PC (C:/Users/RyZe/A52-iOS16) and the E: archive are gone: payloads, proof logs, watcher and /var

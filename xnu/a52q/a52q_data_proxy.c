@@ -306,6 +306,36 @@ void a52q_kp_val(unsigned which,uint32_t value)
     if (!__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE)) return;
     if (which==0) a52kp_sel=value; else a52kp_pw=value;
 }
+/* V89r26 GPU user-client trace. The machine stopped ~11 ms after the relaunched
+ * backboardd opened the GPU, before any map or submit. For the first 30 s after
+ * the kick, keep the last 6 steps "ms/cpu/method.step/arg" in late slot 5.
+ * method: NativeAdrenoMethod*, 100 open, 101 clientMemoryForType, 102 free.
+ * step: 0 enter, 1 buffer allocated, 2 buffer zeroed, 9 return. */
+static volatile uint32_t a52km_seq;
+static struct {uint32_t ms,cpu,method,step; uint64_t arg;} a52km_ring[6];
+void a52q_km(unsigned method,unsigned step,uint64_t arg);
+void a52q_km(unsigned method,unsigned step,uint64_t arg)
+{
+    if (!__atomic_load_n(&a52q_kt_claim,__ATOMIC_ACQUIRE)) return;
+    uint32_t ms=a52kt_ms();
+    if (ms>30000) return;
+    uint32_t seq=__atomic_fetch_add(&a52km_seq,1U,__ATOMIC_ACQ_REL),i=seq%6;
+    a52km_ring[i].ms=ms;
+    a52km_ring[i].cpu=(uint32_t)cpu_number();
+    a52km_ring[i].method=method;
+    a52km_ring[i].step=step;
+    a52km_ring[i].arg=arg;
+    char line[240];
+    int k=snprintf(line,sizeof(line),"A52KM1 n=%u",seq+1);
+    for (uint32_t j=seq+1>6 ? seq-5 : 0;j<=seq;j++) {
+        int a=snprintf(line+k,sizeof(line)-(unsigned)k," %u/%u/%u.%u/%llx",a52km_ring[j%6].ms,a52km_ring[j%6].cpu,
+            a52km_ring[j%6].method,a52km_ring[j%6].step,(unsigned long long)a52km_ring[j%6].arg);
+        if (a<=0 || (unsigned)(k+a)>=sizeof(line)-1) break;
+        k+=a;
+    }
+    line[k++]='\n';
+    a52q_early_critical(line,(unsigned)k,5);
+}
 static void a52kt_watchdog(void *arg,wait_result_t wr);
 static void a52kt_watchdog(void *arg,wait_result_t wr)
 {

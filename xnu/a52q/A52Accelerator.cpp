@@ -39,6 +39,7 @@ int a52q_v2_wait(uint32_t fence, uint64_t timeout_ns);
 uint32_t a52q_v2_faults(void);
 uint64_t a52q_v2_timestamp(void);
 int a52q_accel_start(void);
+void a52q_km(unsigned method, unsigned step, uint64_t arg); /* a52q_data_proxy.c, V89r26 */
 }
 
 #define A52V2_OPEN_TYPE         0x4147          /* Turnip's darwin backend's default */
@@ -205,6 +206,7 @@ SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UI
 	proc_selfname(fName, sizeof(fName));
 	fSystem = !strcmp(fName, "backboardd") || !strcmp(fName, "SpringBoard");
 	IOLog("A52 MTL: %s opens the GPU (window %#llx, %llu GB)\n", fName, fWinBase, fWinSize >> 30);
+	a52q_km(100, 9, fWinBase);
 	return true;
 }
 
@@ -220,6 +222,7 @@ SweetAcceleratorUserClient::clientClose(void)
 void
 SweetAcceleratorUserClient::free(void)
 {
+	a52q_km(102, 0, fLastFence);
 	/* a client that exits may leave work queued: unmap only after its last fence */
 	if (fLastFence != 0 && a52q_v2_wait(fLastFence, 2000000000ull) != 0) {
 		IOLog("A52 MTL: %s closed with submission %u still running\n", fName, fLastFence);
@@ -246,6 +249,7 @@ SweetAcceleratorUserClient::free(void)
 		IOLockFree(fLock);
 		fLock = NULL;
 	}
+	a52q_km(102, 9, 0);
 	IOUserClient::free();
 }
 
@@ -329,6 +333,7 @@ SweetAcceleratorUserClient::allowed(uint64_t len)
 IOReturn
 SweetAcceleratorUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory)
 {
+	a52q_km(101, 0, type);
 	IOLockLock(fLock);
 	IOMemoryDescriptor *md = type >= 1 && type <= fBOCap && fBO[type - 1].md != NULL && !fBO[type - 1].imported ?
 	    fBO[type - 1].md : NULL;
@@ -354,7 +359,11 @@ SweetAcceleratorUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 	uint32_t osz = o != NULL ? args->structureOutputSize : 0;
 	IOReturn r;
 
-	if (isz >= 8 && w[0] == A52V2_TUNNEL) {
+	bool tunnel = isz >= 8 && w[0] == A52V2_TUNNEL;
+	uint32_t method = tunnel ? w[1] : selector;
+
+	a52q_km(method, 0, isz);
+	if (tunnel) {
 		/* {'NTNL', 0xffffffff}: Turnip's probe for a selector that is let through */
 		r = w[1] == 0xffffffffu ? kIOReturnSuccess : call(w[1], w + 2, isz - 8, o, &osz);
 	} else {
@@ -363,6 +372,7 @@ SweetAcceleratorUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 	if (o != NULL) {
 		args->structureOutputSize = r == kIOReturnSuccess ? osz : 0;
 	}
+	a52q_km(method, 9, (uint32_t)r);
 	return r;
 }
 
@@ -420,8 +430,10 @@ SweetAcceleratorUserClient::call(uint32_t method, const void *in, uint32_t inSiz
 		if (md == NULL) {
 			return kIOReturnNoMemory;
 		}
+		a52q_km(method, 1, len);
 		bzero(md->getBytesNoCopy(), len);
 		__asm__ volatile ("dsb sy" ::: "memory");
+		a52q_km(method, 2, len);
 		IOLockLock(fLock);
 		uint64_t h = 0;
 		IOReturn r = newSlot(md, rq->bytes, false, &h);

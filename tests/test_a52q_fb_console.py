@@ -11,6 +11,8 @@ class BitmapConsoleTests(unittest.TestCase):
         self.assertIn(original[a:b],new)
         self.assertIn('byte(c);\n    a52q_fb_console_putc(c);\n    busy = 0;',new)
         self.assertIn('va_end(copy);\n    string("\\n");\n    a52q_fb_console_panic();',new)
+        self.assertIn('a52q_fb_console_panic();\n    a52q_late_panic(fmt, args);',new)
+        self.assertLess(new.index('static void a52q_late_panic(const char *fmt, va_list *args);'),new.index('void sweet_early_panic('))
         with self.assertRaises(ValueError):text_console.early(new)
 
     def test_static_logo_once_bounds_silent_logs_and_handoff(self):
