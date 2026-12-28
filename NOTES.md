@@ -1,7 +1,8 @@
-# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), V89r32 BUILT FOR TRIAL 9, NOT ON THE PHONE (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 8 DONE (BEST SO FAR), V89r32 WRITTEN FOR TRIAL 9, NOT BOOTED YET (2026-12-28)
 
-Phone: TWRP, BOOT 91b8b9f0 (V89r31b), root b758c19c, /var dirty after trial 8 = phone-backup/ios-var-after-metal8.hfs.img
-91ce15db (PC hash = phone hash). Do not boot iOS again before /var is replaced. Writing V89r32 needs the user's yes.
+Phone: TWRP. V89r32 written with the user's yes, each part read back in full: /var a4c96b5a, root fd2c1b82, BOOT 48db3339.
+Start with TWRP Reboot > System. One boot only; /var must be reset before another.
+Before: BOOT 91b8b9f0, root b758c19c, /var 91ce15db (phone-backup/ios-var-after-metal8.hfs.img, dirty after trial 8).
 
 TRIAL 8, OBSERVED (user, photos, logs):
 - Much better. First wallpaper ever, apps present, neverssl loads fast, no freeze reported. Spinner at about 3 min (the 15 min
@@ -15,7 +16,7 @@ CAUSES: page tables came from a 1 MiB pool and were never freed (read in the cod
 externFunctionNames patch never worked: its selector reference was outside __objc_selrefs. INFERRED, not proven: the pool
 caused the black/striped areas; the missing Metal device caused the pink previews.
 
-V89r32, built and tested on the PC only:
+V89r32, tested on the PC only so far:
 - a52q_gpu.c: up to 4 x 1 MiB table chunks (1024 tables), empty tables freed after the TLB flush, 32 client windows (was 16),
   "table pool FULL" logged once. Real C functions run in tests/test_a52q_gpu_tables.py (address + undefined sanitizers).
 - tools/a52q_metal2_startup.py (replaces a52q_metal2_add_method.py): HotMetal2's -initLimits sets the 2D limits to 16384
