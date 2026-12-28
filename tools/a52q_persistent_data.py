@@ -124,6 +124,9 @@ def digest_valid(value):
     return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
 
 
+SOURCE_UNRECORDED = 'last trial BOOT/kernel hashes not recorded'
+
+
 def validate_runtime_snapshot(snapshot, root_sha256):
     """Validate provenance of a captured /var, not an unchanged master copy."""
     keys={'format','target','offset_bytes','bytes','sha256','root_sha256',
@@ -135,12 +138,22 @@ def validate_runtime_snapshot(snapshot, root_sha256):
     skip = snapshot.get('development_migration_skip') if isinstance(snapshot, dict) else None
     if skip is not None:
         keys.add('development_migration_skip')
+    # Explicit provenance gap: the trial that last wrote this /var was never
+    # recorded. Both hashes must then be None (never invented or half-filled).
+    # Image hash, fsck, geometry and root binding are checked as usual.
+    sources = ('source_boot_sha256', 'source_kernel_sha256')
+    unrecorded = isinstance(snapshot, dict) and 'source_provenance' in snapshot
+    if unrecorded:
+        keys.add('source_provenance')
+        if (snapshot['source_provenance'] != SOURCE_UNRECORDED or
+                any(snapshot.get(k, '') is not None for k in sources)):
+            raise ValueError('unrecorded var source must be declared without any source hash')
     if (not isinstance(snapshot,dict) or set(snapshot)!=keys or
         snapshot['format']!='a52q-runtime-var-v1' or snapshot['target']!='/dev/block/sda31' or
         type(snapshot['offset_bytes']) is not int or snapshot['offset_bytes']!=ROOT_BYTES or
         type(snapshot['bytes']) is not int or snapshot['bytes']!=DATA_BYTES or
         snapshot['root_sha256']!=root_sha256 or not digest_valid(root_sha256) or
-        any(not digest_valid(snapshot[k]) for k in ('sha256','source_boot_sha256','source_kernel_sha256')) or
+        any(not digest_valid(snapshot[k]) for k in ('sha256',)+(() if unrecorded else sources)) or
         any(snapshot[k] is not True for k in ('root_preserved','original_boot_restored','other_file_data_preserved'))):
         raise ValueError('unverified or out-of-range runtime var snapshot')
     changes=snapshot['repair_changed_files']

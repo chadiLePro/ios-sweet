@@ -14,6 +14,18 @@ class RuntimeVarTests(unittest.TestCase):
             source_boot_sha256='d'*64,source_kernel_sha256='e'*64,
             root_preserved=True,original_boot_restored=True,other_file_data_preserved=True,repair_changed_files={})
 
+    def test_unrecorded_source_is_explicit_and_exclusive(self):
+        gap=dict(self.snapshot,source_boot_sha256=None,source_kernel_sha256=None,
+                 source_provenance=data.SOURCE_UNRECORDED)
+        data.validate_runtime_snapshot(gap,'a'*64)
+        for bad in ({k:v for k,v in gap.items() if k!='source_provenance'},
+                    {k:v for k,v in gap.items() if k!='source_boot_sha256'},
+                    dict(gap,source_provenance=True),dict(gap,source_boot_sha256='b'*64),
+                    dict(self.snapshot,source_provenance=data.SOURCE_UNRECORDED),
+                    dict(gap,original_boot_restored=False),dict(gap,sha256=None)):
+            with self.assertRaises(ValueError):data.validate_runtime_snapshot(bad,'a'*64)
+        with self.assertRaises(ValueError):data.validate_runtime_snapshot(gap,'f'*64)
+
     def test_captured_var_requires_exact_source_extent_and_preservation_proof(self):
         data.validate_runtime_snapshot(self.snapshot,'a'*64)
         plan=dict(self.base.plan,runtime_snapshot=self.snapshot)
