@@ -13,10 +13,11 @@ on:
         options: [macos-15-intel, macos-15]
         default: macos-15-intel
   push:
-    branches: [bringup/a52q-diagnostics]
+    # gpu/a618: main lacks this file, so GitHub shows no Run button; a push builds hfs on macos-15 (as run 241).
+    branches: [bringup/a52q-diagnostics, gpu/a618]
     paths: ['xnu/a52q/**', 'shim/a52q/ufs_*_protocol.h', '.github/workflows/xnu-a52q.yml']
 concurrency:
-  group: xnu-a52q-${{ github.ref }}-${{ inputs.runner || 'macos-15-intel' }}
+  group: xnu-a52q-${{ github.ref }}-${{ inputs.runner || (github.ref_name == 'gpu/a618' && 'macos-15') || 'macos-15-intel' }}
   cancel-in-progress: true
 env:
   DXB_SHA: 663906528d1cd5ea8fde7de6f16de73db9511549
@@ -27,10 +28,10 @@ env:
   # Stage portable providers using the existing helpers, then apply.py switches
   # the actual kernel machine to A52Q. No SWEET macro is defined on that machine.
   MACHINE_CONFIG: SWEET
-  A52Q_FILESYSTEM: ${{ inputs.filesystem || 'mockfs' }}
+  A52Q_FILESYSTEM: ${{ inputs.filesystem || (github.ref_name == 'gpu/a618' && 'hfs') || 'mockfs' }}
 jobs:
   kernel:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || (github.ref_name == 'gpu/a618' && 'macos-15') || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
