@@ -40,7 +40,7 @@ uint32_t a52q_v2_faults(void);
 uint64_t a52q_v2_timestamp(void);
 int a52q_accel_start(void);
 void *get_bsdtask_info(task_t);
-void memorystatus_act_on_entitled_task_limit(struct proc *p); /* only raises, to boot-arg entitled_max_task_pmem MB */
+void a52q_raise_limit(struct proc *p, const char *name, const char *when); /* a52q_data_proxy.c: only raises, to boot-arg entitled_max_task_pmem MB */
 void a52q_km(unsigned method, unsigned step, uint64_t arg); /* a52q_data_proxy.c, V89r26 */
 void a52q_devlog(const char *fmt, ...) __printflike(1, 2); /* /var/a52q-dev.log */
 }
@@ -173,7 +173,7 @@ class SweetAcceleratorUserClient : public IOUserClient {
 	void dropBO(A52V2BO *bo);
 	void reap(uint64_t iova, uint64_t bytes);
 	bool allowed(uint64_t len);
-	void raiseLimit(void);
+	void raiseLimit(const char *when);
 	IOReturn call(uint32_t method, const void *in, uint32_t inSize, void *out, uint32_t *outSize);
 
 public:
@@ -215,7 +215,7 @@ SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UI
 	fSystem = !strcmp(fName, "backboardd") || !strcmp(fName, "SpringBoard");
 	IOLog("A52 MTL: %s opens the GPU (window %#llx, %llu GB)\n", fName, fWinBase, fWinSize >> 30);
 	a52q_devlog("A52 MTL: %s opens the GPU (window %u)\n", fName, (unsigned)(fWinBase >> 32)); /* V89r29: which clients got this far survives a reset */
-	raiseLimit();
+	raiseLimit("open");
 	a52q_km(100, 9, fWinBase);
 	return true;
 }
@@ -224,11 +224,11 @@ SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UI
  * iOS limits for Apple's much smaller driver: SBRendererService (home screen wallpaper)
  * was killed 16 times in trial 10, as were two poster extensions. */
 void
-SweetAcceleratorUserClient::raiseLimit(void)
+SweetAcceleratorUserClient::raiseLimit(const char *when)
 {
 	struct proc *p = (struct proc *)get_bsdtask_info(fTask);
 	if (p != NULL) {
-		memorystatus_act_on_entitled_task_limit(p);
+		a52q_raise_limit(p, fName, when);
 	}
 }
 
@@ -474,6 +474,7 @@ SweetAcceleratorUserClient::call(uint32_t method, const void *in, uint32_t inSiz
 		if (!allowed(len)) {
 			return kIOReturnNoMemory;
 		}
+		raiseLimit("alloc");     /* two integer reads unless something lowered it */
 		vm_offset_t align = rq->align_log2 > PAGE_SHIFT ? (vm_offset_t)1 << rq->align_log2 : PAGE_SIZE;
 		IOBufferMemoryDescriptor *md = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
 		    kIODirectionInOut | kIOMemoryKernelUserShared | kIOMapWriteCombineCache, (vm_size_t)len, align);

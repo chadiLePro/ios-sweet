@@ -616,6 +616,23 @@ void a52q_devlog(const char *fmt,...)
     }
     lck_mtx_unlock(&a52v_devlog_lock);
 }
+/* V89r34: raise a GPU client's memory limits to boot-arg entitled_max_task_pmem again when
+ * something lowered them after it opened the GPU: SBRendererService (InactiveHardMemoryLimit
+ * 16 MB) was still killed at 28 MB in trial 11. Logs what it found. Never lowers a limit. */
+extern int32_t memorystatus_entitled_max_task_footprint_mb;
+extern void memorystatus_act_on_entitled_task_limit(proc_t p);
+void a52q_raise_limit(proc_t p,const char *name,const char *when);
+void a52q_raise_limit(proc_t p,const char *name,const char *when)
+{
+    static uint32_t logged;
+    int32_t want=memorystatus_entitled_max_task_footprint_mb;
+    int32_t act=p->p_memstat_memlimit_active,ina=p->p_memstat_memlimit_inactive;
+    if (want<=0 || ((act<=0 || act>=want) && (ina<=0 || ina>=want))) return;
+    memorystatus_act_on_entitled_task_limit(p);
+    if (__atomic_fetch_add(&logged,1,__ATOMIC_RELAXED)<80)
+        a52q_devlog("A52 MTL: %s limits at %s: active %d inactive %d MB -> %d/%d\n",name,when,act,ina,
+            p->p_memstat_memlimit_active,p->p_memstat_memlimit_inactive);
+}
 static void a52v_devlog_flush(void)
 {
     size_t end=__atomic_load_n(&a52v_devlog_len,__ATOMIC_ACQUIRE);

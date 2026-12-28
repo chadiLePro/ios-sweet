@@ -2939,6 +2939,62 @@ a52g_heat_level(unsigned level, unsigned top, int heat)
 	return heat < 720 && level < top ? level + 1u : level;
 }
 
+/* V89r34: what the GPU really does, for 30 s reports. The clock: CP performance counter 0
+ * counts core clock cycles (its reset selection; at the boot level it advances 180.2 million
+ * per second) against the 19.2 MHz always-on counter. Busy: samples of RBBM_STATUS, where only
+ * bit 0 (CP AHB, our own read) set means idle, as Linux a6xx_idle checks. All read only. */
+extern unsigned int vm_page_free_count, vm_page_wire_count;     /* osfmk/vm/vm_page.h, not exported to bsd */
+struct a52g_meter { uint32_t cyc; uint64_t ticks; uint32_t n, busy, missed, secs, lo, hi, sum, peak, sec_n, sec_busy; };
+
+/* Core clock in MHz from cycles (32 bits, wraps after 5 s at 750 MHz) and 19.2 MHz ticks. */
+static uint32_t
+a52g_clock_mhz(uint32_t cycles, uint64_t ticks)
+{
+	return ticks ? (uint32_t)(((uint64_t)cycles * 192u / ticks + 5u) / 10u) : 0;
+}
+
+static void
+a52g_meter_second(struct a52g_meter *m, uint32_t cyc, uint64_t ticks)
+{
+	uint64_t dt = ticks - m->ticks;
+	if (m->ticks && ticks > m->ticks && dt < 4u * 19200000u) {
+		uint32_t mhz = a52g_clock_mhz(cyc - m->cyc, dt), busy = m->sec_n ? m->sec_busy * 100u / m->sec_n : 0;
+		m->lo = !m->secs || mhz < m->lo ? mhz : m->lo;
+		m->hi = mhz > m->hi ? mhz : m->hi;
+		m->peak = busy > m->peak ? busy : m->peak;
+		m->sum += mhz;
+		++m->secs;
+	}
+	m->cyc = cyc;
+	m->ticks = ticks;
+	m->n += m->sec_n;
+	m->busy += m->sec_busy;
+	m->sec_n = m->sec_busy = 0;
+}
+
+/* About one second of samples, 20 ms apart. Skips a sample while the lock is taken
+ * (submission or recovery): those are counted, not guessed. */
+static void
+a52g_meter_run(struct a52g_meter *m)
+{
+	for (unsigned i = 0; i < 50u; ++i) {
+		a52g_sleep(20);
+		if (!lck_mtx_try_lock(a52m.lock)) {
+			++m->missed;
+			continue;
+		}
+		if (a52m.ready && !a52m.hung) {
+			++m->sec_n;
+			m->sec_busy += (a52g_rd(a52g.gpu, A6XX_RBBM_STATUS * 4u) & ~1u) != 0;
+			if (i == 49u) {         /* missed: the next second covers both */
+				uint32_t cyc = a52g_rd(a52g.gpu, A6XX_RBBM_PERFCTR_CP_0_LO * 4u);
+				a52g_meter_second(m, cyc, a52g_gx_always_on());
+			}
+		}
+		lck_mtx_unlock(a52m.lock);
+	}
+}
+
 static bool
 a52g_perf_request(unsigned level)
 {
@@ -2967,8 +3023,9 @@ a52g_heat_thread(void *arg, wait_result_t result)
 	(void)PE_parse_boot_argn("a52qgpuperf", &top, sizeof(top));
 	top = top > A52G_HEAT_TOP ? A52G_HEAT_TOP : top < 1u ? 1u : top;
 	level = top > A52G_PERF_CAP ? A52G_PERF_CAP : top;
+	struct a52g_meter m = { 0 };
 	for (unsigned s = 0;; ++s) {
-		a52g_sleep(1000);
+		a52g_meter_run(&m);             /* about 1 s */
 		uint32_t s0 = 0, s1 = 0;
 		int heat = -1;
 		for (unsigned k = 0; k < 3u && heat < 0; ++k) { /* the valid bit is clear during an update; Linux reads up to 3 times too */
@@ -2999,6 +3056,10 @@ a52g_heat_thread(void *arg, wait_result_t result)
 		}
 		if (s % 30u == 0) {
 			a52g_log("A52GPU: heat %d (0.1 degC, raw %#x %#x) level %u\n", heat, s0, s1, level);
+			a52g_log("A52GPU: measured clock %u/%u/%u MHz (min/avg/max of %u s) busy %u%% avg %u%% peak (%u samples, %u missed) free %u wired %u pages\n",
+			    m.lo, m.secs ? m.sum / m.secs : 0, m.hi, m.secs, m.n ? m.busy * 100u / m.n : 0, m.peak, m.n, m.missed,
+			    vm_page_free_count, vm_page_wire_count);
+			m.n = m.busy = m.missed = m.secs = m.lo = m.hi = m.sum = m.peak = 0;
 		}
 	}
 }

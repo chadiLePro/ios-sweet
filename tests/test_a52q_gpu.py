@@ -562,7 +562,7 @@ class GpuPerfLevel(unittest.TestCase):
         if not cc:
             self.skipTest('no C compiler')
         src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
-        code = src[src.index('/* The hotter GPU sensor'):src.index('static bool\na52g_perf_request')]
+        code = src[src.index('/* The hotter GPU sensor'):src.index('/* V89r34: what the GPU really does')]
         main = """
 #include <assert.h>
 #include <stdbool.h>
@@ -594,6 +594,38 @@ int main(void) {
             subprocess.run([cc, '-Wall', '-Werror', '-o', str(exe), str(c)], check=True)
             subprocess.run([str(exe)], check=True)
 
+    def test_meter_c(self):
+        """The real clock and busy arithmetic, compiled and run."""
+        src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
+        code = src[src.index('struct a52g_meter {'):src.index('/* About one second of samples')]
+        ui = (A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8')
+        code += ui[ui.index('static unsigned a52perf_gap_slot'):ui.index('static uint64_t a52perf_ns')]
+        main = """
+int main(void) {
+	assert(a52g_clock_mhz(750000000u, 19200000) == 750 && a52g_clock_mhz(180215292u, 19200000) == 180 && a52g_clock_mhz(5, 0) == 0);
+	struct a52g_meter m = { 0 };
+	m.sec_n = 50; m.sec_busy = 50;
+	a52g_meter_second(&m, 0xfffffff0u, 1000);               /* the first only sets the start */
+	assert(m.secs == 0 && m.n == 50 && m.busy == 50);
+	m.sec_n = 50; m.sec_busy = 10;
+	a52g_meter_second(&m, 0xfffffff0u + 750000000u, 1000 + 19200000);     /* across the 32-bit wrap */
+	assert(m.secs == 1 && m.lo == 750 && m.hi == 750 && m.peak == 20 && m.sec_n == 0);
+	a52g_meter_second(&m, m.cyc + 650000000u, m.ticks + 19200000);
+	assert(m.secs == 2 && m.lo == 650 && m.hi == 750 && m.sum == 1400 && m.n == 100 && m.busy == 60);
+	a52g_meter_second(&m, 1, m.ticks + 5u * 19200000u);     /* too long: the counter may have wrapped */
+	a52g_meter_second(&m, 2, 5);                            /* counter restarted by a recovery */
+	assert(m.secs == 2);
+	assert(a52perf_gap_slot(16700000) == 0 && a52perf_gap_slot(17000001) == 1 && a52perf_gap_slot(33400000) == 2);
+	assert(a52perf_gap_slot(50000000) == 3 && a52perf_gap_slot(99000000) == 4 && a52perf_gap_slot(2000000000) == 5);
+	return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / 'm.c'
+            c.write_text('#include <assert.h>\n#include <stdint.h>\n' + code + main)
+            subprocess.run([shutil.which('clang') or shutil.which('gcc') or self.skipTest('no C compiler'), '-Wall', '-Werror', '-o', str(Path(d) / 'm'), str(c)], check=True)
+            subprocess.run([str(Path(d) / 'm')], check=True)
+
     def test_heat_control_never_ends_and_starts_last(self):
         src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
         fn = src[src.index('a52g_heat_thread(void *arg'):src.index('a52g_heat_start(void)\n{')]
@@ -604,7 +636,8 @@ int main(void) {
         p10 = src[src.index('a52g_phase10(void)\n{'):]
         self.assertLess(p10.index('a52q_accel_start()'), p10.index('a52g_heat_start();'))
         accel = (A52Q / 'A52Accelerator.cpp').read_text(encoding='utf-8')
-        self.assertEqual(accel.count('memorystatus_act_on_entitled_task_limit(p);'), 1)
+        self.assertEqual(accel.count('a52q_raise_limit(p, fName, when);'), 1)
+        self.assertEqual([accel.count(f'raiseLimit("{w}");') for w in ('open', 'alloc')], [1, 1])
 
     def test_payload_option(self):
         tool = (A52Q.parents[1] / 'tools/a52q_payload.py').read_text(encoding='utf-8')

@@ -21,7 +21,7 @@ def transform(name, source):
         change('#define SWEET_SURFACE_MAX_ALLOC         (256u << 20)',
             '#if defined(A52Q)\n#define SWEET_SURFACE_MAX_ALLOC (32u << 20)\n#else\n#define SWEET_SURFACE_MAX_ALLOC         (256u << 20)\n#endif')
         change('#define SWEET_SURFACE_WIRED_MAX         (1536ull << 20)',
-            '#if defined(A52Q)\n#define SWEET_SURFACE_WIRED_MAX (96ull << 20)\n#else\n#define SWEET_SURFACE_WIRED_MAX         (1536ull << 20)\n#endif')
+            '#if defined(A52Q)\n#define SWEET_SURFACE_WIRED_MAX (384ull << 20)\n#else\n#define SWEET_SURFACE_WIRED_MAX         (1536ull << 20)\n#endif')
         change('#include "SweetSurface.h"','#include "SweetSurface.h"\n#if defined(A52Q)\n#include "a52q_ui_bridge.h"\n#include <pexpert/pexpert.h>\n#endif')
         change('\tIOLockLock(sweet_surface_lock);\n\tif (kernelMap == NULL && memory != NULL)',
             '#if defined(A52Q)\n\treturn a52q_ui_pixels();\n#endif\n\tIOLockLock(sweet_surface_lock);\n\tif (kernelMap == NULL && memory != NULL)')

@@ -51,6 +51,12 @@ SOURCE_FIX = '''    # V89r28: pp is 32 bits, so the shift dropped address bits 3
     replace('osfmk/arm/pmap/pmap.c', 'flush_dcache((vm_offset_t) (pp << PAGE_SHIFT), PAGE_SIZE, TRUE);',
             'flush_dcache((vm_offset_t)pp << PAGE_SHIFT, PAGE_SIZE, TRUE);')
 '''
+# V89r34: all buffer surfaces together were capped at 96 MB, a limit from the CPU-drawn
+# UI. A full-screen layer is 11 MB: iOS was refused layers (trial 11, 0xe00002bd). 384 MB.
+#   mov w8,#0x6000000; add x9,x0,x2; cmp x9,x8; b.hi (refuse) -> mov w8,#0x18000000; same
+OBJECT_FIXES.append(('SweetSurface.cpo', '__ZN23IOSurfaceRootUserClient6createEP25IOExternalMethodArguments', 0x860,
+                     (0x52a0c008, 0x8b020009, 0xeb08013f, 0x54000588), (0x52a30008, 0x8b020009, 0xeb08013f, 0x54000588)))
+SURFACE_FIX = ('SWEET_SURFACE_WIRED_MAX (96ull << 20)', 'SWEET_SURFACE_WIRED_MAX (384ull << 20)')
 CHKSTK = '''.section __TEXT,__text,regular,pure_instructions
 .build_version macos, 15, 0
 .p2align 2
@@ -108,6 +114,8 @@ def others(source):
                 data = p.read_bytes().replace(b'\r\n', b'\n')
                 if p.name == 'apply.py':
                     data = data.replace(SOURCE_FIX.encode(), b'', 1)
+                elif p.name == 'software_ui.py':
+                    data = data.replace(SURFACE_FIX[1].encode(), SURFACE_FIX[0].encode(), 1)
                 out[p.relative_to(source).as_posix()] = hashlib.sha256(data).hexdigest()
     return out
 
@@ -278,8 +286,10 @@ def main():
     if sorted(kalloc_records((objs / UNITS[-1][2]).read_bytes())) != sorted(base_records):
         raise SystemExit('kalloc type records changed: full build needed')
     fixed = []
-    if SOURCE_FIX in (a.source / 'xnu/a52q/apply.py').read_text():
-        for member in dict.fromkeys(f[0] for f in OBJECT_FIXES):
+    wanted = {'pmap.o': SOURCE_FIX in (a.source / 'xnu/a52q/apply.py').read_text(),
+              'SweetSurface.cpo': SURFACE_FIX[1] in (a.source / 'xnu/a52q/software_ui.py').read_text()}
+    for member in dict.fromkeys(f[0] for f in OBJECT_FIXES):
+        if wanted[member]:
             run([a.llvm / 'llvm-ar', 'x', archive, member], cwd=a.work)
             data = (a.work / member).read_bytes()
             for m, symbol, skip, old, new in OBJECT_FIXES:

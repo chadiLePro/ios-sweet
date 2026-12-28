@@ -415,6 +415,16 @@ uintptr_t a52q_ui_pixels(void)
 {
     return __atomic_load_n(&a52ui_state,__ATOMIC_ACQUIRE)==1 ? (uintptr_t)a52ui_frame : 0;
 }
+/* V89r34 frame times: time from one swap to the next, <=17, 25, 34, 50, 100 ms, longer
+ * (longer is mostly a still screen: iOS only swaps when something changed). */
+static uint64_t a52perf_last_swap,a52perf_gap[6];
+static unsigned a52perf_gap_slot(uint64_t ns)
+{
+    static const uint32_t ms[5]={17,25,34,50,100};
+    unsigned i=0;
+    while (i<5 && ns>ms[i]*1000000ull) i++;
+    return i;
+}
 static uint64_t a52perf_ns(uint64_t t0)
 {
     uint64_t ns=0;
@@ -447,6 +457,8 @@ void a52q_ui_perf_compose(uint64_t t0)
     __atomic_fetch_add(&a52perf_comp_n,1,__ATOMIC_RELAXED);
     __atomic_fetch_add(&a52perf_comp_ns,ns,__ATOMIC_RELAXED);
     a52perf_max(&a52perf_comp_max,ns);
+    uint64_t last=__atomic_exchange_n(&a52perf_last_swap,mach_absolute_time(),__ATOMIC_RELAXED);
+    if (last) __atomic_fetch_add(&a52perf_gap[a52perf_gap_slot(a52perf_ns(last))],1,__ATOMIC_RELAXED);
 }
 void a52q_ui_perf_push(uint64_t t0,unsigned rows)
 {
@@ -476,6 +488,10 @@ void a52q_ui_perf_report(unsigned seconds,unsigned stage)
     printf("%s",line);
     extern void a52q_devlog(const char *,...);
     a52q_devlog("%s",line);
+    uint64_t g[6];
+    for (unsigned i=0;i<6;i++) g[i]=__atomic_exchange_n(&a52perf_gap[i],0,__ATOMIC_RELAXED);
+    a52q_devlog("A52FRAME t=%us swap gaps ms <=17:%llu <=25:%llu <=34:%llu <=50:%llu <=100:%llu more:%llu\n",
+        seconds,g[0],g[1],g[2],g[3],g[4],g[5]);
 }
 int a52q_ui_physical_allowed(uint64_t phys,uint32_t w,uint32_t h,uint32_t stride)
 {

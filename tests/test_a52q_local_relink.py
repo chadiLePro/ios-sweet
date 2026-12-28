@@ -35,8 +35,9 @@ def ubfm(word, x):
 
 class LocalRelink(unittest.TestCase):
     def test_instruction_keeps_the_high_address_bits(self):
-        self.assertEqual(len(relink.OBJECT_FIXES), 3)
-        for _, _, _, old, new in relink.OBJECT_FIXES:
+        flush = [f for f in relink.OBJECT_FIXES if f[0] == 'pmap.o']
+        self.assertEqual(len(flush), 3)
+        for _, _, _, old, new in flush:
             for pa in (0x1edb8c000, 0x106000000, 0x1fdefc000):
                 self.assertEqual(ubfm(old[0], pa >> 14), pa & 0xffffffff)    # the panic's address
                 self.assertEqual(ubfm(new[0], 0xdead << 32 | pa >> 14), pa)  # junk above 32 bits is ignored
@@ -52,6 +53,14 @@ class LocalRelink(unittest.TestCase):
         for bad in (obj(new), obj(old, ('_g',)), obj(old, ('_f', '_f')), obj(old[:3])):
             with self.assertRaises(SystemExit):
                 relink.fix_object(bad, '_f', 0, old, new)
+
+    def test_surface_cap_is_384_mb_in_source_and_object(self):
+        fix, = [f for f in relink.OBJECT_FIXES if f[0] == 'SweetSurface.cpo']
+        movz = lambda w: (w >> 5 & 0xffff) << 16 if w & 0xffe0001f == 0x52a00008 else None
+        self.assertEqual([movz(f[0]) for f in fix[3:]], [96 << 20, 384 << 20])
+        self.assertEqual(fix[3][1:], fix[4][1:])
+        text = (ROOT / 'xnu/a52q/software_ui.py').read_text(encoding='utf-8')
+        self.assertEqual([text.count(s) for s in relink.SURFACE_FIX], [0, 1])
 
     def test_apply_has_the_same_fix_once(self):
         text = (ROOT / 'xnu/a52q/apply.py').read_text(encoding='utf-8')
