@@ -1,8 +1,15 @@
-# ACTIVE HANDOFF: V89r30 BUILT ON THE PC, STAGED, NOT WRITTEN (2026-12-28)
+# ACTIVE HANDOFF: V89r30 WRITTEN AND VERIFIED, TRIAL 7 NOT STARTED (2026-12-28)
 
-Phone: TWRP. BOOT 6297f6f8, root 6a6adb23, /var bdb8bd52 (all three hashed in full on the phone). Do not boot iOS before
-/var is replaced. The write needs the user's yes; the script is a52-m7.sh check|write (check passed), order /var, root, BOOT.
+Phone: TWRP. Written with the user's yes, each read back in full: /var 8761ecb3, root b758c19c, BOOT 96105160.
+Start with TWRP Reboot > System. One boot only; /var must be reset before another.
 
+PHOTOS (user: does not work; not fixed in V89r30). Trial 6 data:
+- OBSERVED: assetsd (26 reports) throws "assetsd requires TCCPhotosService access"; MobileSlideShow (10 reports) asserts in
+  PXZoomableInlineHeadersDataSourceManager init. assetsd's signature does carry the TCC allow entry for Photos.
+- OBSERVED (tccd's log): requests reach tccd, then "Failed to issue Sandbox Extension for kTCCService..." and the client
+  gets kTCCErrorDomain 6. Seen for Contacts and others; see trial 6 logs for the Photos line.
+- INFERRED: the kernel has no Sandbox extension issue call, so tccd's grants fail. Next: implement issue/consume/release for
+  tccd's generic extensions in the kernel, then retest Photos, Contacts, Calendar.
 Conclusions about trial 6 (corrects the section below):
 - OBSERVED: FSR 0x2 = GPU translation fault at the stop. "perf level 4 ACKED return 0" is in a52q-dev.log (430 MHz ran).
 - INFERRED: the GPU context bank had no HUPCF (Linux sets it), so one bad access ended all later ones. The driver also
