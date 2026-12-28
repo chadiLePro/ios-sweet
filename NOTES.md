@@ -1,3 +1,24 @@
+# V89r27 KERNEL BUILT WITHOUT A MAC (2026-12-28): tools/a52q_local_relink.py; NOT booted
+
+- GitHub had no free macOS runner all day (#242 attempts 1-5, #244 attempt 1). The tool reuses the #241 artifact
+  (kernel 25a81e6c, commit 6db3a4d): recompiles the 5 changed units on WSL, swaps them into the object archive, links.
+  ~10 s, repeatable. Result: kernel c1c0823dc8e9f736cf4e6655779509b8e7af809c2ef9e044d459753a6068cf91.
+- Tools, unpacked without installing: Ubuntu clang/lld/llvm 18.1.3 .debs; conda-forge ld64_osx-arm64 956.6 + cctools
+  1030.6.3 (micromamba). Apple's ld-prime is not available, LLVM lld lacks options the kernel needs.
+- Link check, untouched #241 objects: 45377 functions, all calls/strings and 79647 of 79649 pointers equal to the CI
+  kernel. 17 functions flagged, looked harmless (linker relaxation, literal order, 2 stubs). Missing vs CI: CTF, and
+  Apple's clang profiling runtime, replaced by stubs that report an empty profile (___chkstk_darwin is kept as is).
+- Compiler check, old source: same sections and data sizes, 16 kalloc type records identical. Code bytes do differ
+  (clang 18 instead of Apple clang 16), so a new fault could also come from the compiler: keep that in mind.
+- FOUND AND FIXED: upstream clang defaults to apple-m1 and emitted ldapur/stlur (LRCPC2). The A52 only has lrcpc, so
+  they would be undefined instructions. The tool now targets cortex-a55 and refuses such instructions.
+- The tool refuses changes outside the 5 units (then a full CI build is needed). Validator OK. Tests: 224, only the 3
+  known harness modules fail.
+- Phone, read-only: BOOT ac478c5c (trial 2 image), root 6a6adb23 unchanged. /var 86df815e repaired on a copy:
+  38791ea1, 6 metadata blocks (0 5 9 23637 24265 1048575), 9199 catalog entries and forks identical. NOT written.
+- NEXT: the /var record needs the original BOOT restored first (ask the user). Then /var plan, payload with the real
+  boot-args, write, boot, open Safari, read A52PN1/A52KM1/A52KP1/A52KT1.
+
 # IOS TRIAL 2: HOME SCREEN + SAFARI ON THE REPAIRED PANEL, FREEZE BEFORE THE KICK (2026-12-28)
 
 - BOOT ac478c5c (real boot-args, no ignition level, kernel 25a81e6c), /var e28e58fa. User: iOS came up, touch worked,
