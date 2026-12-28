@@ -1,4 +1,28 @@
-# ACTIVE HANDOFF: V89r30 WRITTEN AND VERIFIED, TRIAL 7 RUNNING, AT THE MIGRATION BAR (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 7 DONE (BEST SO FAR), V89r31 TOUCH KERNEL BUILT, NOT WRITTEN (2026-12-28)
+
+Phone: TWRP, still V89r30. Do not boot iOS again before /var is replaced.
+/var after trial 7: phone-backup/ios-var-after-metal7.hfs.img da598765... (PC hash = phone hash). Not repaired yet. USE IT AS THE
+NEXT BASE: 32 bundles installed, com.apple.migration.plist has LastSystemVersion 20H392, so no migration on the next boot.
+
+TRIAL 7, OBSERVED:
+- User: the migration bar finished (no V67/V68 hang), apps open, only Safari does not work; odd text and black patches at
+  times; touch slow and imprecise; some real lag. No wallpaper.
+- Touch: 17,513 chip events gave 362 down/move reports; FIFO nearly full 5,110 times; no read errors. About 9 ms per event
+  read (from poll counts). The drain reported only its final state.
+- Crash lines in this boot's log: PosterBoard 46, mediaserverd 42, CommCenter 28.
+- 24 logged GPU faults, all reads at address 0, starting after Maps and SpringBoard opened the GPU. No GPU stop.
+  a52q-dev.log ends at 450 s, the phone ran past 1,095 s: later faults are unknown.
+- Screen push rose from about 3 ms to 14 ms average (85 ms max) at 420-450 s.
+- LaunchServices now has 280 .appex mentions and one poster provider (com.apple.weather.poster). Framework posters still 0.
+
+V89r31 (source + kernel 58cbeb44..., 55 tests OK, not on the phone): a52q_touch.c spins on the timer instead of delay(),
+half-bit 2 us with fallback to 5 us, checks every 2/5 ms, landing/lifting reported at once, moves at least every 6 ms, read
+time in the log. Boot-arg a52qtouchhalf=5 restores the nominal old edge time. a52q_local_relink.py now also builds touch.
+
+NEXT: repair /var; wallpaper: ExtensionKit feature-flag override on /var; mediaserverd crash reason (trial 7 has no new
+report for it); null texture reads; Safari; Sandbox ops 5/6 for Photos (user says all apps but Safari work: recheck need).
+
+# TRIAL 7 PREPARATION: V89r30 (2026-12-28)
 
 Phone: TWRP. Written with the user's yes, each read back in full: /var 8761ecb3, root b758c19c, BOOT 96105160.
 Start with TWRP Reboot > System. One boot only; /var must be reset before another.

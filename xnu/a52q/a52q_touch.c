@@ -42,6 +42,7 @@ static void a52t_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)))
 static uint32_t a52t_rd(vm_offset_t base, uint32_t off);
 static void a52t_wr(vm_offset_t base, uint32_t off, uint32_t val);
 static void a52t_wait(unsigned ms);
+static void a52t_spin(unsigned us);
 static bool a52t_wait_clear(vm_offset_t base, uint32_t off, uint32_t mask);
 static void a52t_gpio(unsigned pin, unsigned mux, unsigned pull, unsigned drive);
 static bool a52t_clocks(void);
@@ -81,7 +82,12 @@ static void a52t_health(unsigned now);
 #define A52T_SDA         6u
 #define A52T_SCL         7u
 #define A52T_IRQ_PIN     9u
-#define A52T_BB_HALF_US  5u   /* ~100 kHz incl. MMIO overhead */
+#define A52T_BB_HALF_US  2u   /* V89r31: at most 250 kHz (the bus allows 400) */
+#define A52T_BB_SLOW_US  5u   /* V73..V89r30 timing; used after repeated errors */
+#define A52T_TICK_DOWN   2u   /* ms between tsp_int checks, finger down */
+#define A52T_TICK_IDLE   5u   /* ms between tsp_int checks, no finger */
+#define A52T_FORCE_NS    (200ull * NSEC_PER_MSEC)
+#define A52T_REPORT_NS   (6ull * NSEC_PER_MSEC) /* moves reach iOS at least this often */
 #define A52T_BB_OE       (1u << 9)
 
 #define SE_STATUS       0x040u
@@ -134,6 +140,9 @@ static struct {
 	/* V89r21: last coordinate event per contact; stale contacts are released. */
 	uint64_t seen[A52T_MAX];
 	unsigned stale, full;
+	/* V89r31: pin timing, and how long the FIFO reads really take. */
+	unsigned half_us, rd_n, rd_max_us;
+	uint64_t rd_ns;
 } a52t;
 /* A finger on the glass reports a coordinate event every 10-20 ms (sensor
  * noise moves it a few raw units). A contact that the driver still holds
@@ -212,6 +221,18 @@ a52t_wait(unsigned ms)
 	thread_block(THREAD_CONTINUE_NULL);
 }
 
+/* V89r31: delay() is far too coarse for single bus edges. Trial 7 spent about
+ * 9 ms per 16-byte event, some 18 us per nominal 5 us edge. Spin on the timer. */
+static void
+a52t_spin(unsigned us)
+{
+	uint64_t ticks, start = mach_absolute_time();
+	nanoseconds_to_absolutetime((uint64_t)us * NSEC_PER_USEC, &ticks);
+	while (mach_absolute_time() - start <= ticks) {
+		;
+	}
+}
+
 static bool
 a52t_wait_clear(vm_offset_t base, uint32_t off, uint32_t mask)
 {
@@ -241,7 +262,7 @@ a52t_bb_line(unsigned pin, bool release)
 	uint32_t v = release ? (*cfg & ~A52T_BB_OE) : (*cfg | A52T_BB_OE);
 	*cfg = v;
 	a52t_wr(a52t.gpio, A52T_GPIO_CFG(pin), v);
-	delay(A52T_BB_HALF_US);
+	a52t_spin(a52t.half_us);
 }
 
 static bool
@@ -591,7 +612,10 @@ a52t_report(uint32_t mask)
 	a52t.active = mask;
 }
 
-/* Drain up to two FIFOs' worth of events, then report the final state once.
+/* Drain up to two FIFOs' worth of events. V89r31: a finger landing or lifting
+ * is reported at once and moves every A52T_REPORT_NS. Before, only the state
+ * after the whole drain was: 362 reports for 17,513 events in trial 7, and a
+ * tap that began and ended inside one drain never reached iOS.
  * Returns 1 when the controller still has events queued (poll again at once),
  * 0 when drained, or an I2C error. */
 static int
@@ -601,7 +625,7 @@ a52t_poll(void)
 	uint32_t mask = a52t.active;
 	bool changed = false;
 	bool more = false;
-	uint64_t now_ns = 0;
+	uint64_t now_ns = 0, sent_ns = 0;
 	absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
 	for (unsigned n = 0; n < 62; ++n) {
 		int err = a52t_read(0x60, ev, sizeof(ev));
@@ -613,6 +637,7 @@ a52t_poll(void)
 			break; /* empty FIFO */
 		}
 		a52t.events++;
+		absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
 		if (eid == 0) {
 			unsigned tid = (ev[0] >> 2) & 15u, sta = ev[0] >> 6;
 			unsigned rx = ((unsigned)ev[1] << 4) | (ev[3] >> 4);
@@ -649,6 +674,11 @@ a52t_poll(void)
 				a52t_log("A52Q TOUCH: t=%us event %02x %02x %02x %02x %02x %02x %02x %02x\n",
 				    a52t_uptime_s(), ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7]);
 			}
+		}
+		if (changed && (mask != a52t.active || now_ns - sent_ns >= A52T_REPORT_NS)) {
+			a52t_report(mask);
+			sent_ns = now_ns;
+			changed = false;
 		}
 		more = left != 0;
 		if (!left) {
@@ -831,9 +861,10 @@ a52t_thread(void *arg, wait_result_t result)
 	if (!a52t_fts_init() || a52t.dead) {
 		goto out;
 	}
-	a52t_log("A52Q TOUCH: polling FTS5CU56A every 10 ms\n");
+	a52t_log("A52Q TOUCH: polling FTS5CU56A every %u/%u ms, half-bit %u us\n",
+	    A52T_TICK_DOWN, A52T_TICK_IDLE, a52t.half_us);
 	unsigned errors = 0;
-	unsigned idle = 0;
+	uint64_t last_read = 0;
 	unsigned burst = 0;
 	unsigned next_beat = a52t_uptime_s() + 30;
 	while (!a52t.dead) {
@@ -842,18 +873,27 @@ a52t_thread(void *arg, wait_result_t result)
 			next_beat = now + 30;
 			a52t_health(now);
 		}
-		/* Bitbang reads cost ~2 ms of CPU: read only while tsp_int (level
-		 * low) is asserted, plus every 200 ms in case the IRQ is never driven. */
-		if (a52t.bitbang && a52t_bb_in(A52T_IRQ_PIN) && ++idle < 20) {
+		/* Bitbang reads cost CPU time: read only while tsp_int (level low)
+		 * is asserted, plus every 200 ms in case the IRQ is never driven. */
+		uint64_t t0 = 0, t1 = 0;
+		unsigned tick = a52t.active ? A52T_TICK_DOWN : A52T_TICK_IDLE;
+		absolutetime_to_nanoseconds(mach_absolute_time(), &t0);
+		if (a52t.bitbang && a52t_bb_in(A52T_IRQ_PIN) && t0 - last_read < A52T_FORCE_NS) {
 			++a52t.polls;
-			a52t_wait(10);
+			a52t_wait(tick);
 			continue;
 		}
-		idle = 0;
+		last_read = t0;
 		int err = a52t_poll();
+		absolutetime_to_nanoseconds(mach_absolute_time(), &t1);
+		a52t.rd_n++;
+		a52t.rd_ns += t1 - t0;
+		if ((t1 - t0) / 1000u > a52t.rd_max_us) {
+			a52t.rd_max_us = (unsigned)((t1 - t0) / 1000u);
+		}
 		++a52t.polls;
 		if (err == 1 && ++burst < 4) {
-			errors = 0; /* V89r21: FIFO not empty yet; read again without the 10 ms wait */
+			errors = 0; /* V89r21: FIFO not empty yet; read again without waiting */
 			continue;
 		}
 		burst = 0;
@@ -865,13 +905,17 @@ a52t_thread(void *arg, wait_result_t result)
 			if ((errors++ % 100u) == 0) {
 				a52t_log("A52Q TOUCH: read err=%d irq=%#x\n", err, a52t.irq_status);
 			}
+			if (errors == 5 && a52t.half_us < A52T_BB_SLOW_US) {
+				a52t.half_us = A52T_BB_SLOW_US;
+				a52t_log("A52Q TOUCH: repeated read errors; back to half-bit %u us\n", a52t.half_us);
+			}
 			if (errors == 10) {
 				a52t_report(0); /* release after persistent bad reads */
 			}
 		} else {
 			errors = 0;
 		}
-		a52t_wait(10);
+		a52t_wait(a52t.active ? A52T_TICK_DOWN : A52T_TICK_IDLE);
 	}
 	a52t_report(0);
 out:
@@ -901,10 +945,13 @@ a52t_health(unsigned now)
 {
 	if (a52t.beats < 240) {
 		a52t.beats++;
-		a52t_log("A52Q TOUCH: alive t=%us polls=%u events=%u status=%u hid=%u/%u read-errors=%u active=%#x irq-pin=%d probes=%u echoes=%u reinits=%u stale=%u fifo-full=%u\n",
+		a52t_log("A52Q TOUCH: alive t=%us polls=%u events=%u status=%u hid=%u/%u read-errors=%u active=%#x irq-pin=%d probes=%u echoes=%u reinits=%u stale=%u fifo-full=%u half-us=%u poll-us=%u/%u\n",
 		    now, a52t.polls, a52t.events, a52t.status_events, a52t.hid_down, a52t.hid_up,
 		    a52t.read_errors, a52t.active, a52t.bitbang ? (int)a52t_bb_in(A52T_IRQ_PIN) : -1,
-		    a52t.probes, a52t.echoes, a52t.reinits, a52t.stale, a52t.full);
+		    a52t.probes, a52t.echoes, a52t.reinits, a52t.stale, a52t.full, a52t.half_us,
+		    a52t.rd_n ? (unsigned)(a52t.rd_ns / a52t.rd_n / 1000u) : 0, a52t.rd_max_us);
+		a52t.rd_n = a52t.rd_max_us = 0;
+		a52t.rd_ns = 0;
 	}
 	if (a52t.active) {
 		return; /* never disturb a touch in progress */
@@ -937,8 +984,13 @@ a52q_touch_init(void)
 	}
 	a52t.started = true;
 	a52t.grid = 1;
+	a52t.half_us = A52T_BB_HALF_US;
 	(void)PE_parse_boot_argn("a52qtouch", &enabled, sizeof(enabled));
 	(void)PE_parse_boot_argn("a52qtouchgrid", &a52t.grid, sizeof(a52t.grid));
+	(void)PE_parse_boot_argn("a52qtouchhalf", &a52t.half_us, sizeof(a52t.half_us));
+	if (a52t.half_us < 2u || a52t.half_us > 10u) {
+		a52t.half_us = A52T_BB_SLOW_US;
+	}
 	if (!enabled) {
 		a52t_log("A52Q TOUCH: disabled (a52qtouch=0)\n");
 		return;

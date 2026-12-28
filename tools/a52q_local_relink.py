@@ -23,13 +23,15 @@ RUNNER = '/Users/runner/work/ios-sweet/ios-sweet/dxb'
 NAME = 'kernel.development.a52q'
 # source file -> staged directory
 STAGED = {'a52q_data_proxy.c': 'bsd/dev', 'a52q_ui_bridge.c': 'bsd/dev', 'a52q_gpu.c': 'bsd/dev',
-          'A52Accelerator.cpp': 'iokit/Kernel/arm', 'a52q_early.c': 'osfmk/arm64', 'a52q_amfi.c': 'bsd/kern'}
+          'A52Accelerator.cpp': 'iokit/Kernel/arm', 'a52q_early.c': 'osfmk/arm64', 'a52q_amfi.c': 'bsd/kern',
+          'a52q_touch.c': 'bsd/dev'}
 # compiled unit, component, archive member
 UNITS = [('osfmk/arm64/sweet_early.c', 'osfmk', 'sweet_early.o'),
          ('bsd/dev/a52q_data_proxy.c', 'bsd', 'a52q_data_proxy.o'),
          ('bsd/kern/sweet_amfi.c', 'bsd', 'sweet_amfi.o'),              # includes a52q_amfi.c
          ('bsd/dev/a52q_ui_bridge.c', 'bsd', 'a52q_ui_bridge.o'),
          ('bsd/dev/sweet_rpmh.c', 'bsd', 'sweet_rpmh.o'),              # includes a52q_gpu.c
+         ('bsd/dev/sweet_touch.c', 'bsd', 'sweet_touch.o'),            # includes a52q_touch.c
          ('iokit/Kernel/arm/SweetPlatformExpert.cpp', 'iokit', 'SweetPlatformExpert.cpo')]  # A52Accelerator.cpp
 # Cortex-A55/A76: LRCPC but not LRCPC2, so ldapur/stlur must never be emitted.
 CPU = ['-mcpu=cortex-a55', '-march=armv8.2-a+crypto+rcpc', '-Xclang', '-target-feature', '-Xclang', '-rcpc-immo']

@@ -79,6 +79,27 @@ class TouchHealthTests(unittest.TestCase):
         self.assertIn('#define A52T_LOG_BYTES (64u * 1024u)', body)
         self.assertIn('#include <mach/mach_time.h>', self.text)
 
+    def test_fast_polling_with_fallback(self):
+        body = strip(self.text)
+        self.assertIn('#define A52T_BB_HALF_US  2u', body)
+        # delay() is too coarse for bus edges; the pin code spins on the timer.
+        line = body[body.index('a52t_bb_line(unsigned pin, bool release)\n{'):]
+        line = line[:line.index('\n}')]
+        self.assertIn('a52t_spin(a52t.half_us);', line)
+        self.assertNotIn('delay(', line)
+        # Landing/lifting is reported inside the drain, before the next read.
+        poll = body[body.index('a52t_poll(void)\n{'):]
+        poll = poll[:poll.index('\n}')]
+        self.assertLess(poll.index('mask != a52t.active || now_ns - sent_ns >= A52T_REPORT_NS'), poll.index('more = left != 0;'))
+        self.assertEqual(poll.count('a52t_report(mask);'), 2)
+        loop = body[body.index('uint64_t last_read = 0;'):]
+        self.assertNotIn('a52t_wait(10)', loop[:loop.index('a52t_report(0);\nout:')])
+        self.assertIn('t0 - last_read < A52T_FORCE_NS', loop)
+        self.assertLess(loop.index('errors == 5 && a52t.half_us < A52T_BB_SLOW_US'), loop.index('errors == 10'))
+        # Timing is set before the thread that uses it can start.
+        init = body[body.index('a52q_touch_init(void)\n{'):]
+        self.assertLess(init.index('a52t.half_us = A52T_BB_HALF_US'), init.index('kernel_thread_start'))
+
     def test_bridge_fast_path(self):
         c = (A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8')
         body = strip(c)
