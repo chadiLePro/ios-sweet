@@ -1,4 +1,4 @@
-# ACTIVE HANDOFF: V89r30 WRITTEN AND VERIFIED, TRIAL 7 NOT STARTED (2026-12-28)
+# ACTIVE HANDOFF: V89r30 WRITTEN AND VERIFIED, TRIAL 7 RUNNING, AT THE MIGRATION BAR (2026-12-28)
 
 Phone: TWRP. Written with the user's yes, each read back in full: /var 8761ecb3, root b758c19c, BOOT 96105160.
 Start with TWRP Reboot > System. One boot only; /var must be reset before another.
@@ -29,7 +29,11 @@ Changes, none tried on the phone:
 - tools/a52q_hfs_add.py: adds trees/files to a clean HFSX image. fsck_hfs exit 0; every other entry compared equal.
 - /var (marker a52q-dev-prefs-v11): 32 apps in staged_system_apps, containers/Bundle/Application (33:33), 836 saved
   shader files, LastSystemVersion removed so DataMigrator runs, mtl2-clients = 31 names incl. com.apple.WebKit.GPU.
-  Cost: the first boot runs the data migration again (about 19 s earlier) and the app installs.
+  Cost: the first boot runs the data migration again and the app installs.
+  WARNING (found during trial 7, user reminded us): removing LastSystemVersion undid the V69 fix. V61-V68 all hung in this
+  migration; V67 stuck at 99% on CoreLocationMigrator (circular wait: wrapper > locationd > backboardd > migration end),
+  V68 at 100%. The 19 s run quoted before was V85, with LastSystemVersion already set, so it proved nothing. Do not ship a
+  /var without LastSystemVersion=20H392 unless that wait is solved. Trial 7: migration bar is showing, outcome not known yet.
 
 Hashes: kernel 3ec6b0f0ae87cb72882bd3ebd228327b2510cd80ee02372f875527666c025a5a,
 image 961051601771edd718b6e985d5d9ac053261caacc59f502474e1c884f6d5d657,
