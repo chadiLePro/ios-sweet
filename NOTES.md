@@ -1,4 +1,7 @@
-# ACTIVE HANDOFF: V89r35 BUILT FOR TRIAL 13, NOT WRITTEN YET (2026-12-28)
+# ACTIVE HANDOFF: V89r35 WRITTEN FOR TRIAL 13, NOT BOOTED YET (2026-12-28)
+
+Phone: TWRP. Written with the user's yes, read back in full: /var ce989325, BOOT a293ec19; root 35e3d656 checked, unchanged.
+Start with TWRP Reboot > System. One boot only; /var must be reset before another.
 
 Trial 12 (V89r34), observed:
 - User: Safari loads at once; one graphics problem left (photo: clean rectangles from other moments of a home screen
@@ -30,7 +33,7 @@ which the relink tool now compiles too. Root and /var contents are V89r34's.
 - Tests: 262, 43 modules pass, the same 3 modules fail as before.
 - Before: BOOT 11c674f8, root 35e3d656, /var cdde293c (phone-backup/ios-var-after-metal12.hfs.img). Rollback: that BOOT.
 - Risk: bit 8 changes a display register; if the link stops, the screen stays black until a restart.
-Next: write after the user's yes (/var reset + BOOT), trial 13; read "A52DISP", "A52FRAME", "measured clock".
+Next: trial 13; read "A52DISP", "A52FRAME", "measured clock".
 Then, if the wait costs frames: let the GPU copy the surface (no CPU copy), and flip between two panel buffers.
 
 # OLDER: V89r34 AS WRITTEN FOR TRIAL 12 (2026-12-28)
