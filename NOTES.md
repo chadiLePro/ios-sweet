@@ -1,3 +1,28 @@
+# REBUILD OF LOST TRIAL INPUTS (2026-12-28): CPU proof re-measured on the phone; no kernel yet
+
+- The old PC (C:/Users/RyZe/A52-iOS16) and the E: archive are gone: payloads, proof logs, watcher and /var
+  scripts must be rebuilt. Kernel artifacts expired (retention-days 7).
+- Phone read-only backup made and hash-verified against the phone: root 6a6adb23... (17179869184 B; differs from
+  pristine 0f4bcaa7...; SweetMetal2.bundle is installed, other differences not compared), /var 499c205b...
+  (4294967296 B). SweetMetal2 cdhashes match the AMFI pins and all code pages verify.
+- /var/a52q-dev.log, observed: the last two boots had A52PERF stage=0, no swaps, SpringBoard abort loop (user: the
+  panel was broken; now repaired) and kept running after SIGKILL backboardd. The four boots before them had a
+  working display and their logs stop near 180 s. Guess: the V89r21-r24 freeze needs an active display.
+  No logged boot of 6db3a4d with a working display was found, so its A52KP1 checkpoints are still wanted.
+- CPU diagnostic, Ubuntu 24.04 WSL, gcc 13.3: Image b1bc198e..., BOOT 9861caa4.... It ran on the phone: stage 2, EL1,
+  SCTLR 0xc00808 (MMU off), no exception. Original BOOT d6bf0307... restored and read back.
+- `adb reboot` from TWRP does NOT start BOOT: ABL saw PARAM_BOOT_RECOVERY_ENTER and returned to TWRP. Use the TWRP
+  menu, Reboot > System.
+- All 3 log copies came back damaged (8/5/7 bytes). a52q_diag_log.py now falls back to a strict 2-of-3 byte vote
+  when no copy is intact; layout and CRC32 must match and the result is labelled RECOVERED. CPU log only: the
+  UFS/display decoders are unchanged.
+- Tests: 221 Python, 3 fail to compile their harness on Linux (exec_policy, persona_capability, ui_guard_runtime:
+  stubs lack newer kernel helpers, e.g. a52q_kp). Same 3 failed before this change.
+- CI: re-runs of 48829988721 (attempts 2, 3) and 48829994142 (attempt 2) failed before any step: no hosted macOS
+  runner acquired.
+Next: UFS capture -> NOP -> read proof, display proof, 6db3a4d kernel (filesystem hfs), then package the Metal retry.
+Every BOOT write needs a fresh user approval.
+
 # GPU INVESTIGATION (2026-12-06): docs/A52Q-GPU.md; genuine Adreno 618 acceleration IS feasible
 
 - User asked for real Adreno 618 acceleration (not CPU tricks). Correction: earlier sessions (V80/V81/V88)

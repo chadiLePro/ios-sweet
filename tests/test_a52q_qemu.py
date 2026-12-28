@@ -87,6 +87,45 @@ class CheckedConsoleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_checked_console(self.copy(0) * 2)
 
+    def damaged(self, edits):
+        """Three copies; edits is [(copy, offset, replacement byte)]."""
+        copies = [bytearray(self.copy(i)) for i in range(3)]
+        for index, offset, value in edits:
+            self.assertNotEqual(copies[index][offset], value)
+            copies[index][offset] = value
+        return b''.join(copies)
+
+    def test_vote_recovers_scattered_damage_and_says_so(self):
+        intact = decode_checked_console(self.copy(0))
+        at = self.copy(0).index
+        data = self.damaged([(0, at(b'stage='), ord('r')), (0, at(b'sctlr=') + 9, 0),
+                             (1, at(b'mpidr='), ord('M')), (2, at(b'crc32=') + 12, ord('.'))])
+        result = decode_checked_console(data)
+        self.assertEqual(result['fields'], intact['fields'])
+        self.assertEqual(result['valid_copies'], [])
+        self.assertEqual(result['damaged_bytes_per_copy'], [2, 1, 1])
+        self.assertIn('RECOVERED', result['integrity'])
+
+    def test_vote_not_used_when_one_copy_is_intact(self):
+        result = decode_checked_console(self.damaged([(0, 30, 0), (1, 40, 0)]))
+        self.assertEqual(result['valid_copies'], [2])
+        self.assertNotIn('RECOVERED', result['integrity'])
+
+    def test_vote_refuses_same_wrong_value_in_two_copies(self):
+        at = self.copy(0).index(b'current_el=') + len(b'current_el=0x') + 15
+        with self.assertRaisesRegex(ValueError, 'CRC32'):
+            decode_checked_console(self.damaged([(0, at, ord('8')), (1, at, ord('8')), (2, 30, 0)]))
+
+    def test_vote_refuses_no_majority_bad_index_truncation_and_heavy_damage(self):
+        for reason, data in {
+            'no majority': self.damaged([(0, 60, 0), (1, 60, 1), (2, 70, 0)]),
+            'copy identifier': self.damaged([(0, 17, ord('2')), (0, 60, 0), (1, 70, 0), (2, 80, 0)]),
+            'complete-length': self.damaged([(0, 60, 0), (1, 70, 0), (2, 80, 0)])[:-1],
+            'too many': self.damaged([(0, i, 0) for i in range(60, 93)] + [(1, 100, 0), (2, 110, 0)]),
+        }.items():
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                decode_checked_console(data)
+
 
 if __name__ == '__main__':
     unittest.main()
