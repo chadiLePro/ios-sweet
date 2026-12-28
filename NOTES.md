@@ -1,4 +1,4 @@
-# ACTIVE HANDOFF: TRIAL 7 DONE (BEST SO FAR), V89r31b READY FOR TRIAL 8, NOT WRITTEN (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 7 DONE (BEST SO FAR), V89r31b WRITTEN FOR TRIAL 8, NOT BOOTED YET (2026-12-28)
 
 Phone: TWRP, still V89r30. Do not boot iOS again before /var is replaced.
 /var after trial 7: phone-backup/ios-var-after-metal7.hfs.img da598765... (PC hash = phone hash). Not repaired yet. USE IT AS THE
@@ -19,7 +19,9 @@ V89r31 (source + kernel 58cbeb44..., 55 tests OK, not on the phone): a52q_touch.
 half-bit 2 us with fallback to 5 us, checks every 2/5 ms, landing/lifting reported at once, moves at least every 6 ms, read
 time in the log. Boot-arg a52qtouchhalf=5 restores the nominal old edge time. a52q_local_relink.py now also builds touch.
 
-# V89r31b PREPARED FOR TRIAL 8, NOT WRITTEN (needs the user's yes)
+# V89r31b WRITTEN FOR TRIAL 8 (2026-12-28, user approved), NOT BOOTED YET
+
+Readback: /var 17e97e90 verified, BOOT 91b8b9f0 verified. Root not written. Phone left in TWRP; start with Reboot > System.
 
 Image images/a52q-ios-metal8-UNTESTED.img 91b8b9f0..., kernel 682a3e95... (touch fix + sandbox tokens), root unchanged
 (b758c19c), /var ios-var-metal8-reseed.hfs.img 17e97e90... Boot args unchanged. 248 tests, same 3 modules fail as before.
