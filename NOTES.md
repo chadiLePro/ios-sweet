@@ -1,4 +1,14 @@
-# ACTIVE HANDOFF: V89r40 WRITTEN, TRIAL 17 NOT STARTED YET (2026-12-29)
+# ACTIVE HANDOFF: TRIAL 17 (V89r40) NOT VALID, THE PHONE'S DISPLAY WAS NOT DETECTED (2026-12-29)
+
+The user saw a black screen already at the Samsung splash. In the next TWRP start the bootloader passed lcd_id=0xFFFFFF and
+panel ss_dsi_panel_PBA_BOOTING_FHD (no panel found); healthy captures have lcd_id=0x80000A, S6E3FC3_AMS646YD04. That is
+before any of our code. Probable cause: display connector, cable or panel (the display was broken and repaired before).
+iOS ran about 5.5 minutes without a screen: GPU start ended at 131.8 s (after iOS), 0 swaps, SpringBoard aborted 47 times.
+No "limits at" and no A52LOCK line, so neither V89r40 fix was exercised; do not count this start for or against V89r40.
+/var is dirty: a85bf00e (copy ios-var-after-metal17). Before the next trial: lcd_id must read 0x80000A in TWRP, then clean
+/var 5bf90d7a again (ask first). Do not work on graphics from results of an undetected panel.
+
+# EARLIER THE SAME DAY: V89r40 WRITTEN, BEFORE TRIAL 17 (2026-12-29)
 
 Phone: TWRP, BOOT 502af4db (V89r40) and clean /var 5bf90d7a written with the user's yes and read back equal; root 98c5c513
 unchanged. Before: BOOT 1a35221b (V89r39), /var 14b7615d (copy ios-var-after-metal16). Start with TWRP Reboot > System.
