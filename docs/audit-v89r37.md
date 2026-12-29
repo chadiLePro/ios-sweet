@@ -19,7 +19,7 @@ come from many boots and stop at 25 per process, so loops below are counted from
 | GPU busy, t>=150 s | 11-26 % on average, 750 MHz, 48.2 C at most |
 | Metal, commit to done | 1 pass: 3.5 ms median (p90 14.9). 4+ passes: 33.9 ms median (p90 55.7), about 98 draws, 8.2 Mpixel |
 | Screen copy (CPU) | 5-20 ms average per window, 86 ms worst |
-| Display ticks | about 10 % later than 25 ms while in use, 1.7 s worst during the start |
+| Display ticks | 6.3 % later than 25 ms from t=150 s on, 1.7 s worst during the start |
 | ReportCrash + launchd | 42-55 % of all CPU time from t=120 s on, 1.3-2.0 cores all the time |
 | Services started again and again (336 s) | mediaserverd 41, CommCenter 24, three speech extensions 12 each, parsecd 5 |
 | com.apple.BTAudioHALPlugin.xpc lookups by mediaserverd | about 400,000 repeated log lines (not all are this message) |
@@ -61,7 +61,7 @@ Hardware limits
 
 Suspected, not proven
 - The keybag stall of trial 14 came from the IOKit hold that is now released earlier. One good boot is not proof.
-- Memory: 100-280 MB free most of the time. Whether this slows iOS is not measured.
+- Memory: 141-418 MB free most of the time. Whether this slows iOS is not measured.
 - Safari speed: cannot be judged while the PC does not share its internet.
 
 Build system
