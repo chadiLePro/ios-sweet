@@ -1,9 +1,10 @@
-# ACTIVE HANDOFF: V89r39 BUILT AND STAGED, NOT WRITTEN, WAITS FOR THE USER'S YES (2026-12-29)
+# ACTIVE HANDOFF: V89r39 WRITTEN, TRIAL 16 NOT STARTED YET (2026-12-29)
 
 User's brief of 2026-12-29: Wi-Fi and modem POSTPONED. Order: early GPU start, media/phone crash loops, 27 ms drawing cost,
 CPU cores, GPU/display sync, blur, long-term tests. iOS data only changes after explanation and an explicit yes. Then: the
 layout does not fit the phone well.
-Phone: TWRP, still V89r37 + dirty /var 4c6f3893. Files are in the phone's /tmp/m16 (RAM), script a52-m16.sh: check passed.
+Phone: TWRP. Written with the user's yes and read back in full: /var 5bf90d7a, root 98c5c513, BOOT 1a35221b (all VERIFIED).
+One boot only, TWRP Reboot > System. /var before the write: phone-backup/ios-var-after-metal15.hfs.img (4c6f3893).
 In V89r39 (kernel/local-v89r39 83e5ee1e..., BOOT images/a52q-ios-metal16-UNTESTED.img 1a35221b..., plans ios-image16/):
 - GPU start pause fix (a52g_pause), made after trial 15. Expected: Metal before launchd. Not seen on the phone yet.
 - Layout: iOS draws 1125x2436, only the middle 1080x2400 was shown: 22 px cut off left/right, 18 above/below. New a52qdisp
