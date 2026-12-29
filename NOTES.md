@@ -1,3 +1,11 @@
+# LOCAL FILES DELETED AT THE USER'S REQUEST, BUILD SCRIPTS ADDED (2026-12-29)
+
+The user asked to delete all project files and phone backups on the PC after this push: iOS root and /var images, original
+BOOT, phone captures, GPU firmware, logs, kernels, the run 241 artifact and the WSL tools. Paths below no longer exist.
+Without them no iOS BOOT image can be built and the phone cannot be restored. Next kernel: full Mac build first.
+tools/a52q_build_kernel.sh and a52q_build_boot.py (docs/A52Q-BUILD.md) were written today and NOT TESTED; they repeat the
+steps that made V89r40. The phone still holds BOOT 502af4db, a dirty /var (a85bf00e) and an undetected display.
+
 # ACTIVE HANDOFF: TRIAL 17 (V89r40) NOT VALID, THE PHONE'S DISPLAY WAS NOT DETECTED (2026-12-29)
 
 The user saw a black screen already at the Samsung splash. In the next TWRP start the bootloader passed lcd_id=0xFFFFFF and
