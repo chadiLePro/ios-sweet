@@ -622,13 +622,23 @@ void a52q_devlog(const char *fmt,...)
 }
 /* V89r34: raise a GPU client's memory limits to boot-arg entitled_max_task_pmem again when
  * something lowered them after it opened the GPU: SBRendererService (InactiveHardMemoryLimit
- * 16 MB) was still killed at 28 MB in trial 11. Logs what it found. Never lowers a limit. */
+ * 16 MB) was still killed at 28 MB in trial 11. Logs what it found. Never lowers a limit.
+ * V89r40: this kernel is built without CONFIG_JETSAM, whose code is the only reader of that
+ * boot-arg, so the value was 0 and no limit was ever raised: mediaserverd was killed at
+ * 200-220 MB as soon as it went idle (InactiveHardMemoryLimit 75). Read it here. */
 extern int32_t memorystatus_entitled_max_task_footprint_mb;
 extern void memorystatus_act_on_entitled_task_limit(proc_t p);
 void a52q_raise_limit(proc_t p,const char *name,const char *when);
 void a52q_raise_limit(proc_t p,const char *name,const char *when)
 {
-    static uint32_t logged;
+    static uint32_t logged,parsed;
+    if (!__atomic_load_n(&parsed,__ATOMIC_ACQUIRE)) {
+        int32_t mb=0;
+        if (memorystatus_entitled_max_task_footprint_mb==0 &&
+            PE_parse_boot_argn("entitled_max_task_pmem",&mb,sizeof(mb)) && mb>0 && mb<=1024)
+            memorystatus_entitled_max_task_footprint_mb=mb;
+        __atomic_store_n(&parsed,1U,__ATOMIC_RELEASE);
+    }
     int32_t want=memorystatus_entitled_max_task_footprint_mb;
     int32_t act=p->p_memstat_memlimit_active,ina=p->p_memstat_memlimit_inactive;
     if (want<=0 || ((act<=0 || act>=want) && (ina<=0 || ina>=want))) return;

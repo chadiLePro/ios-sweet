@@ -54,16 +54,19 @@ class LocalRelink(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 relink.fix_object(bad, '_f', 0, old, new)
 
-    def test_surface_cap_is_384_mb_in_source_and_object(self):
-        fix, = [f for f in relink.OBJECT_FIXES if f[0] == 'SweetSurface.cpo']
-        movz = lambda w: (w >> 5 & 0xffff) << 16 if w & 0xffe0001f == 0x52a00008 else None
-        self.assertEqual([movz(f[0]) for f in fix[3:]], [96 << 20, 384 << 20])
-        self.assertEqual(fix[3][1:], fix[4][1:])
+    def test_surface_cap_is_384_mb_and_the_lock_waits(self):
+        self.assertEqual([f[0] for f in relink.OBJECT_FIXES], ['pmap.o'] * 3)          # SweetSurface.cpp is compiled
+        lock = relink.reviewed(ROOT, 'surface_lock').__globals__['LOCK']
+        base = '#include "a52q_ui_bridge.h"\n#define ' + relink.SURFACE_FIX[0] + '\n' + lock
+        out = relink.surface(ROOT)(base)
+        self.assertEqual([out.count(s) for s in (*relink.SURFACE_FIX, 'a52q_gpu_read_lock(s->id')], [0, 1, 1])
+        with self.assertRaises(SystemExit):
+            relink.surface(ROOT)(out)
         text = (ROOT / 'xnu/a52q/software_ui.py').read_text(encoding='utf-8')
         self.assertEqual([text.count(s) for s in relink.SURFACE_FIX], [0, 1])
 
     def test_display_60_edits_each_place_once(self):
-        edit = relink.display_60(ROOT)
+        edit = relink.reviewed(ROOT, 'display_60')
         text = ('extern "C" void a52q_kp(unsigned, int);\nswap\n\tcompose(rec);\n'
                 'fb->fDirty = true; IOLockUnlock(fb->fLock);\n\t}\n\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n#else\n'
                 '\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n'

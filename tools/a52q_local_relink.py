@@ -33,9 +33,12 @@ UNITS = [('osfmk/arm64/sweet_early.c', 'osfmk', 'sweet_early.o'),
          ('bsd/dev/sweet_rpmh.c', 'bsd', 'sweet_rpmh.o'),              # includes a52q_gpu.c
          ('bsd/dev/sweet_touch.c', 'bsd', 'sweet_touch.o'),            # includes a52q_touch.c
          ('iokit/Kernel/arm/SweetFramebuffer.cpp', 'iokit', 'SweetFramebuffer.cpo'),       # tree file + display_60.py
+         ('iokit/Kernel/arm/SweetSurface.cpp', 'iokit', 'SweetSurface.cpo'),               # tree file + surface_lock.py
          ('iokit/Kernel/arm/SweetPlatformExpert.cpp', 'iokit', 'SweetPlatformExpert.cpo')]  # A52PlatformExpert.cpp, A52Accelerator.cpp
 FRAMEBUFFER = 'iokit/Kernel/arm/SweetFramebuffer.cpp'
-DISPLAY_60 = ('import display_60\n', '    changes[display_60.TARGET]=display_60.transform(changes[display_60.TARGET])\n')
+SURFACE = 'iokit/Kernel/arm/SweetSurface.cpp'
+EDITS = {name: (f'import {name}\n', f'    changes[{name}.TARGET]={name}.transform(changes[{name}.TARGET])\n')
+         for name in ('display_60', 'surface_lock')}
 # Cortex-A55/A76: LRCPC but not LRCPC2, so ldapur/stlur must never be emitted.
 CPU = ['-mcpu=cortex-a55', '-march=armv8.2-a+crypto+rcpc', '-Xclang', '-target-feature', '-Xclang', '-rcpc-immo']
 # Reviewed one-instruction fixes of base objects. The matching source change is an
@@ -56,9 +59,7 @@ SOURCE_FIX = '''    # V89r28: pp is 32 bits, so the shift dropped address bits 3
 '''
 # V89r34: all buffer surfaces together were capped at 96 MB, a limit from the CPU-drawn
 # UI. A full-screen layer is 11 MB: iOS was refused layers (trial 11, 0xe00002bd). 384 MB.
-#   mov w8,#0x6000000; add x9,x0,x2; cmp x9,x8; b.hi (refuse) -> mov w8,#0x18000000; same
-OBJECT_FIXES.append(('SweetSurface.cpo', '__ZN23IOSurfaceRootUserClient6createEP25IOExternalMethodArguments', 0x860,
-                     (0x52a0c008, 0x8b020009, 0xeb08013f, 0x54000588), (0x52a30008, 0x8b020009, 0xeb08013f, 0x54000588)))
+# V89r40: SweetSurface.cpp is compiled, so this is an edit of its source, no longer of the object.
 SURFACE_FIX = ('SWEET_SURFACE_WIRED_MAX (96ull << 20)', 'SWEET_SURFACE_WIRED_MAX (384ull << 20)')
 CHKSTK = '''.section __TEXT,__text,regular,pure_instructions
 .build_version macos, 15, 0
@@ -109,29 +110,43 @@ def staged(source, name):
     return text
 
 
-def display_60(source):
-    """V89r35: the source's edit of the staged SweetFramebuffer.cpp, None without one."""
-    path = Path(source) / 'xnu/a52q/display_60.py'
+def reviewed(source, name):
+    """The source's edit module of a staged file (V89r35 display_60, V89r40 surface_lock), None without one."""
+    path = Path(source) / f'xnu/a52q/{name}.py'
     if not path.exists():
         return None
     apply = (path.parent / 'apply.py').read_text()
-    if any(apply.count(s) != 1 for s in DISPLAY_60):
-        raise SystemExit('display_60.py is not applied by apply.py')
-    spec = importlib.util.spec_from_file_location('display_60_' + str(abs(hash(path))), path)
+    if any(apply.count(s) != 1 for s in EDITS[name]):
+        raise SystemExit(name + '.py is not applied by apply.py')
+    spec = importlib.util.spec_from_file_location(name + '_' + str(abs(hash(path))), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.transform
+
+
+def surface(source):
+    """The staged SweetSurface.cpp of the base artifact -> the one a full build would compile."""
+    lock = reviewed(source, 'surface_lock')
+    cap = SURFACE_FIX[1] in (Path(source) / 'xnu/a52q/software_ui.py').read_text()
+
+    def edit(text):
+        if cap:
+            if text.count(SURFACE_FIX[0]) != 1:
+                raise SystemExit('SweetSurface.cpp: surface cap not found')
+            text = text.replace(*SURFACE_FIX)
+        return lock(text) if lock else text
+    return edit
 
 
 def others(source):
     out = {}
     for top in ('xnu/a52q', 'shim/a52q'):
         for p in sorted((Path(source) / top).rglob('*')):
-            if p.is_file() and '__pycache__' not in p.parts and p.name not in (*STAGED, 'text_console.py', 'display_60.py'):
+            if p.is_file() and '__pycache__' not in p.parts and p.name not in (*STAGED, 'text_console.py', *(e + '.py' for e in EDITS)):
                 data = p.read_bytes().replace(b'\r\n', b'\n')
                 if p.name == 'apply.py':
                     data = data.replace(SOURCE_FIX.encode(), b'', 1)
-                    for line in DISPLAY_60:
+                    for line in sum(EDITS.values(), ()):
                         data = data.replace(line.encode(), b'', 1)
                 elif p.name == 'software_ui.py':
                     data = data.replace(SURFACE_FIX[1].encode(), SURFACE_FIX[0].encode(), 1)
@@ -259,20 +274,21 @@ def main():
     for name, folder in STAGED.items():
         if hashlib.sha256(staged(a.base_source, name).encode()).hexdigest() != report[f'{folder}/{name}']:
             raise SystemExit('base source does not reproduce the artifact: ' + name)
-    fb, kept = tree / 'xnu' / FRAMEBUFFER, a.work / 'SweetFramebuffer.base.cpp'
-    if kept.exists():
-        shutil.copyfile(kept, fb)               # an earlier run edited it
+    edited = [(tree / 'xnu' / f, a.work / (Path(f).stem + '.base.cpp'), f) for f in (FRAMEBUFFER, SURFACE)]
+    for f, kept, _ in edited:
+        if kept.exists():
+            shutil.copyfile(kept, f)            # an earlier run edited it
     for f, h in report.items():
         if Path(f).name not in STAGED and hashlib.sha256((tree / 'xnu' / f).read_bytes()).hexdigest() != h:
             raise SystemExit('build tree differs from the artifact: ' + f)
     for name, folder in STAGED.items():
         (tree / 'xnu' / folder / name).write_text(staged(a.source, name))
-    if FRAMEBUFFER not in report:
-        raise SystemExit('the artifact does not record ' + FRAMEBUFFER)
-    shutil.copyfile(fb, kept)
-    edit = display_60(a.source)
-    if edit:
-        fb.write_text(edit(fb.read_text()))
+    for (f, kept, name), edit in zip(edited, (reviewed(a.source, 'display_60'), surface(a.source))):
+        if name not in report:
+            raise SystemExit('the artifact does not record ' + name)
+        shutil.copyfile(f, kept)
+        if edit:
+            f.write_text(edit(f.read_text()))
     archive = a.work / (NAME + '.a')
     shutil.copyfile(link / (NAME + '.a'), archive)
     order = run([a.llvm / 'llvm-ar', 't', archive])
@@ -317,8 +333,7 @@ def main():
         if sorted(kalloc_records((objs / m).read_bytes())) != sorted(records):
             raise SystemExit('kalloc type records changed: full build needed: ' + m)
     fixed = []
-    wanted = {'pmap.o': SOURCE_FIX in (a.source / 'xnu/a52q/apply.py').read_text(),
-              'SweetSurface.cpo': SURFACE_FIX[1] in (a.source / 'xnu/a52q/software_ui.py').read_text()}
+    wanted = {'pmap.o': SOURCE_FIX in (a.source / 'xnu/a52q/apply.py').read_text()}
     for member in dict.fromkeys(f[0] for f in OBJECT_FIXES):
         if wanted[member]:
             run([a.llvm / 'llvm-ar', 'x', archive, member], cwd=a.work)
@@ -358,7 +373,7 @@ def main():
     result = hashlib.sha256(out.read_bytes()).hexdigest()
     (a.work / 'SHA256SUMS').write_text(f'{result}  {NAME}\n')
     (a.work / 'relink.json').write_text(json.dumps({'target': 'A52Q', 'base_kernel_sha256': digest, 'kernel_sha256': result,
-        'units': [u[0] for u in UNITS], 'framebuffer_sha256': hashlib.sha256(fb.read_bytes()).hexdigest(), 'object_fixes': fixed, 'sources_sha256': {n: hashlib.sha256(staged(a.source, n).encode()).hexdigest() for n in STAGED},
+        'units': [u[0] for u in UNITS], 'edited_sha256': {name: hashlib.sha256(f.read_bytes()).hexdigest() for f, _, name in edited}, 'object_fixes': fixed, 'sources_sha256': {n: hashlib.sha256(staged(a.source, n).encode()).hexdigest() for n in STAGED},
         'status': 'locally relinked with upstream clang and ld64; no CTF/dSYM; no boot claim'}, indent=2) + '\n')
     print(result)
 

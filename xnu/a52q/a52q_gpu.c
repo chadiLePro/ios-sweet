@@ -2414,6 +2414,53 @@ a52q_gpu_settle(void)
 	}
 }
 
+/* V89r40: an app that locks a surface to read it waits for the GPU work queued so far, as on
+ * an iPhone (surface_lock.py). True if it waited: the caller then drops stale cache lines.
+ * Not backboardd (its frames have their own wait) and not locks for writing, only counted.
+ * Boot-arg a52qlock=0 turns it off. */
+bool a52q_gpu_read_lock(uint32_t id, bool read_only);
+bool
+a52q_gpu_read_lock(uint32_t id, bool read_only)
+{
+	extern void proc_selfname(char *buf, int size);
+	static uint32_t known, on, waits, writes, lates;
+	static uint64_t total;
+	char name[32] = "";
+	if (!__atomic_load_n(&known, __ATOMIC_ACQUIRE)) {
+		uint32_t v = 1u;
+		(void)PE_parse_boot_argn("a52qlock", &v, sizeof(v));
+		on = v;
+		__atomic_store_n(&known, 1u, __ATOMIC_RELEASE);
+	}
+	if (!on || !a52m.ready || a52m.hung) {
+		return false;
+	}
+	uint32_t fence = __atomic_load_n(&a52m.seq, __ATOMIC_ACQUIRE);
+	if ((int32_t)(a52g_pr(POOL_SCRATCH + SCRATCH_V2_TS) - fence) >= 0) {
+		return false;
+	}
+	proc_selfname(name, sizeof(name));
+	if (!strcmp(name, "backboardd")) {
+		return false;
+	}
+	if (!read_only) {
+		(void)__atomic_fetch_add(&writes, 1u, __ATOMIC_RELAXED);
+		return false;
+	}
+	uint64_t t0 = mach_absolute_time(), ns = 0;
+	bool late = a52q_v2_wait(fence, 200000000ull) != 0;
+	absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+	uint32_t n = __atomic_add_fetch(&waits, 1u, __ATOMIC_RELAXED);
+	uint64_t sum = __atomic_add_fetch(&total, ns, __ATOMIC_RELAXED);
+	uint32_t l = __atomic_add_fetch(&lates, late, __ATOMIC_RELAXED);
+	if (n <= 8u || !(n & (n - 1u))) {
+		a52g_log("A52LOCK: %s read surface %u after %llu us; %u waits %llu ms late %u, %u write locks while the GPU worked\n",
+		    name, id, (unsigned long long)(ns / 1000u), n, (unsigned long long)(sum / 1000000u), l,
+		    __atomic_load_n(&writes, __ATOMIC_RELAXED));
+	}
+	return true;
+}
+
 /* V89r36: with bit 32 the GPU copies the frame, queued behind the work that draws it. So
  * swap_end neither waits for that work nor copies 10 MB; it waits only until the work of
  * the frame before is done, which keeps at most two frames queued. */
