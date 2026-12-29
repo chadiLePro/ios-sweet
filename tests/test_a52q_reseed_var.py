@@ -57,6 +57,17 @@ class ReseedVar(unittest.TestCase):
         with self.assertRaises(ValueError):
             data.validate_runtime_snapshot(snapshot(development_migration_skip='a52q-dev-prefs-v14'), ROOT)
 
+    def test_metal_timing_report(self):
+        pins = data.A52Q_DEV_PREFS_V15
+        self.assertEqual(set(pins), set(data.A52Q_DEV_PREFS_V14) | {'local/mtl2-telemetry'})
+        self.assertEqual(pins['local/mtl2-telemetry'], dict(before_sha256=hashlib.sha256(b'').hexdigest(),
+                                                            after_sha256=hashlib.sha256(b'1\n').hexdigest()))
+        data.validate_runtime_snapshot(snapshot(development_migration_skip='a52q-dev-prefs-v15',
+                                                repair_changed_files=copy.deepcopy(pins)), ROOT)
+        with self.assertRaises(ValueError):
+            data.validate_runtime_snapshot(snapshot(development_migration_skip='a52q-dev-prefs-v14',
+                                                    repair_changed_files=copy.deepcopy(pins)), ROOT)
+
     def test_only_the_two_stores(self):
         self.assertEqual(len(data.A52Q_DEV_PREFS_V12), 2)
         self.assertTrue(all(k.endswith('.csstore') for k in data.A52Q_DEV_PREFS_V12))

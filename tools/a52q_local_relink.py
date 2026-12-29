@@ -24,7 +24,7 @@ NAME = 'kernel.development.a52q'
 # source file -> staged directory
 STAGED = {'a52q_data_proxy.c': 'bsd/dev', 'a52q_ui_bridge.c': 'bsd/dev', 'a52q_gpu.c': 'bsd/dev',
           'A52Accelerator.cpp': 'iokit/Kernel/arm', 'a52q_early.c': 'osfmk/arm64', 'a52q_amfi.c': 'bsd/kern',
-          'a52q_touch.c': 'bsd/dev'}
+          'a52q_touch.c': 'bsd/dev', 'A52PlatformExpert.cpp': 'iokit/Kernel/arm'}
 # compiled unit, component, archive member
 UNITS = [('osfmk/arm64/sweet_early.c', 'osfmk', 'sweet_early.o'),
          ('bsd/dev/a52q_data_proxy.c', 'bsd', 'a52q_data_proxy.o'),
@@ -33,7 +33,7 @@ UNITS = [('osfmk/arm64/sweet_early.c', 'osfmk', 'sweet_early.o'),
          ('bsd/dev/sweet_rpmh.c', 'bsd', 'sweet_rpmh.o'),              # includes a52q_gpu.c
          ('bsd/dev/sweet_touch.c', 'bsd', 'sweet_touch.o'),            # includes a52q_touch.c
          ('iokit/Kernel/arm/SweetFramebuffer.cpp', 'iokit', 'SweetFramebuffer.cpo'),       # tree file + display_60.py
-         ('iokit/Kernel/arm/SweetPlatformExpert.cpp', 'iokit', 'SweetPlatformExpert.cpo')]  # A52Accelerator.cpp
+         ('iokit/Kernel/arm/SweetPlatformExpert.cpp', 'iokit', 'SweetPlatformExpert.cpo')]  # A52PlatformExpert.cpp, A52Accelerator.cpp
 FRAMEBUFFER = 'iokit/Kernel/arm/SweetFramebuffer.cpp'
 DISPLAY_60 = ('import display_60\n', '    changes[display_60.TARGET]=display_60.transform(changes[display_60.TARGET])\n')
 # Cortex-A55/A76: LRCPC but not LRCPC2, so ldapur/stlur must never be emitted.

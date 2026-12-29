@@ -1,4 +1,25 @@
-# ACTIVE HANDOFF: TRIAL 14 (V89r36) DONE, BOTTLENECK ANALYSIS WRITTEN (2026-12-29)
+# ACTIVE HANDOFF: V89r37 BUILT, NOT YET WRITTEN TO THE PHONE (2026-12-29)
+
+User asked for a faster iOS start, together with the measurement build. Nothing below has run on the phone yet.
+Faster start, all behind the new boot-arg a52qboot=1 (tools/a52q_payload.py --fast-start):
+- Found: XNU waits 30 s for a clock chip driver (resource IORTC, iokit/Kernel/IOStartIOKit.cpp) that this port lacks.
+- The GPU start now runs inside that wait: no 60 s delay, 50 ms instead of 2..31 s between steps, still after the DDR/LLCC
+  vote (waits for it 15 s at most). When it ends, well or badly, A52PlatformExpert.cpp publishes IORTC. The 30 s limit
+  stays, so a GPU start that hangs delays iOS no longer than before.
+- If Metal was ready before launchd, the restart of backboardd/SpringBoard (black screen, circle) is skipped.
+- IOKit daemon fallback at 18 s instead of 60. In trial 14 the keybag step stood still 27.6 s until exactly that release;
+  that it was waiting for this hold is a conclusion from the times, not seen directly.
+- a52qtouchdelay=12 instead of 45.
+Measurements only: A52TICK (display tick gaps), A52CPU (CPU time per frame of the drawing thread and of backboardd, share
+on big cores, tick to swap) every 30 s, A52TOP (8 busiest processes) every 60 s, and backboardd's Metal timing report in
+/var/local/mtl2.log (new /var marker a52q-dev-prefs-v15 = v14 plus local/mtl2-telemetry).
+Not in this build: Metal thread priority, copy off the clock thread, ReportCrash and Bluetooth audio lookup floods.
+Kernel kernel/local-v89r37 31d19d4b..., BOOT images/a52q-ios-metal15-UNTESTED.img e2c8ed92..., plans ios-image15/, clean /var
+5bf90d7a (phone-backup/ios-var-metal15.hfs.img, fsck exit 0), root 35e3d656 unchanged. 270 tests, the same 3 known modules
+fail with the same errors as before. Rollback: V89r36 BOOT c188da7d + /var ce989325.
+Look for in the log: "A52BOOT: GPU start ended at", "Metal was ready before iOS", "fallback release=".
+
+# OLDER: TRIAL 14 (V89r36) DONE, BOTTLENECK ANALYSIS WRITTEN (2026-12-29)
 
 Phone: TWRP, V89r36 installed, /var dirty after trial 14: 4de4bc21 (phone-backup/ios-var-after-metal14.hfs.img, equal to the
 phone). /var must be reset before another boot. Logs: phone-logs/metal14. Full analysis: docs/gpu-bottleneck-v89r36.md.

@@ -42,7 +42,7 @@ class BcmVoteTests(unittest.TestCase):
 class StagedExperimentTests(unittest.TestCase):
     def test_platform_expert_stages(self):
         pe = (A52Q / 'A52PlatformExpert.cpp').read_text(encoding='utf-8')
-        for needed in ('"a52qddr"', '"a52qfbwc"', 'ddr == 1 && now >= 20', 'wc == 1 && now >= 20',
+        for needed in ('"a52qddr"', '"a52qfbwc"', 'ddr == 1 && now >= first', 'wc == 1 && now >= first', 'first = quick ? 5 : 20',
                        'sweet_rpmh_bcm_max()', 'a52q_ui_set_fast(1)', 'a52q_ui_perf_report(now, stage)',
                        'kernel_thread_start(a52q_perf_thread'):
             self.assertIn(needed, pe)
@@ -55,6 +55,44 @@ class StagedExperimentTests(unittest.TestCase):
         self.assertIn('ddr = 0;', body)
         self.assertIn('now <= 3600', body)
         self.assertNotIn('\n", now', body)  # no format string broken across lines
+
+
+class FastStartTests(unittest.TestCase):
+    """V89r37: the GPU starts while bsd_init waits for IORTC; everything only with a52qboot=1."""
+    pe = strip((A52Q / 'A52PlatformExpert.cpp').read_text(encoding='utf-8'))
+    gpu = strip((A52Q / 'a52q_gpu.c').read_text(encoding='utf-8'))
+
+    def test_switch_and_order(self):
+        self.assertIn('PE_parse_boot_argn("a52qboot", &v, sizeof(v)) && v == 1', self.pe)
+        done = self.pe[self.pe.index('a52q_boot_gpu_done(int metal)\n{'):]
+        done = done[:done.index('\n}')]
+        self.assertLess(done.index('if (!a52q_boot_fast()) return;'), done.index('publishResource("IORTC", kOSBooleanTrue)'))
+        self.assertIn('if (metal && early)', done)
+        th = self.gpu[self.gpu.index('a52g_thread(void *arg, wait_result_t result)\n{'):]
+        self.assertLess(th.index('!a52q_boot_ddr_done()'), th.index('a52g.gcc = ml_io_map('))
+        self.assertIn('i < 150u', th)                               # never waits for the vote for ever
+        self.assertLess(th.index('\nout:\n'), th.index('a52q_boot_gpu_done(a52m.ready);'))
+        self.assertIn('a52g.quick ? 0 : 60', th)
+        self.assertIn('a52g.quick = a52g.level >= 13 && a52q_boot_fast();', self.gpu)
+
+    def test_restart_is_skipped_only_when_metal_came_first(self):
+        body = self.pe[self.pe.index('a52q_perf_thread(void *arg __unused'):self.pe.index('a52q_busy_start(void)\n{')]
+        self.assertLess(body.index('__atomic_load_n(&a52boot_early'), body.index('a52q_metal_kick();'))
+        self.assertIn('err != 16', body[:body.index('now <= 3600')])  # a real failure is never retried
+
+    def test_payload_option(self):
+        tool = (A52Q.parents[1] / 'tools/a52q_payload.py').read_text(encoding='utf-8')
+        self.assertIn("(' a52qboot=1 a52qtouchdelay=12' if a.fast_start else '')", tool)
+        self.assertIn('if a.fast_start and (a.gpu_probe != 13 or a.no_ddr_vote):', tool)
+
+    def test_measurements_do_not_change_the_frame_path(self):
+        ui = strip((A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8'))
+        swap = ui[ui.index('static void a52meas_swap(uint64_t gap_ns)'):]
+        swap = swap[:swap.index('\n}')]
+        self.assertLess(swap.index('ml_set_interrupts_enabled(FALSE)'), swap.index('recount_current_task_usage(&u)'))
+        self.assertLess(swap.index('recount_current_task_usage(&u)'), swap.index('ml_set_interrupts_enabled(on)'))
+        for bad in ('delay(', 'lck_', 'printf', 'a52q_devlog'):
+            self.assertNotIn(bad, swap)
 
 
 class TouchHealthTests(unittest.TestCase):

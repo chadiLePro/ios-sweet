@@ -102,9 +102,12 @@ static uint32_t a52g_rd(vm_offset_t base, uint32_t off);
 static void a52g_wr(vm_offset_t base, uint32_t off, uint32_t val);
 /* Pause before each probe step, so a hang is attributable from the log. At
  * level 12 the phases already proven on the phone (1-8, V89r11..V89r14) pause
- * A52G_FAST_STEP_MS instead, so phase 9 starts ~2 min after boot, not ~10. */
+ * A52G_FAST_STEP_MS instead, so phase 9 starts ~2 min after boot, not ~10.
+ * V89r37 boot-arg a52qboot=1: every step ran in trials 7-14, so all of them pause
+ * A52G_QUICK_STEP_MS and the GPU is ready before iOS starts (A52PlatformExpert.cpp). */
 #define A52G_STEP_MS      31000u
 #define A52G_FAST_STEP_MS 2000u
+#define A52G_QUICK_STEP_MS 50u
 static void a52g_sleep(unsigned ms);
 static bool a52g_wait(vm_offset_t base, uint32_t off, uint32_t mask, uint32_t want, unsigned us);
 static bool a52g_branch(const char *name, vm_offset_t base, uint32_t off);
@@ -479,6 +482,7 @@ static struct {
 	unsigned level;
 	bool started;
 	bool fast;	/* level 12: phases 1-8 (proven on the phone) use short step pauses */
+	bool quick;	/* V89r37, a52qboot=1: all steps, right after the memory speed vote */
 } a52g;
 
 /* Phase 9 present state, shared by the GPU thread (setup) and the
@@ -541,6 +545,11 @@ a52g_wr(vm_offset_t base, uint32_t off, uint32_t val)
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
+/* V89r37, A52PlatformExpert.cpp */
+extern int a52q_boot_fast(void);
+extern int a52q_boot_ddr_done(void);
+extern void a52q_boot_gpu_done(int);
+
 static int a52g_sleep_chan;
 
 static void
@@ -549,6 +558,9 @@ a52g_sleep(unsigned ms)
 	uint64_t deadline;
 	if (ms == A52G_STEP_MS && a52g.fast) {
 		ms = A52G_FAST_STEP_MS;
+	}
+	if (ms == A52G_STEP_MS && a52g.quick) {
+		ms = A52G_QUICK_STEP_MS;
 	}
 	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
 	(void)assert_wait_deadline(&a52g_sleep_chan, THREAD_UNINT, deadline);
@@ -3541,10 +3553,14 @@ a52g_thread(void *arg, wait_result_t result)
 {
 	(void)arg;
 	(void)result;
-	unsigned delay_s = 60;
+	unsigned delay_s = a52g.quick ? 0 : 60;
 	(void)PE_parse_boot_argn("a52qgpudelay", &delay_s, sizeof(delay_s));
 	a52g_log("A52GPU: phase 1 probe level %u starts in %u s\n", a52g.level, delay_s);
 	a52g_sleep(delay_s * 1000u);
+	/* As in every trial so far, the DDR/LLCC vote comes first (15 s at most). */
+	for (unsigned i = 0; a52g.quick && i < 150u && !a52q_boot_ddr_done(); ++i) {
+		a52g_sleep(100);
+	}
 	a52g.gcc = ml_io_map(A52G_GCC_PA, A52G_GCC_LEN);
 	a52g.gpucc = ml_io_map(A52G_GPUCC_PA, A52G_GPUCC_LEN);
 	a52g.smmu = ml_io_map(A52G_SMMU_PA, A52G_SMMU_LEN);
@@ -3592,6 +3608,7 @@ a52g_thread(void *arg, wait_result_t result)
 	}
 	a52g_log("A52GPU: probe level %u done\n", a52g.level);
 out:
+	a52q_boot_gpu_done(a52m.ready);	/* also after a failure: iOS then starts with CPU drawing */
 	(void)thread_terminate(current_thread());
 	thread_block(THREAD_CONTINUE_NULL);
 }
@@ -3607,6 +3624,7 @@ a52q_gpu_probe_start(void)
 	a52g.started = true;
 	a52g.level = level > 13 ? 13 : level;
 	a52g.fast = a52g.level >= 12;
+	a52g.quick = a52g.level >= 13 && a52q_boot_fast();
 	a52m.grp = lck_grp_alloc_init("a52qgpu", LCK_GRP_ATTR_NULL);
 	a52m.lock = a52m.grp ? lck_mtx_alloc_init(a52m.grp, LCK_ATTR_NULL) : NULL;
 	if (!a52m.lock) {

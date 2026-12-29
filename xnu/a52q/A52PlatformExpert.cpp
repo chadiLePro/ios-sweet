@@ -352,6 +352,7 @@ extern "C" void *a52q_copy_bindfs_true(void)
  * provides) is non-zero, to the console and /private/var/a52q-dev.log. */
 extern "C" void a52q_devlog(const char *fmt, ...);
 extern "C" int a52q_iokit_daemon_fallback(void);
+extern "C" int a52q_boot_fast(void);       /* V89r37, below */
 
 /* V81: CPU/L3 performance. The live DT has qcom,clk-cpu-osm-atoll at
  * 0x18321000 (L3), 0x18323000 (pwrcl, cpu0-5) and 0x18325800 (perfcl,
@@ -506,6 +507,14 @@ a52q_busy_thread(void *arg __unused, wait_result_t result __unused)
 {
     static const unsigned at[] = {20, 45, 60, 90, 180};
     unsigned now = 0;
+    /* V89r37: iOS starts at about 12 s. In trial 14 its keybag step waited for this hold and
+     * driverkitd only starts after that step, so nothing moved until the 60 s release. */
+    if (a52q_boot_fast()) {
+        IOSleep(18 * 1000);
+        now = 18;
+        int released = a52q_iokit_daemon_fallback();
+        a52q_devlog("A52IOKITD: fallback release=%d at %us\n", released, now);
+    }
     for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
         IOSleep((at[i] - now) * 1000);
         now = at[i];
@@ -531,11 +540,48 @@ a52q_busy_thread(void *arg __unused, wait_result_t result __unused)
 extern "C" int sweet_rpmh_bcm_max(void);
 extern "C" int a52q_ui_set_fast(int);
 extern "C" void a52q_ui_perf_report(unsigned, unsigned);
+extern "C" void a52q_top_report(unsigned); /* V89r37: CPU time per process */
 extern "C" int a52q_gpu_probe_start(void); /* GPU phase 1; no-op unless a52qgpu=N */
 extern "C" void a52q_heartbeat(unsigned);   /* V89r20: RAM-console freeze heartbeat */
 extern "C" void a52q_metal_kick(void);      /* V89r20: restart a52qmtlkick processes */
 extern "C" bool a52q_v2_ready(void);
 static void a52q_perf_thread(void *arg, wait_result_t result);
+
+/* V89r37 faster start, boot-arg a52qboot=1. bsd_init (IOKitInitializeTime) waits up to
+ * 30 s for the resource IORTC, a clock chip driver this port does not have, before it
+ * starts iOS. The GPU is started in that time and the resource is published when it is
+ * done, so iOS finds Metal at once and backboardd need not be restarted. The 30 s limit
+ * stays: a GPU start that hangs or fails delays iOS no longer than before. */
+extern "C" int a52q_boot_ddr_done(void);
+extern "C" void a52q_boot_gpu_done(int metal);
+extern "C" void *initproc;                 /* bsd_init.c: launchd, NULL until it exists */
+static int a52boot_ddr, a52boot_early;
+
+extern "C" int
+a52q_boot_fast(void)
+{
+    unsigned v = 0;
+    return PE_parse_boot_argn("a52qboot", &v, sizeof(v)) && v == 1;
+}
+
+extern "C" int
+a52q_boot_ddr_done(void)
+{
+    return __atomic_load_n(&a52boot_ddr, __ATOMIC_ACQUIRE);
+}
+
+extern "C" void
+a52q_boot_gpu_done(int metal)
+{
+    if (!a52q_boot_fast()) return;
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    bool early = initproc == NULL;
+    if (metal && early) __atomic_store_n(&a52boot_early, 1, __ATOMIC_RELEASE);
+    a52q_devlog("A52BOOT: GPU start ended at %llu ms, Metal %s, %s iOS; clock wait released\n",
+        ns / NSEC_PER_MSEC, metal ? "ready" : "NOT ready", early ? "before" : "after");
+    IOService::publishResource("IORTC", kOSBooleanTrue);
+}
 
 static void
 a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
@@ -546,13 +592,32 @@ a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
     unsigned ddr = 1, wc = 1, stage = 0;
     unsigned ddr_tries = 0;
     unsigned mtl = 0, kick_at = 0;
-    bool kicked = false;
+    bool kicked = false, quick = a52q_boot_fast();
+    const unsigned first = quick ? 5 : 20;
     PE_parse_boot_argn("a52qddr", &ddr, sizeof(ddr));
     PE_parse_boot_argn("a52qfbwc", &wc, sizeof(wc));
     PE_parse_boot_argn("sweetmtl", &mtl, sizeof(mtl));
+    /* V89r37: the vote before the first 5 s round, once a second while RPMh is busy. */
+    for (unsigned i = 0; quick && ddr == 1 && i < 4; i++) {
+        IOSleep(1000);
+        int err = sweet_rpmh_bcm_max();
+        ddr_tries++;
+        a52q_devlog("A52PERF early DDR/LLCC max vote errno=%d try=%u\n", err, ddr_tries);
+        if (!err) {
+            ddr = 2;
+            stage |= 1;
+        } else if (err != 16 /* EBUSY */) {
+            ddr = 0;
+        }
+    }
+    if (ddr != 1) __atomic_store_n(&a52boot_ddr, 1, __ATOMIC_RELEASE);
     for (unsigned now = 5; now <= 3600; now += 5) {
         IOSleep(5 * 1000);
         a52q_heartbeat(now);
+        if (!kicked && __atomic_load_n(&a52boot_early, __ATOMIC_ACQUIRE)) {
+            a52q_devlog("A52BOOT: Metal was ready before iOS, no restart of backboardd\n");
+            kicked = true;
+        }
         /* V89r20: Metal clients that started before the accelerator restart once, 10 s after it is ready. */
         if (mtl == 2 && !kicked && a52q_v2_ready()) {
             if (!kick_at) {
@@ -563,7 +628,7 @@ a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
                 kicked = true;
             }
         }
-        if (ddr == 1 && now >= 20) {
+        if (ddr == 1 && now >= first) {
             int err = sweet_rpmh_bcm_max();
             ddr_tries++;
             IOLog("A52PERF t=%us DDR/LLCC max vote errno=%d try=%u\n", now, err, ddr_tries);
@@ -574,8 +639,9 @@ a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
             } else if (err != 16 /* EBUSY */ || ddr_tries >= 20) {
                 ddr = 0; /* a real failure: never retry an uncertain RPMh transaction */
             }
+            if (ddr != 1) __atomic_store_n(&a52boot_ddr, 1, __ATOMIC_RELEASE);
         }
-        if (wc == 1 && now >= 20) {
+        if (wc == 1 && now >= first) {
             int fast = a52q_ui_set_fast(1);
             if (fast == 1 || now >= 120) {
                 IOLog("A52PERF t=%us write-combining push=%d\n", now, fast);
@@ -585,6 +651,7 @@ a52q_perf_thread(void *arg __unused, wait_result_t result __unused)
             }
         }
         if (now % 30 == 0) a52q_ui_perf_report(now, stage);
+        if (now % 60 == 0) a52q_top_report(now);
     }
 }
 

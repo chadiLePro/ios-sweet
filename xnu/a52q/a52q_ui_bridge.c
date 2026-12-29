@@ -7,6 +7,9 @@
 #include <kern/clock.h>
 #include <mach/mach_time.h>
 #include <machine/machine_routines.h>
+#include <kern/thread.h>
+#include <kern/cpu_number.h>
+#include <kern/recount.h>
 #include <vm/pmap.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/device_tree.h>
@@ -265,8 +268,10 @@ static void a52q_ui_dump_pipe(void)
     }
 }
 
+static void a52meas_tick(void);
 void a52q_ui_heartbeat(unsigned poweroff)
 {
+    a52meas_tick();
     a52q_ui_dump_pipe();
     /* Called only by the framebuffer workloop, every5s. Reads only the same
      * mapped registers and64 bounded framebuffer samples; no device writes. */
@@ -435,6 +440,44 @@ static void a52perf_max(uint64_t *slot,uint64_t v)
 {
     uint64_t old=__atomic_load_n(slot,__ATOMIC_RELAXED);
     while (v>old && !__atomic_compare_exchange_n(slot,&old,v,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED)) {}
+}
+/* V89r37 measurements only. Per 30 s window: time from one display tick to the next; for
+ * swaps at most 100 ms apart the CPU time of the thread that hands over the frame and of
+ * its whole process since the swap before, whether it was on a big core (cpu6-7), and the
+ * time from the last tick to the swap. */
+extern uint64_t recount_current_thread_time_mach(void);
+static uint64_t a52meas_tick_last,a52meas_tick_gap[4],a52meas_tick_max;
+static struct { uint64_t n,gap,thread,process,big,late; } a52meas;
+static uint64_t a52meas_ns(uint64_t ticks) { uint64_t ns=0; absolutetime_to_nanoseconds(ticks,&ns); return ns; }
+static void a52meas_tick(void)                      /* only the display timer calls this */
+{
+    uint64_t now=mach_absolute_time(),last=__atomic_exchange_n(&a52meas_tick_last,now,__ATOMIC_RELAXED);
+    if (!last) return;
+    uint64_t ns=a52meas_ns(now-last);
+    unsigned i=ns<=18500000ull ? 0 : ns<=25000000ull ? 1 : ns<=35000000ull ? 2 : 3;
+    __atomic_fetch_add(&a52meas_tick_gap[i],1,__ATOMIC_RELAXED);
+    a52perf_max(&a52meas_tick_max,ns);
+}
+static void a52meas_swap(uint64_t gap_ns)
+{
+    static uint64_t tid,thread0,process0;           /* swaps come from one thread, one at a time */
+    struct recount_usage u={0};
+    boolean_t on=ml_set_interrupts_enabled(FALSE);
+    uint64_t t=recount_current_thread_time_mach();
+    recount_current_task_usage(&u);
+    int cpu=cpu_number();
+    ml_set_interrupts_enabled(on);
+    uint64_t p=u.ru_user_time_mach+u.ru_system_time_mach,id=thread_tid(current_thread());
+    if (id==tid && gap_ns && gap_ns<=100000000ull && t>=thread0 && p>=process0) {
+        uint64_t tick=__atomic_load_n(&a52meas_tick_last,__ATOMIC_RELAXED);
+        __atomic_fetch_add(&a52meas.n,1,__ATOMIC_RELAXED);
+        __atomic_fetch_add(&a52meas.gap,gap_ns,__ATOMIC_RELAXED);
+        __atomic_fetch_add(&a52meas.thread,a52meas_ns(t-thread0),__ATOMIC_RELAXED);
+        __atomic_fetch_add(&a52meas.process,a52meas_ns(p-process0),__ATOMIC_RELAXED);
+        __atomic_fetch_add(&a52meas.big,cpu>=6,__ATOMIC_RELAXED);
+        __atomic_fetch_add(&a52meas.late,tick ? a52perf_ns(tick) : 0,__ATOMIC_RELAXED);
+    }
+    tid=id;thread0=t;process0=p;
 }
 uintptr_t a52q_ui_push_base(void)
 {
@@ -641,7 +684,9 @@ void a52q_ui_perf_compose(uint64_t t0)
     __atomic_fetch_add(&a52perf_comp_ns,ns,__ATOMIC_RELAXED);
     a52perf_max(&a52perf_comp_max,ns);
     uint64_t last=__atomic_exchange_n(&a52perf_last_swap,mach_absolute_time(),__ATOMIC_RELAXED);
-    if (last) __atomic_fetch_add(&a52perf_gap[a52perf_gap_slot(a52perf_ns(last))],1,__ATOMIC_RELAXED);
+    uint64_t gap=last ? a52perf_ns(last) : 0;
+    if (last) __atomic_fetch_add(&a52perf_gap[a52perf_gap_slot(gap)],1,__ATOMIC_RELAXED);
+    a52meas_swap(gap);
 }
 void a52q_ui_perf_push(uint64_t t0,unsigned rows)
 {
@@ -675,6 +720,16 @@ void a52q_ui_perf_report(unsigned seconds,unsigned stage)
     for (unsigned i=0;i<6;i++) g[i]=__atomic_exchange_n(&a52perf_gap[i],0,__ATOMIC_RELAXED);
     a52q_devlog("A52FRAME t=%us swap gaps ms <=17:%llu <=25:%llu <=34:%llu <=50:%llu <=100:%llu more:%llu\n",
         seconds,g[0],g[1],g[2],g[3],g[4],g[5]);
+    uint64_t k[4],m=__atomic_exchange_n(&a52meas_tick_max,0,__ATOMIC_RELAXED);
+    for (unsigned i=0;i<4;i++) k[i]=__atomic_exchange_n(&a52meas_tick_gap[i],0,__ATOMIC_RELAXED);
+    a52q_devlog("A52TICK t=%us display ticks ms <=18:%llu <=25:%llu <=35:%llu more:%llu max %llu us\n",
+        seconds,k[0],k[1],k[2],k[3],m/1000);
+    uint64_t n=__atomic_exchange_n(&a52meas.n,0,__ATOMIC_RELAXED),d=n?n*1000:1;
+    uint64_t gap=__atomic_exchange_n(&a52meas.gap,0,__ATOMIC_RELAXED),th=__atomic_exchange_n(&a52meas.thread,0,__ATOMIC_RELAXED);
+    uint64_t pr=__atomic_exchange_n(&a52meas.process,0,__ATOMIC_RELAXED),big=__atomic_exchange_n(&a52meas.big,0,__ATOMIC_RELAXED);
+    uint64_t late=__atomic_exchange_n(&a52meas.late,0,__ATOMIC_RELAXED);
+    a52q_devlog("A52CPU t=%us frames %llu gap %llu us; CPU per frame: drawing thread %llu us, all backboardd %llu us; big core %llu; tick to swap %llu us\n",
+        seconds,n,gap/d,th/d,pr/d,big,late/d);
 }
 int a52q_ui_physical_allowed(uint64_t phys,uint32_t w,uint32_t h,uint32_t stride)
 {

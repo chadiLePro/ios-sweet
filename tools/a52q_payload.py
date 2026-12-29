@@ -616,6 +616,7 @@ def main():
     p.add_argument('--gpu-perf',type=int,default=1,choices=range(1,8),help='GPU level 13: a52qgpuperf=N GPU speed for clients (1 180, 2 267, 3 355, 4 430, 5 565 MHz; 6 650 and 7 750 only while the GPU sensors are cool)')
     p.add_argument('--display-sync',type=int,default=0,choices=range(0,64),help='V89r35: a52qdisp=N and a52qfbhz=60; bits 1 wait for the GPU, 2 fixed 60 Hz ticks, 4 copy while the panel link is idle, 8 refresh at every panel tick, 16 panel at 60 Hz, 32 the GPU copies finished frames')
     p.add_argument('--gpu-client-mb',type=int,default=0,choices=(0,256,512,1024),help='V89r33: entitled_max_task_pmem=N, the footprint limit GPU clients are raised to')
+    p.add_argument('--fast-start',action='store_true',help='V89r37: a52qboot=1 starts the GPU while XNU waits for a clock chip driver, before iOS; touch starts at 12 s')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')
     p.add_argument('--smp-cpus',type=int,default=1,choices=range(1,9),help='V62: start N cores (PSCI CPU_ON); 1 keeps the single-CPU tree')
     p.add_argument('--writable-var-development',action='store_true',help='request bounded persistent var writes; separate device approval required')
@@ -629,6 +630,8 @@ def main():
             raise ValueError('--mtl-kick needs --sweetmtl 2 and a comma list of process names (max 95 chars)')
         if a.gpu_perf != 1 and a.gpu_probe != 13:
             raise ValueError('--gpu-perf needs --gpu-probe 13')
+        if a.fast_start and (a.gpu_probe != 13 or a.no_ddr_vote):
+            raise ValueError('--fast-start needs --gpu-probe 13 and the DDR vote')
         if a.display_sync and a.gpu_probe != 13:
             raise ValueError('--display-sync needs --gpu-probe 13')
         if a.out.exists() or a.memory_mib < 128 or a.memory_mib > 4000 or a.memory_mib % 32:
@@ -834,7 +837,8 @@ def main():
                                        (' a52qddr=0' if a.no_ddr_vote else '')+
                                        (f' a52qgpuperf={a.gpu_perf}' if a.gpu_perf != 1 else '')+
                                        (f' entitled_max_task_pmem={a.gpu_client_mb}' if a.gpu_client_mb else '')+
-                                       (f' a52qdisp={a.display_sync} a52qfbhz=60' if a.display_sync else ''))
+                                       (f' a52qdisp={a.display_sync} a52qfbhz=60' if a.display_sync else '')+
+                                       (' a52qboot=1 a52qtouchdelay=12' if a.fast_start else ''))
         payload, info = mkpayload.build(str(a.kernel), str(tree_path), boot_args,
                                        ramdisk_path=str(root_path) if root_path else None)
         report = {'target': 'A52Q', 'smp_cpus': a.smp_cpus, 'boot_args': boot_args, 'status': 'bootstrap payload; physical RAM access not yet verified',

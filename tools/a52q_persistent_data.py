@@ -121,6 +121,11 @@ A52Q_DEV_PREFS_V13 = {'local/mtl2-clients': {
 A52Q_DEV_PREFS_V14 = {'mobile/Library/Preferences/com.apple.coremedia.plist': {
         'before_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
         'after_sha256': '9fd045adb974826b2857d75037906474a891d2e3cdc1341d527d9854fb2a3f1a'}}
+# V89r37: V14 plus the ADDED file local/mtl2-telemetry (content "1\n"): backboardd then writes its Metal
+# timing counters to /var/local/mtl2.log every 10 s (HotMetal2.mm). Measurement only.
+A52Q_DEV_PREFS_V15 = {**A52Q_DEV_PREFS_V14, 'local/mtl2-telemetry': {
+        'before_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        'after_sha256': '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865'}}
 # Folders a marker also adds to (tools/a52q_hfs_add.py), as they are afterwards. Planning recomputes these from the image.
 # staged_system_apps: the 32 apps of the root's /private/var; containers/Bundle: where installd puts them;
 # local/m2v-cache: plus the shaders backboardd and mediaserverd translated in trial 6.
@@ -162,7 +167,8 @@ DEV_PREFS = {'a52q-dev-prefs-v1': A52Q_DEV_PREFS_V1, 'a52q-dev-prefs-v2': A52Q_D
              'a52q-dev-prefs-v7': A52Q_DEV_PREFS_V7, 'a52q-dev-prefs-v8': A52Q_DEV_PREFS_V8,
              'a52q-dev-prefs-v9': A52Q_DEV_PREFS_V9, 'a52q-dev-prefs-v10': A52Q_DEV_PREFS_V10,
              'a52q-dev-prefs-v11': A52Q_DEV_PREFS_V11, 'a52q-dev-prefs-v12': A52Q_DEV_PREFS_V12,
-             'a52q-dev-prefs-v13': A52Q_DEV_PREFS_V13, 'a52q-dev-prefs-v14': A52Q_DEV_PREFS_V14}
+             'a52q-dev-prefs-v13': A52Q_DEV_PREFS_V13, 'a52q-dev-prefs-v14': A52Q_DEV_PREFS_V14,
+             'a52q-dev-prefs-v15': A52Q_DEV_PREFS_V15}
 BLOCK_BYTES = 4096
 TIMEZONE_SYMLINKS = {
     'db/timezone/zoneinfo': '/usr/share/zoneinfo.default',

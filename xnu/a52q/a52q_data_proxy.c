@@ -27,6 +27,7 @@
 #include <kern/clock.h>
 #include <miscfs/devfs/devfs.h>
 #include <sys/proc_internal.h>
+#include <sys/bsdtask_info.h>
 #include <sys/signalvar.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/device_tree.h>
@@ -632,6 +633,51 @@ void a52q_raise_limit(proc_t p,const char *name,const char *when)
     if (__atomic_fetch_add(&logged,1,__ATOMIC_RELAXED)<80)
         a52q_devlog("A52 MTL: %s limits at %s: active %d inactive %d MB -> %d/%d\n",name,when,act,ina,
             p->p_memstat_memlimit_active,p->p_memstat_memlimit_inactive);
+}
+/* V89r37 measurement: the 8 processes that used the most CPU since the last report. A pid
+ * seen for the first time counts from its start. */
+#define A52TOP_PIDS 512
+static struct {int pid; uint64_t used;} a52top_seen[A52TOP_PIDS];
+struct a52top { struct {int pid; uint64_t used; char name[MAXCOMLEN+1];} top[8]; uint64_t all; unsigned n; };
+static int a52top_proc(proc_t p,void *arg);
+static int a52top_proc(proc_t p,void *arg)
+{
+    struct a52top *s=(struct a52top *)arg;
+    task_t task=proc_task(p);
+    if (task==TASK_NULL) return PROC_RETURNED;
+    struct proc_taskinfo_internal info;
+    bzero(&info,sizeof(info));
+    fill_taskprocinfo(task,&info);
+    uint64_t now=info.pti_total_user+info.pti_total_system,used=now;
+    int pid=proc_pid(p);
+    unsigned i=(unsigned)pid%A52TOP_PIDS;          /* a clash only counts one process too high */
+    if (a52top_seen[i].pid==pid && a52top_seen[i].used<=now) used=now-a52top_seen[i].used;
+    a52top_seen[i].pid=pid;a52top_seen[i].used=now;
+    s->all+=used;s->n++;
+    for (unsigned k=0;k<8;k++) {
+        if (used<=s->top[k].used) continue;
+        memmove(&s->top[k+1],&s->top[k],(7-k)*sizeof(s->top[0]));
+        s->top[k].pid=pid;s->top[k].used=used;
+        proc_name(pid,s->top[k].name,sizeof(s->top[k].name));
+        break;
+    }
+    return PROC_RETURNED;
+}
+void a52q_top_report(unsigned seconds);
+void a52q_top_report(unsigned seconds)             /* only the A52PERF thread calls this */
+{
+    static struct a52top s;
+    char line[300];
+    uint64_t ns=0;
+    bzero(&s,sizeof(s));
+    proc_iterate(PROC_ALLPROCLIST,a52top_proc,&s,NULL,NULL);
+    absolutetime_to_nanoseconds(s.all,&ns);
+    size_t k=(size_t)snprintf(line,sizeof(line),"A52TOP t=%us %u processes %llu ms CPU:",seconds,s.n,ns/NSEC_PER_MSEC);
+    for (unsigned i=0;i<8 && s.top[i].used && k+48<sizeof(line);i++) {
+        absolutetime_to_nanoseconds(s.top[i].used,&ns);
+        k+=(size_t)snprintf(line+k,sizeof(line)-k," %s[%d] %llu",s.top[i].name,s.top[i].pid,ns/NSEC_PER_MSEC);
+    }
+    a52q_devlog("%s\n",line);
 }
 static void a52v_devlog_flush(void)
 {
