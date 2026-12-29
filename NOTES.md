@@ -1,4 +1,19 @@
-# ACTIVE HANDOFF: V89r36 WRITTEN FOR TRIAL 14, NOT BOOTED YET (2026-12-28)
+# ACTIVE HANDOFF: TRIAL 14 (V89r36) DONE, BOTTLENECK ANALYSIS WRITTEN (2026-12-29)
+
+Phone: TWRP, V89r36 installed, /var dirty after trial 14: 4de4bc21 (phone-backup/ios-var-after-metal14.hfs.img, equal to the
+phone). /var must be reset before another boot. Logs: phone-logs/metal14. Full analysis: docs/gpu-bottleneck-v89r36.md.
+Observed:
+- Panel 60 Hz mode WORKS (45 -> 60 pictures/s), GPU frame copy WORKS (0 of 4096 pixels wrong), no GPU fault or recovery.
+- User: does not look like 60. Measured: about 23 draws/s while moving in normal use (trial 13: 21). NOT 60.
+- About 58 draws/s only after a quick display off/on (0.6 s) at t=786 s that left the lock screen stuck half way. Not normal use.
+- swap_end 15 -> 1.8 ms without a clear frame rate gain: it was not the limit.
+- Defect: metal2vulkan runtime threads run at priority 31 on iOS (their user-interactive class is macOS only).
+- PC internet sharing: set on Wi-Fi -> Ethernet 4 but Windows does not forward; unsolved, user said fine for now.
+- The live kernel log over USB (UDP 5140) works from this PC.
+Next: measurement-only build (step 0 of the plan), then one change per trial. User's brief of 2026-12-29: find the bottleneck
+first, one change at a time, no 60/90 fps claim without device measurements.
+
+# OLDER: V89r36 AS WRITTEN FOR TRIAL 14 (2026-12-28)
 
 Written with the user's yes and read back in full: /var ce989325 (VAR_VERIFIED), BOOT c188da7d (BOOT_VERIFIED). Root was
 checked unchanged (35e3d656) before the write. One boot only, from TWRP Reboot > System; then pull /var.
