@@ -1,4 +1,36 @@
-# ACTIVE HANDOFF: V89r39 WRITTEN, TRIAL 16 NOT STARTED YET (2026-12-29)
+# ACTIVE HANDOFF: V89r40 BUILT, NOT WRITTEN; TRIAL 16 (V89r39) DONE (2026-12-29)
+
+Phone: TWRP, BOOT 1a35221b (V89r39), root 98c5c513, /var dirty after trial 16 (14b7615d, copy ios-var-after-metal16).
+
+Trial 16 observations (V89r39 against V89r37):
+- GPU start ended at 11.2 s, launchd first line 12.1 s (before 39.3 s). No backboardd restart, no GPU fault. Max 48.2 C.
+- Whole picture fitted to the panel by the GPU; frame check 0/4096 wrong.
+- Drawing NOT faster: 23.7 draws/s while moving (23.0); drawing thread 27.4 ms CPU per frame (27.2).
+- Profile of that thread (4747 samples): HotMetal2 43 %, QuartzCore 22 %, Turnip 11 %, kernel calls 10 %, malloc 7 %;
+  85 % of its time on the A55 cores.
+- New Wallpaper previews had black blocks. The saved .atx files are black up to one ASTC block in raster order and
+  right after it: PosterBoard compressed the surface while the GPU still drew it.
+- mediaserverd: 64 per-process-limit kills. JetsamEvent reports: peak 265-272 MB, killed at 198-223 MB, so after the peak.
+
+Causes:
+- PROVEN from the objects: this kernel is built without CONFIG_JETSAM, whose code is the only reader of boot-arg
+  entitled_max_task_pmem. The limit value was 0, so a52q_raise_limit (V89r33/r34) never raised anything; its log line is
+  in no trial. Earlier notes that say the limit "is raised at GPU open" are wrong.
+- LIKELY, not proven: mediaserverd finishes Apple's camera warm-up, goes inactive with about 220 MB and meets its
+  InactiveHardMemoryLimit of 75 MB. The V89r39 Bluetooth change was not the cause of the loop.
+- LIKELY, not proven: IOSurface trapLock never waited for the GPU, which gives the half-black previews.
+
+V89r40 (kernel 134000fb, BOOT image a52q-ios-metal17 502af4db, root unchanged, /var plan 5bf90d7a):
+1. surface_lock.py + a52q_gpu_read_lock(): read-only locks wait (200 ms at most) for GPU work queued so far, then drop
+   stale cache lines. backboardd excluded, write locks only counted. a52qlock=0 turns it off. Log: A52LOCK.
+2. a52q_raise_limit() reads entitled_max_task_pmem itself. Log: "limits at".
+SweetSurface.cpp is now a compiled unit of a52q_local_relink.py. 277 tests; the same 3 modules fail as before.
+
+Trial 17 has to show: "limits at" lines with inactive 75 -> 512, mediaserverd staying up, A52LOCK lines, new previews
+without black blocks (old saved ones can stay until iOS takes them again), ReportCrash CPU, draws/s.
+Next, apart: drawing thread on the A76 cores; HotMetal2 cost per draw; CommCenter loop (29 starts, cause unproven).
+
+# OLDER HANDOFF: V89r39 WRITTEN, BEFORE TRIAL 16 (2026-12-29)
 
 User's brief of 2026-12-29: Wi-Fi and modem POSTPONED. Order: early GPU start, media/phone crash loops, 27 ms drawing cost,
 CPU cores, GPU/display sync, blur, long-term tests. iOS data only changes after explanation and an explicit yes. Then: the
