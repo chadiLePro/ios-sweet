@@ -1,6 +1,7 @@
-# ACTIVE HANDOFF: V89r40 BUILT, NOT WRITTEN; TRIAL 16 (V89r39) DONE (2026-12-29)
+# ACTIVE HANDOFF: V89r40 WRITTEN, TRIAL 17 NOT STARTED YET (2026-12-29)
 
-Phone: TWRP, BOOT 1a35221b (V89r39), root 98c5c513, /var dirty after trial 16 (14b7615d, copy ios-var-after-metal16).
+Phone: TWRP, BOOT 502af4db (V89r40) and clean /var 5bf90d7a written with the user's yes and read back equal; root 98c5c513
+unchanged. Before: BOOT 1a35221b (V89r39), /var 14b7615d (copy ios-var-after-metal16). Start with TWRP Reboot > System.
 
 Trial 16 observations (V89r39 against V89r37):
 - GPU start ended at 11.2 s, launchd first line 12.1 s (before 39.3 s). No backboardd restart, no GPU fault. Max 48.2 C.
