@@ -1,6 +1,7 @@
-# ACTIVE HANDOFF: V89r37 BUILT, NOT YET WRITTEN TO THE PHONE (2026-12-29)
+# ACTIVE HANDOFF: V89r37 WRITTEN TO THE PHONE, TRIAL 15 NOT YET BOOTED (2026-12-29)
 
-User asked for a faster iOS start, together with the measurement build. Nothing below has run on the phone yet.
+User asked for a faster iOS start, together with the measurement build. Written with the user's yes and
+read back in full: /var 5bf90d7a (VAR_VERIFIED), BOOT e2c8ed92 (BOOT_VERIFIED). One boot only, TWRP Reboot > System.
 Faster start, all behind the new boot-arg a52qboot=1 (tools/a52q_payload.py --fast-start):
 - Found: XNU waits 30 s for a clock chip driver (resource IORTC, iokit/Kernel/IOStartIOKit.cpp) that this port lacks.
 - The GPU start now runs inside that wait: no 60 s delay, 50 ms instead of 2..31 s between steps, still after the DDR/LLCC
