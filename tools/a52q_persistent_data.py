@@ -154,6 +154,9 @@ ROOT_REVISIONS = {
     # V89r34: tools/a52q_ios_settings.py on four settings files, 32 blocks from V89r33's root.
     '35e3d656c4778f01b27273e59d81cb0257c445c2446092b6087cbbc47f4b1664':
     '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
+    # V89r39: the same tool, BTAudioHALPlugin.driver/Info.plist, one block from V89r34's root.
+    '98c5c5137e6c92f8499426f0114d61c92dd3c850d75909eaf1acfe7d3c8f3901':
+    '6a6adb237d091a672518195dd936152bc13acaab257056b0b4c45a9d0d7b2007',
 }
 
 

@@ -160,5 +160,20 @@ class TouchHealthTests(unittest.TestCase):
             self.assertIn(needed, s)
 
 
+class Profile(unittest.TestCase):
+    def test_profile_is_bounded_and_only_reads(self):
+        src = (A52Q / 'a52q_data_proxy.c').read_text(encoding='utf-8')
+        look = src[src.index('static void a52prof_look(void *target)               /*'):src.index('static void a52prof_wait(')]
+        self.assertLess(look.index('(void *)current_thread()!=target'), look.index('get_user_regs('))     # no other thread's memory
+        self.assertLess(look.index('i>=A52PROF_N'), look.index('a52prof[i].pc='))
+        for bad in ('lck_', 'printf', 'kalloc', 'copyin', 'set_saved_state'):       # interrupt context
+            self.assertNotIn(bad, look)
+        run = src[src.index('static void a52prof_thread('):src.index('static void a52prof_start(void)')]
+        self.assertIn('a52v_uptime_s()<at[w]+40', run)
+        self.assertIn('k+64<A52PROF_BYTES', run)
+        self.assertGreaterEqual(96 * 1024, 2000 * len('ffffffffffffffff ffffffffffffffff 7\n') + 128)
+        self.assertEqual(src.count('    a52prof_start();'), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

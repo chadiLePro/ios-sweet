@@ -749,7 +749,8 @@ int main(void) {
         if not cc:
             self.skipTest('no C compiler')
         gpu = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
-        code = gpu[gpu.index('static void\na52g_r2d_rect('):gpu.index('/* Copy a byte range (multiple of 4')]
+        code = gpu[gpu.index('static void\na52g_r2d_scale('):gpu.index('/* V89r39: the whole 1125x2436 picture at')]
+        code += gpu[gpu.index('static void\na52g_r2d_copy('):gpu.index('/* V89r36: a surface')] if 'a52g_r2d_copy(' not in code else ''
         names = sorted(set(re.findall(r'\b(A6XX_\w+|A52G_\w+)\b', code)))
         regs = {n: 0x1000 + 0x40 * i for i, n in enumerate(names)}
         regs['A52G_COPY_PITCH'] = 4096
@@ -801,6 +802,89 @@ int main(void) {
             c = Path(d) / 'f.c'
             c.write_text(head + code + main)
             subprocess.run([cc, '-Wall', '-Werror', '-fsanitize=address,undefined', '-o', str(Path(d) / 'f'), str(c)], check=True)
+            subprocess.run([str(Path(d) / 'f')], check=True)
+
+    def test_whole_picture_fit_c(self):
+        """V89r39: the scaled copy, replayed in software, fills the panel and matches the CPU's version and touch."""
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('no C compiler')
+        gpu = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
+        ui = (A52Q / 'a52q_ui_bridge.c').read_text(encoding='utf-8')
+        touch = (A52Q / 'a52q_touch.c').read_text(encoding='utf-8')
+        code = gpu[gpu.index('static void\na52g_r2d_scale('):gpu.index('/* Copy a byte range (multiple of 4')]
+        cpu = ui[ui.index('int a52q_ui_fit_rect('):ui.index('static void a52ui_boot_readback(void)\n')]
+        finger = touch[touch.index('static int\na52t_fit('):touch.index('static void\na52t_report(')]
+        pixel = gpu[gpu.index('static bool\na52g_fit_pixel('):gpu.index('/* The first pictures are compared')]
+        names = sorted(set(re.findall(r'\b(A6XX_\w+|A52G_\w+)\b', code)))
+        regs = {n: 0x1000 + 0x40 * i for i, n in enumerate(names)}
+        regs.update({n: int(re.search(r'#define %s +(\d+)u' % n, gpu)[1]) for n in ('A52G_FIT_W', 'A52G_FIT_H', 'A52G_FIT_PITCH')})
+        regs.update(A52G_COPY_PITCH=4096, A52G_R2D_FILTER=1 << 16, A52G_FMT6_8888_UNORM=0x30)
+        self.assertIn('#define A52G_R2D_FILTER             (1u << 16)', gpu)
+        main = """
+#define SW 1152u
+#define SH 2440u
+#define X 16u
+#define Y 3u
+static uint32_t surf[SW * SH], shadow[1080u * 2400u + 64], cpu[1080u * 2400u], fit[4352u * 1200u / 4], reg[0x8000];
+static uint32_t *at(uint64_t a) {
+	if (a >= 0x500000000ull) { assert(a - 0x500000000ull + 4 <= sizeof(surf)); return surf + (a - 0x500000000ull) / 4; }
+	if (a >= GVA_FIT) { assert(a - GVA_FIT + 4 <= sizeof(fit)); return fit + (a - GVA_FIT) / 4; }
+	assert(a >= GVA_SHADOW && a - GVA_SHADOW + 4 <= 4320ull * 2400); return shadow + (a - GVA_SHADOW) / 4;
+}
+int main(void) {
+	uint32_t q[320], n = 0;
+	for (uint32_t i = 0; i < SW * SH; i++) surf[i] = i * 2654435761u;
+	a52g_fit_rows(q, &n, 0x500000000ull, SW * 4, X, Y, 0x40001000u, 7);
+	assert(n + 24 < 320);
+	int scaled = 0, plain = 0;
+	for (uint32_t i = 0; i < n;) {
+		uint32_t cnt = q[i] & 0xffff, op = q[i] >> 16; i++;
+		if (op & 0x8000) { if ((op & 0x7fff) == A52G_CP_BLIT) {
+			uint32_t *s = &reg[A6XX_SP_PS_2D_SRC_INFO], *d = &reg[A6XX_RB_2D_DST_INFO], *st = &reg[A6XX_GRAS_2D_SRC_TL_X], *dt = &reg[A6XX_GRAS_2D_DST_TL];
+			uint64_t sa = s[2] | (uint64_t)s[3] << 32, da = d[1];
+			uint32_t sp = (s[4] >> 9) << 6, dp = d[3] << 6;
+			assert(!(sa & 63) && !(da & 63));
+			uint32_t x0 = st[0] >> 8, y0 = st[2] >> 8, sw = (st[1] >> 8) + 1 - x0, sh = (st[3] >> 8) + 1 - y0;
+			uint32_t dx = dt[0] & 0xffff, dy = dt[0] >> 16, w = (dt[1] & 0xffff) + 1 - dx, h = (dt[1] >> 16) + 1 - dy;
+			int f = !!(s[0] & A52G_R2D_FILTER); assert(f == (sw != w || sh != h)); f ? scaled++ : plain++;
+			assert((s[1] & 0x7fff) == x0 + sw && (s[1] >> 15) == y0 + sh);
+			for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++)
+				*at(da + (uint64_t)(dy + y) * dp + (dx + x) * 4) = *at(sa + (uint64_t)(y0 + (2 * y + 1) * sh / (2 * h)) * sp + (x0 + (2 * x + 1) * sw / (2 * w)) * 4);
+		} } else for (uint32_t k = 0; k < cnt; k++) reg[op + k] = q[i + k];
+		i += cnt;
+	}
+	assert(scaled == 2 && plain == 4);
+	assert(a52q_ui_fit_rect(cpu, (const uint8_t *)surf, sizeof(surf), SW, SH, SW * 4, 0, X, Y, 0, 0, 1125, 2436));
+	assert(!memcmp(cpu, shadow, sizeof(cpu)));
+	assert(cpu[0] == surf[Y * SW + X] && cpu[1080u * 2400u - 1] == surf[(Y + 2435) * SW + X + 1124]);      /* all four edges are on the panel */
+	for (uint32_t i = 0; i < 1080u * 2400u; i += 977) assert(a52g_fit_pixel((uintptr_t)surf, SW * 4, X, Y, i % 1080, i / 1080, cpu[i]));
+	for (uint32_t i = 0; i < SW * SH; i++) surf[i] = 0xff404040u;
+	assert(a52g_fit_pixel((uintptr_t)surf, SW * 4, X, Y, 5, 5, 0xff404142u) && !a52g_fit_pixel((uintptr_t)surf, SW * 4, X, Y, 5, 5, 0xff404240u + 0x100u));
+	/* a small layer: only its own place is written; a layer past the memory: refused */
+	memset(cpu, 0, sizeof(cpu));
+	assert(a52q_ui_fit_rect(cpu, (const uint8_t *)surf, sizeof(surf), SW, SH, SW * 4, 0, 0, 0, 1000, 2000, 100, 100));
+	uint32_t set = 0; for (uint32_t i = 0; i < 1080u * 2400u; i++) set += cpu[i] != 0;
+	assert(set > 9300 && set < 9600);
+	assert(!a52q_ui_fit_rect(cpu, (const uint8_t *)surf, sizeof(surf) - 4, SW, SH, SW * 4, 0, 0, 0, 0, 0, (int)SW, (int)SH));
+	/* a finger on panel pixel p lands on the picture pixel shown there (SweetHID adds 22 and 18) */
+	for (int on = 1; on >= 0; on--) { bits = on ? 64 : 0;
+		for (int p = 0; p < 1080; p++) assert(a52t_fit(p, 1080, 1125) + 22 == (on ? (2 * p + 1) * 1125 / 2160 : p + 22));
+		for (int p = 0; p < 2400; p++) assert(a52t_fit(p, 2400, 2436) + 18 == (on ? (2 * p + 1) * 2436 / 4800 : p + 18)); }
+	return 0;
+}
+"""
+        head = ('#include <assert.h>\n#include <stdint.h>\n#include <stdbool.h>\n#include <string.h>\n'
+                + ''.join('#define %s 0x%xu\n' % kv for kv in regs.items()) +
+                '#define GVA_SHADOW 0x41000000u\n#define GVA_FIT 0x43000000u\n#define A52Q_UI_STRIDE 4320u\n'
+                '#define A52Q_UI_WIDTH 1080U\n#define A52Q_UI_HEIGHT 2400U\n'
+                'static unsigned bits; static unsigned a52q_gpu_disp(unsigned b) { return bits & b; }\n'
+                'static uint32_t a52g_pkt4(uint32_t r, uint32_t n) { return r << 16 | n; }\n'
+                'static uint32_t a52g_pkt7(uint32_t o, uint32_t n) { return (o | 0x8000u) << 16 | n; }\n')
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / 'f.c'
+            c.write_text(head + code + cpu + finger + pixel + main)
+            subprocess.run([cc, '-O1', '-Wall', '-Werror', '-Wno-unused-function', '-fsanitize=address,undefined', '-o', str(Path(d) / 'f'), str(c)], check=True)
             subprocess.run([str(Path(d) / 'f')], check=True)
 
     def test_gpu_frames_keep_the_cpu_path(self):

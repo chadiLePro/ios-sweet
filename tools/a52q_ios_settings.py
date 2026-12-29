@@ -9,6 +9,12 @@ CameraSetup.plist: adds TuningParameters/Common/CoreImagePortraitFilter = {Versi
 com.apple.jetsamproperties: SBRendererService InactiveHardMemoryLimit 16 MB -> the first
   existing value of 96..192. It draws the home screen wallpaper with the Vulkan driver in its
   own memory (28 MB when killed, 10 times in trial 11). Only object references change.
+
+V89r39: BTAudioHALPlugin.driver/Info.plist gets AudioServerPlugIn_LoadingConditions, the key and
+  format AppleAOPAudioPlugin.driver uses: CoreAudio (HALS_PlugInManager::LoadPlugIns) then loads
+  the plug-in when its hardware appears. There is no Bluetooth driver yet, so bluetoothd is off and
+  the plug-in asked launchd for its service without pause (280,000 times in trial 15) until
+  mediaserverd reached its memory limit: 38 of 40 exits. Build information makes the room.
 """
 import plistlib
 import struct
@@ -16,7 +22,31 @@ import struct
 CAMERA = '/System/Library/PrivateFrameworks/CMCapture.framework/%s/CameraSetup.plist'
 JETSAM = '/System/Library/LaunchDaemons/com.apple.jetsamproperties.%s.plist'
 MODELS = 'D22', 'D221'
+BLUETOOTH = '/System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver/Info.plist'
+BLUETOOTH_CLASS = 'IOBluetoothHCIController'
 RENDERER = 'com.apple.springboard.SBRendererService'
+
+
+def bluetooth(data):
+    plist = plistlib.loads(data)
+    if plist['CFBundleIdentifier'] != 'com.apple.audio.BTAudioHALPlugin' or 'AudioServerPlugIn_LoadingConditions' in plist:
+        raise SystemExit('unexpected Bluetooth audio plug-in settings')
+    for key in ('BuildMachineOSBuild', 'DTCompiler', 'DTSDKBuild', 'DTSDKName', 'DTXcode', 'DTXcodeBuild'):
+        del plist[key]
+    plist['AudioServerPlugIn_LoadingConditions'] = {'IOService Matching': [{'IOProviderClass': BLUETOOTH_CLASS}]}
+    return same_size(plist, len(data))
+
+
+def same_size(plist, size):
+    out = plistlib.dumps(plist, fmt=plistlib.FMT_BINARY, sort_keys=False)
+    table = struct.unpack('>Q', out[-8:])[0]
+    if len(out) > size:
+        raise SystemExit('settings do not fit')
+    # zeros after the last object, before the offset table: readers go through the table
+    out = out[:table] + bytes(size - len(out)) + out[table:-8] + struct.pack('>Q', table + size - len(out))
+    if len(out) != size or plistlib.loads(out) != plist:
+        raise SystemExit('settings check failed')
+    return out
 
 
 def camera(data):

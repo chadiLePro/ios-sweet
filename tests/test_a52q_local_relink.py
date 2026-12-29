@@ -68,7 +68,8 @@ class LocalRelink(unittest.TestCase):
                 'fb->fDirty = true; IOLockUnlock(fb->fLock);\n\t}\n\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n#else\n'
                 '\tsender->setTimeoutUS(SWEET_FB_VSYNC_US);\n'
                 '\tIOLockLock(fShadowLock);\n\tuint64_t a52t0 = mach_absolute_time();\n\t/* V76: x */\n'
-                '\t\tif (a52gpu < 0) bzero(fPrev, 1);\n')
+                '\t\tif (a52gpu < 0) bzero(fPrev, 1);\n'
+                '\tif (!a52cover) {\n\t\t/* Logical (presented) display coordinates -> panel coordinates. */\n')
         out = edit(text)
         self.assertIn('\t} else {\n\t\ta52q_gpu_frame_cpu();\n\t\ta52q_gpu_settle();\n\t\tcompose(rec);\n\t}\n', out)  # wait, then the CPU copy
         self.assertIn('\tIOLockLock(fShadowLock);\n\ta52q_gpu_frame_owner(false);\n', out)

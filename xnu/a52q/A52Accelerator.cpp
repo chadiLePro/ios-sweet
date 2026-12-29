@@ -130,6 +130,7 @@ void flush_dcache64(addr64_t addr, unsigned count, int phys);
 bool a52q_gpu_frame_done(uint32_t seq);
 uint32_t a52q_gpu_frame(uint64_t src, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y);
 bool a52q_gpu_show(void *memory, uintptr_t cpu, uint32_t offset, uint32_t pitch, uint32_t x, uint32_t y);
+unsigned a52q_gpu_disp(unsigned bit);
 }
 #define A52SCAN_SLOTS   4
 #define A52SCAN_BYTES   (32ull << 20)
@@ -211,10 +212,10 @@ bool
 a52q_gpu_show(void *memory, uintptr_t cpu, uint32_t offset, uint32_t pitch, uint32_t x, uint32_t y)
 {
 	IOMemoryDescriptor *md = (IOMemoryDescriptor *)memory;
-	uint32_t seq = 0;
+	uint32_t seq = 0, rows = a52q_gpu_disp(64u) ? 2436u : 2400u;
 
 	if (a52scan_lock == NULL || md == NULL || cpu == 0 ||
-	    offset + (uint64_t)pitch * (y + 2400ull) > md->getLength()) {
+	    offset + (uint64_t)pitch * ((uint64_t)y + rows) > md->getLength()) {
 		return false;
 	}
 	IOLockLock(a52scan_lock);
@@ -223,7 +224,7 @@ a52q_gpu_show(void *memory, uintptr_t cpu, uint32_t offset, uint32_t pitch, uint
 		int i = a52scan_slot(md);
 		if (i >= 0) {
 			/* what the CPU drew into it (nothing, if the GPU did) must be in memory */
-			flush_dcache64((addr64_t)(cpu + offset + (uint64_t)y * pitch), 2400u * pitch, FALSE);
+			flush_dcache64((addr64_t)(cpu + offset + (uint64_t)y * pitch), rows * pitch, FALSE);
 			seq = a52q_gpu_frame(a52scan_base + (unsigned)i * A52SCAN_BYTES + offset, cpu + offset, pitch, x, y);
 			a52scan[i].used = ++a52scan_uses;
 			if (seq != 0) {

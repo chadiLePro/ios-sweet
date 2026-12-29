@@ -596,6 +596,15 @@ a52t_read(uint8_t cmd, uint8_t *buf, unsigned len)
 	return a52t_msg(NULL, 0, buf, len, false);
 }
 
+/* V89r39: with a52qdisp bit 64 the whole 1125x2436 picture is on the panel, so a finger's
+ * place is scaled too. SweetHID adds half of the size difference back to what it gets. */
+extern unsigned a52q_gpu_disp(unsigned bit);
+static int
+a52t_fit(int v, int panel, int picture)
+{
+	return a52q_gpu_disp(64u) ? ((2 * v + 1) * picture) / (2 * panel) - (picture - panel) / 2 : v;
+}
+
 static void
 a52t_report(uint32_t mask)
 {
@@ -603,10 +612,10 @@ a52t_report(uint32_t mask)
 		uint32_t bit = 1u << id;
 		if (mask & bit) {
 			a52t.hid_down++;
-			sweet_hid_touch((int)id, 1, a52t.x[id], a52t.y[id]);
+			sweet_hid_touch((int)id, 1, a52t_fit(a52t.x[id], A52T_W, 1125), a52t_fit(a52t.y[id], A52T_H, 2436));
 		} else if (a52t.active & bit) {
 			a52t.hid_up++;
-			sweet_hid_touch((int)id, 0, a52t.x[id], a52t.y[id]);
+			sweet_hid_touch((int)id, 0, a52t_fit(a52t.x[id], A52T_W, 1125), a52t_fit(a52t.y[id], A52T_H, 2436));
 		}
 	}
 	a52t.active = mask;

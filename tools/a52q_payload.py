@@ -614,7 +614,7 @@ def main():
     p.add_argument('--mtl-kick',default='',help='with sweetmtl=2: a52qmtlkick=LIST, comma list of processes the kernel restarts once after the Metal accelerator is ready (kernel default SpringBoard, - = off)')
     p.add_argument('--sweetmtl',type=int,default=0,choices=range(0,3),help='GPU level 13: sweetmtl=N publishes SweetAcceleratorVK (1, Vulkan only) or the Metal IOAcceleratorES (2)')
     p.add_argument('--gpu-perf',type=int,default=1,choices=range(1,8),help='GPU level 13: a52qgpuperf=N GPU speed for clients (1 180, 2 267, 3 355, 4 430, 5 565 MHz; 6 650 and 7 750 only while the GPU sensors are cool)')
-    p.add_argument('--display-sync',type=int,default=0,choices=range(0,64),help='V89r35: a52qdisp=N and a52qfbhz=60; bits 1 wait for the GPU, 2 fixed 60 Hz ticks, 4 copy while the panel link is idle, 8 refresh at every panel tick, 16 panel at 60 Hz, 32 the GPU copies finished frames')
+    p.add_argument('--display-sync',type=int,default=0,choices=range(0,128),help='V89r35: a52qdisp=N and a52qfbhz=60; bits 1 wait for the GPU, 2 fixed 60 Hz ticks, 4 copy while the panel link is idle, 8 refresh at every panel tick, 16 panel at 60 Hz, 32 the GPU copies finished frames, 64 the whole iOS picture scaled to the panel')
     p.add_argument('--gpu-client-mb',type=int,default=0,choices=(0,256,512,1024),help='V89r33: entitled_max_task_pmem=N, the footprint limit GPU clients are raised to')
     p.add_argument('--fast-start',action='store_true',help='V89r37: a52qboot=1 starts the GPU while XNU waits for a clock chip driver, before iOS; touch starts at 12 s')
     p.add_argument('--no-ddr-vote',action='store_true',help='V89r2: a52qddr=0 skips the A52PERF DDR/LLCC RPMh BCM vote')

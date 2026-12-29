@@ -1,4 +1,30 @@
-# ACTIVE HANDOFF: TRIAL 15 (V89r37) DONE, FULL AUDIT AND PLAN WRITTEN (2026-12-29)
+# ACTIVE HANDOFF: V89r39 BUILT AND STAGED, NOT WRITTEN, WAITS FOR THE USER'S YES (2026-12-29)
+
+User's brief of 2026-12-29: Wi-Fi and modem POSTPONED. Order: early GPU start, media/phone crash loops, 27 ms drawing cost,
+CPU cores, GPU/display sync, blur, long-term tests. iOS data only changes after explanation and an explicit yes. Then: the
+layout does not fit the phone well.
+Phone: TWRP, still V89r37 + dirty /var 4c6f3893. Files are in the phone's /tmp/m16 (RAM), script a52-m16.sh: check passed.
+In V89r39 (kernel/local-v89r39 83e5ee1e..., BOOT images/a52q-ios-metal16-UNTESTED.img 1a35221b..., plans ios-image16/):
+- GPU start pause fix (a52g_pause), made after trial 15. Expected: Metal before launchd. Not seen on the phone yet.
+- Layout: iOS draws 1125x2436, only the middle 1080x2400 was shown: 22 px cut off left/right, 18 above/below. New a52qdisp
+  bit 64 (value 127): the GPU scales the whole picture, two bands of 1218 -> 1200 rows through a 5 MB buffer; the CPU
+  fallback and touch use the same places. 4 % smaller across, 1.5 % down. The first GPU pictures are checked against the
+  surface (3x3 neighbourhood); a wrong pixel switches to the CPU copy. It costs one more GPU pass per frame, time unknown.
+- a52q-prof.log: user pc/lr of the drawing thread every 5 ms in three windows (90, 180, 300 s). a52qprof=0 turns it off.
+- Root 98c5c513 (phone-backup/ios-root-metal16.hfs.img): one 4 KiB block, BTAudioHALPlugin.driver/Info.plist gets
+  AudioServerPlugIn_LoadingConditions (class IOBluetoothHCIController, absent here), the format AppleAOPAudioPlugin.driver
+  uses. HALS_PlugInManager::LoadPlugIns then defers the plug-in. It asked launchd for the missing bluetoothd service without
+  pause until mediaserverd hit its memory limit (38 of 40 exits). REMOVE the condition when a Bluetooth driver exists.
+CommCenter, NOT fixed: launchd already runs Apple's non-cellular job (no baseband node). It crashes in AQMController (NULL
+ApplePDPHelper) and DesenseController. libTelephonyUtilDynamic takes the modem type from HWModelStr (D22 = has a modem),
+or none when MobileGestalt IsVirtualDevice is true (kern.hv_vmm_present). Not proven that "none" skips both controllers.
+Do not disable CommCenter: V78 lost touch with it off.
+274 tests; the same 3 known modules fail with the same errors. Rollback: BOOT e2c8ed92 + root block 238187 old (root 35e3d656).
+PC disk: about 10 GB free, each /var capture needs 4 GB.
+Next after the write: one boot by TWRP Reboot > System. Look for "A52BOOT: GPU start ended at", "Metal was ready before iOS",
+"picture scaled to", "GPU frame check", A52PROF, starts of mediaserverd (before: 41 in 336 s), A52TOP.
+
+# OLDER: TRIAL 15 (V89r37) DONE, FULL AUDIT AND PLAN WRITTEN (2026-12-29)
 
 Phone: TWRP, V89r37 installed, /var dirty after trial 15: 4c6f3893 (phone-backup/ios-var-after-metal15.hfs.img, equal to the
 phone). /var must be reset before another boot. Logs: phone-logs/metal15. Audit, Wi-Fi hardware and plan: docs/audit-v89r37.md.

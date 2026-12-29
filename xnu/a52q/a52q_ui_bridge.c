@@ -458,6 +458,9 @@ static void a52meas_tick(void)                      /* only the display timer ca
     __atomic_fetch_add(&a52meas_tick_gap[i],1,__ATOMIC_RELAXED);
     a52perf_max(&a52meas_tick_max,ns);
 }
+/* V89r39: the thread that hands over frames and when it last did (a52prof in a52q_data_proxy.c) */
+extern void *volatile a52q_draw_thread;
+extern volatile uint64_t a52q_draw_at;
 static void a52meas_swap(uint64_t gap_ns)
 {
     static uint64_t tid,thread0,process0;           /* swaps come from one thread, one at a time */
@@ -478,6 +481,7 @@ static void a52meas_swap(uint64_t gap_ns)
         __atomic_fetch_add(&a52meas.late,tick ? a52perf_ns(tick) : 0,__ATOMIC_RELAXED);
     }
     tid=id;thread0=t;process0=p;
+    a52q_draw_thread=(void *)current_thread();a52q_draw_at=mach_absolute_time();
 }
 uintptr_t a52q_ui_push_base(void)
 {
@@ -735,6 +739,30 @@ int a52q_ui_physical_allowed(uint64_t phys,uint32_t w,uint32_t h,uint32_t stride
 {
     return a52q_ui_pixels() && phys==A52Q_UI_PHYS && w==A52Q_UI_WIDTH &&
         h==A52Q_UI_HEIGHT && stride==A52Q_UI_STRIDE;
+}
+/* V89r39, a52qdisp bit 64: a layer of the 1125x2436 picture into the 1080x2400 shadow, the
+ * same places as the GPU's scaled copy but nearest pixel: only frames the GPU does not take. */
+int a52q_ui_fit_rect(uint32_t *dst,const uint8_t *src,uint64_t bytes,uint32_t sw,uint32_t sh,uint32_t sp,
+    uint32_t offset,int32_t sx,int32_t sy,int32_t dx,int32_t dy,int32_t w,int32_t h);
+int a52q_ui_fit_rect(uint32_t *dst,const uint8_t *src,uint64_t bytes,uint32_t sw,uint32_t sh,uint32_t sp,
+    uint32_t offset,int32_t sx,int32_t sy,int32_t dx,int32_t dy,int32_t w,int32_t h)
+{
+    if (!dst || !src || ((uintptr_t)src&3) || (sp&3) || (offset&3) || sw>16384 || sh>16384 || sp<(uint64_t)sw*4 ||
+        sx<0 || sy<0 || dx<0 || dy<0 || w<=0 || h<=0 || (uint32_t)sx>=sw || (uint32_t)sy>=sh) return 0;
+    if ((uint32_t)w>sw-(uint32_t)sx) w=(int32_t)(sw-(uint32_t)sx);
+    if ((uint32_t)h>sh-(uint32_t)sy) h=(int32_t)(sh-(uint32_t)sy);
+    if ((uint64_t)offset+(uint64_t)((uint32_t)sy+(uint32_t)h-1)*sp+(uint64_t)((uint32_t)sx+(uint32_t)w)*4>bytes) return 0;
+    for (uint32_t y=0;y<A52Q_UI_HEIGHT;y++) {
+        int64_t ly=(int64_t)((2*y+1)*2436U/(2*A52Q_UI_HEIGHT))-dy;
+        if (ly<0 || ly>=h) continue;
+        const uint32_t *in=(const uint32_t *)(uintptr_t)(src+offset+(uint64_t)(sy+ly)*sp)+sx;
+        uint32_t *out=dst+(uint64_t)y*(A52Q_UI_STRIDE/4);
+        for (uint32_t x=0;x<A52Q_UI_WIDTH;x++) {
+            int64_t lx=(int64_t)((2*x+1)*1125U/(2*A52Q_UI_WIDTH))-dx;
+            if (lx>=0 && lx<w) out[x]=in[lx];
+        }
+    }
+    return 1;
 }
 static void a52ui_boot_readback(void)
 {

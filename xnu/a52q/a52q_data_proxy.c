@@ -22,6 +22,9 @@
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
 #include <kern/cpu_number.h>
+#include <arm/thread.h>
+#include <arm/machine_routines.h>
+#include <mach/arm/thread_status.h>
 #include <sys/mount.h>
 #include <sys/fcntl.h>
 #include <kern/clock.h>
@@ -696,6 +699,71 @@ static void a52v_devlog_flush(void)
     else printf("A52Q dev log: append bytes=%lu error=%d resid=%d dropped=%u\n",(unsigned long)n,error,resid,a52v_devlog_dropped);
 }
 
+/* V89r39 measurement: where the drawing thread spends its CPU time. At 90, 180 and 300 s, for
+ * at most 40 s, every 5 ms while frames are being drawn: each core notes the user pc and lr if
+ * that thread is running on it (in a system call: the call's place). 2000 places per window go
+ * to /private/var/a52q-prof.log. Reads saved registers only. Boot-arg a52qprof=0: off. */
+#define A52PROF_N 2000U
+#define A52PROF_BYTES (96U*1024U)
+void *volatile a52q_draw_thread;
+volatile uint64_t a52q_draw_at;
+static struct {uint64_t pc,lr; uint32_t cpu;} a52prof[A52PROF_N];
+static uint32_t a52prof_n;
+static void a52prof_look(void *target);
+static void a52prof_look(void *target)               /* interrupt context, one core has the thread */
+{
+    if ((void *)current_thread()!=target) return;
+    struct arm_saved_state *ss=get_user_regs(current_thread());
+    uint32_t i=a52prof_n;
+    if (!ss || i>=A52PROF_N) return;
+    a52prof[i].pc=get_saved_state_pc(ss);a52prof[i].lr=get_saved_state_lr(ss);a52prof[i].cpu=(uint32_t)cpu_number();
+    __atomic_store_n(&a52prof_n,i+1,__ATOMIC_RELEASE);
+}
+extern kern_return_t thread_terminate(thread_t);
+static void a52prof_wait(uint32_t ms)
+{
+    assert_wait_timeout((event_t)&a52prof_n,THREAD_UNINT,ms,NSEC_PER_MSEC);
+    thread_block(THREAD_CONTINUE_NULL);
+}
+static void a52prof_thread(void *arg __unused,wait_result_t result __unused)
+{
+    static const uint32_t at[3]={90,180,300};
+    char *buf=kalloc_data(A52PROF_BYTES,Z_WAITOK|Z_ZERO);
+    for (unsigned w=0;buf && w<3;w++) {
+        uint32_t looks=0;
+        while (a52v_uptime_s()<at[w]) a52prof_wait(1000);
+        __atomic_store_n(&a52prof_n,0,__ATOMIC_RELEASE);
+        while (a52v_uptime_s()<at[w]+40 && __atomic_load_n(&a52prof_n,__ATOMIC_ACQUIRE)<A52PROF_N) {
+            uint64_t ns=0,last=a52q_draw_at,now=mach_absolute_time();
+            void *t=a52q_draw_thread;
+            absolutetime_to_nanoseconds(now>last ? now-last : 0,&ns);
+            if (t && ns<100*NSEC_PER_MSEC) {looks++;(void)cpu_broadcast_xcall_simple(FALSE,a52prof_look,t);}
+            a52prof_wait(5);
+        }
+        uint32_t n=__atomic_load_n(&a52prof_n,__ATOMIC_ACQUIRE);
+        size_t k=(size_t)snprintf(buf,A52PROF_BYTES,"=== A52Q prof window=%u uptime_s=%u looks=%u running=%u\n",w,a52v_uptime_s(),looks,n);
+        for (uint32_t i=0;i<n && k+64<A52PROF_BYTES;i++)
+            k+=(size_t)snprintf(buf+k,A52PROF_BYTES-k,"%llx %llx %u\n",a52prof[i].pc,a52prof[i].lr,a52prof[i].cpu);
+        vfs_context_t ctx=vfs_context_kernel();
+        vnode_t vp=NULLVP;int resid=0;
+        int error=vnode_open("/private/var/a52q-prof.log",O_CREAT|O_APPEND|FWRITE,0644,0,&vp,ctx);
+        if (!error) {
+            error=vn_rdwr(UIO_WRITE,vp,(caddr_t)buf,(int)k,0,UIO_SYSSPACE,IO_APPEND|IO_UNIT,
+                vfs_context_ucred(ctx),&resid,vfs_context_proc(ctx));
+            vnode_close(vp,FWRITE,ctx);
+        }
+        a52q_devlog("A52PROF window %u: %u looks, running %u, error %d resid %d\n",w,looks,n,error,resid);
+    }
+    if (buf) kfree_data(buf,A52PROF_BYTES);
+    thread_terminate(current_thread());
+}
+static void a52prof_start(void)
+{
+    uint32_t on=1;thread_t thread;
+    PE_parse_boot_argn("a52qprof",&on,sizeof(on));
+    if (on && kernel_thread_start(a52prof_thread,NULL,&thread)==KERN_SUCCESS) thread_deallocate(thread);
+}
+
 static void a52v_sync_thread(void *arg __unused,wait_result_t result __unused)
 {
     for (uint32_t round=1;;round++) {
@@ -733,6 +801,7 @@ static void a52v_sync_start(void)
     }
     thread_deallocate(thread);
     a52v_watch_start();
+    a52prof_start();
     printf("A52Q var sync: every %u s on /dev/a52var0\n",seconds);
 }
 

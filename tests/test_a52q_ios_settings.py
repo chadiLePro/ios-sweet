@@ -40,6 +40,23 @@ class Settings(unittest.TestCase):
         with self.assertRaises(SystemExit):
             settings.jetsam(out)
 
+    def test_bluetooth_audio_waits_for_its_hardware(self):
+        plist = {'CFBundleIdentifier': 'com.apple.audio.BTAudioHALPlugin', 'CFPlugInTypes': {'A': ['B']},
+                 'BuildMachineOSBuild': '22A380017', 'DTCompiler': 'com.apple.compilers.llvm.clang.1_0', 'DTSDKBuild': '20H361s',
+                 'DTSDKName': 'iphoneos16.7.internal', 'DTXcode': '1430', 'DTXcodeBuild': '14E6097d', 'MinimumOSVersion': '16.7'}
+        data = binary(plist)
+        out = settings.bluetooth(data)
+        self.assertEqual(len(out), len(data))
+        new = plistlib.loads(out)
+        # Apple's AppleAOPAudioPlugin.driver: the same key and shape
+        self.assertEqual(new['AudioServerPlugIn_LoadingConditions'],
+                         {'IOService Matching': [{'IOProviderClass': 'IOBluetoothHCIController'}]})
+        self.assertEqual({k: new[k] for k in ('CFBundleIdentifier', 'CFPlugInTypes', 'MinimumOSVersion')},
+                         {k: plist[k] for k in ('CFBundleIdentifier', 'CFPlugInTypes', 'MinimumOSVersion')})
+        for bad in (out, binary({**plist, 'CFBundleIdentifier': 'other'})):
+            with self.assertRaises(SystemExit):
+                settings.bluetooth(bad)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -449,6 +449,14 @@ extern void a52q_km(unsigned method, unsigned step, uint64_t arg);
 #define GVA_SHADOW                  0x41000000u  /* phase 9: AppleCLCD shadow (6 x 2 MiB tables) */
 #define GVA_PANEL                   0x42000000u  /* phase 9: panel scan-out buffer */
 #define A52G_PRESENT_TABLES         6u
+/* V89r39 (a52qdisp bit 64): iOS draws 1125x2436, the panel has 1080x2400. The whole picture is
+ * scaled in two bands of 1218 -> 1200 rows (exactly 203:200) through this buffer. */
+#define GVA_FIT                     0x43000000u
+#define A52G_FIT_W                  1125u
+#define A52G_FIT_H                  2436u
+#define A52G_FIT_PITCH              4352u
+#define A52G_FIT_BYTES              (A52G_FIT_PITCH * A52Q_UI_HEIGHT / 2u)
+#define A52G_R2D_FILTER             (1u << 16)   /* SP_PS_2D_SRC_INFO.FILTER: linear */
 #define A52G_RB_CNTL                0x209u     /* kgsl A6XX_CP_RB_CNTL_DEFAULT for 4 KiB: 4-qword blocks, log2(512 qwords) */
 #define A52G_RING_DW                1024u
 #define A52G_SQE_MAX                0x8000u
@@ -525,7 +533,7 @@ static struct {
  * (changed with the shadow lock held). client: the client work queued before the last copy. */
 static struct {
 	uint32_t seq, client, good, tries;
-	volatile bool bad, gpu;
+	volatile bool bad, gpu, fit;
 	uint64_t n, cpu, wait_ns, wait_max;
 } a52f;
 
@@ -2074,9 +2082,10 @@ a52g_phase8(void)
 /* r2d copy of a w x h RGBA8 rectangle between two linear images (the phase 8 copy job
  * without its fences). Addresses and pitches are multiples of 64; sx/sy, dx: first pixel. */
 static void
-a52g_r2d_rect(uint32_t *q, uint32_t *n, uint64_t src, uint32_t spitch, uint32_t sx, uint32_t sy, uint32_t dst,
-    uint32_t dpitch, uint32_t dx, uint32_t w, uint32_t h)
+a52g_r2d_scale(uint32_t *q, uint32_t *n, uint64_t src, uint32_t spitch, uint32_t sx, uint32_t sy, uint32_t sw, uint32_t sh,
+    uint32_t dst, uint32_t dpitch, uint32_t dx, uint32_t w, uint32_t h)
 {
+	uint32_t filter = sw != w || sh != h ? A52G_R2D_FILTER : 0;
 	uint32_t cntl = (0xfu << 20) | (A52G_FMT6_8888_UNORM << 8) | (A52G_R2D_UNORM8 << 24);
 	uint32_t k = *n;
 	q[k++] = a52g_pkt4(A6XX_RB_2D_BLIT_CNTL, 1u); q[k++] = cntl;
@@ -2084,11 +2093,11 @@ a52g_r2d_rect(uint32_t *q, uint32_t *n, uint64_t src, uint32_t spitch, uint32_t 
 	q[k++] = a52g_pkt4(A6XX_SP_2D_DST_FORMAT, 1u); q[k++] = (A52G_FMT6_8888_UNORM << 3) | (0xfu << 12);
 	q[k++] = a52g_pkt4(A6XX_RB_2D_UNKNOWN_8C01, 1u); q[k++] = 0;
 	q[k++] = a52g_pkt4(A6XX_SP_PS_2D_SRC_INFO, 5u);
-	q[k++] = A52G_FMT6_8888_UNORM | (1u << 20) | (1u << 22); q[k++] = (sx + w) | ((sy + h) << 15);
+	q[k++] = A52G_FMT6_8888_UNORM | filter | (1u << 20) | (1u << 22); q[k++] = (sx + sw) | ((sy + sh) << 15);
 	q[k++] = (uint32_t)src; q[k++] = (uint32_t)(src >> 32); q[k++] = (spitch >> 6) << 9;
 	q[k++] = a52g_pkt4(A6XX_RB_2D_DST_INFO, 4u); q[k++] = A52G_FMT6_8888_UNORM; q[k++] = dst; q[k++] = 0;
 	q[k++] = dpitch >> 6;
-	q[k++] = a52g_pkt4(A6XX_GRAS_2D_SRC_TL_X, 4u); q[k++] = sx << 8; q[k++] = (sx + w - 1u) << 8; q[k++] = sy << 8; q[k++] = (sy + h - 1u) << 8;
+	q[k++] = a52g_pkt4(A6XX_GRAS_2D_SRC_TL_X, 4u); q[k++] = sx << 8; q[k++] = (sx + sw - 1u) << 8; q[k++] = sy << 8; q[k++] = (sy + sh - 1u) << 8;
 	q[k++] = a52g_pkt4(A6XX_GRAS_2D_DST_TL, 2u); q[k++] = dx; q[k++] = (dx + w - 1u) | ((h - 1u) << 16);
 	q[k++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[k++] = A52G_EV_LABEL;
 	q[k++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
@@ -2097,6 +2106,13 @@ a52g_r2d_rect(uint32_t *q, uint32_t *n, uint64_t src, uint32_t spitch, uint32_t 
 	q[k++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
 	q[k++] = a52g_pkt4(A6XX_RB_DBG_ECO_CNTL, 1u); q[k++] = 0;
 	*n = k;
+}
+
+static void
+a52g_r2d_rect(uint32_t *q, uint32_t *n, uint64_t src, uint32_t spitch, uint32_t sx, uint32_t sy, uint32_t dst,
+    uint32_t dpitch, uint32_t dx, uint32_t w, uint32_t h)
+{
+	a52g_r2d_scale(q, n, src, spitch, sx, sy, w, h, dst, dpitch, dx, w, h);
 }
 
 static void
@@ -2109,12 +2125,34 @@ a52g_r2d_copy(uint32_t *q, uint32_t *n, uint32_t src, uint32_t dst, uint32_t w, 
  * multiple of 64: even and odd rows go separately with twice the pitch, and the odd ones
  * start 32 bytes (8 pixels) early, at a multiple of 64. */
 static void
+a52g_rows(uint32_t *q, uint32_t *n, uint64_t src, uint32_t pitch, uint32_t x, uint32_t dst, uint32_t rows)
+{
+	const uint32_t row = A52Q_UI_STRIDE, w = A52Q_UI_WIDTH, h = rows / 2u;
+	a52g_r2d_rect(q, n, src, 2u * pitch, x, 0, dst, 2u * row, 0, w, h);
+	a52g_r2d_rect(q, n, src + pitch, 2u * pitch, x, 0, dst + row - 32u, 2u * row, 8u, w, h);
+}
+
+static void
 a52g_frame_rows(uint32_t *q, uint32_t *n, uint64_t src, uint32_t pitch, uint32_t x, uint32_t y)
 {
-	const uint32_t row = A52Q_UI_STRIDE, w = A52Q_UI_WIDTH, h = A52Q_UI_HEIGHT / 2u;
-	src += (uint64_t)y * pitch;
-	a52g_r2d_rect(q, n, src, 2u * pitch, x, 0, GVA_SHADOW, 2u * row, 0, w, h);
-	a52g_r2d_rect(q, n, src + pitch, 2u * pitch, x, 0, GVA_SHADOW + row - 32u, 2u * row, 8u, w, h);
+	a52g_rows(q, n, src + (uint64_t)y * pitch, pitch, x, GVA_SHADOW, A52Q_UI_HEIGHT);
+}
+
+/* V89r39: the whole 1125x2436 picture at (x, y), scaled to the panel. Each band is written to
+ * the fit buffer, leaves the colour cache, and is then copied into the shadow's rows. */
+static void
+a52g_fit_rows(uint32_t *q, uint32_t *n, uint64_t src, uint32_t pitch, uint32_t x, uint32_t y, uint32_t ccu, uint32_t seq)
+{
+	const uint32_t sh = A52G_FIT_H / 2u, dh = A52Q_UI_HEIGHT / 2u;
+	for (uint32_t band = 0; band < 2u; ++band) {
+		a52g_r2d_scale(q, n, src + (uint64_t)(y + band * sh) * pitch, pitch, x, 0, A52G_FIT_W, sh, GVA_FIT, A52G_FIT_PITCH,
+		    0, A52Q_UI_WIDTH, dh);
+		q[(*n)++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[(*n)++] = A52G_EV_PC_CCU_FLUSH_COLOR;
+		q[(*n)++] = ccu; q[(*n)++] = 0; q[(*n)++] = seq;
+		q[(*n)++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[(*n)++] = A52G_EV_CACHE_INVALIDATE;
+		q[(*n)++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
+		a52g_rows(q, n, GVA_FIT, A52G_FIT_PITCH, 0, GVA_SHADOW + band * dh * A52Q_UI_STRIDE, dh);
+	}
 }
 
 /* Copy a byte range (multiple of 4, both ends 4 KiB aligned) as 1024-px rows
@@ -2209,6 +2247,8 @@ a52g_map_gpu_range(uint32_t table, uint32_t gva, uint64_t base, uint64_t bytes, 
  * per-word-unique pattern, including the tail row and no overrun. Step 22
  * waits for AppleCLCD to register its shadow, maps it and the panel buffer
  * for the GPU, flushes the GPU TLB, then hands presenting to push(). */
+unsigned a52q_gpu_disp(unsigned bit);
+
 static bool
 a52g_phase9(void)
 {
@@ -2267,6 +2307,18 @@ a52g_phase9(void)
 		a52g_log("A52GPU: present mapping failed\n");
 		return false;
 	}
+	if (a52q_gpu_disp(64u)) {
+		vm_offset_t fit = 0;
+		bool ok = kmem_alloc(kernel_map, &fit, round_page(A52G_FIT_BYTES), KMA_DATA | KMA_ZERO | KMA_PERMANENT,
+		    VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS;
+		if (ok) {
+			flush_dcache64((addr64_t)fit, (unsigned)round_page(A52G_FIT_BYTES), FALSE);
+			ok = a52g_map_gpu_range(POOL_PRESENT_L3 + 0x2000u * A52G_PRESENT_TABLES, GVA_FIT, fit, round_page(A52G_FIT_BYTES), true);
+		}
+		a52f.fit = ok;
+		a52g_log("A52DISP: whole %ux%u picture scaled to %ux%u: %s\n", A52G_FIT_W, A52G_FIT_H, A52Q_UI_WIDTH,
+		    A52Q_UI_HEIGHT, ok ? "GPU" : "NO GPU BUFFER, CPU only");
+	}
 	uint32_t c = SMMU_CB((uint32_t)a52g.gcb);
 	__asm__ volatile ("dsb sy" ::: "memory");
 	a52g_wr(a52g.smmu, c + CB_TLBIALL, 0);
@@ -2320,7 +2372,8 @@ a52m_bad_address(uint32_t fsr)
 /* V89r35 boot-arg a52qdisp, one bit per change: 1 wait for the GPU before the CPU copies
  * a finished frame, 2 fixed 60 Hz ticks, 4 start the panel copy while the panel link is
  * idle, 8 refresh the panel at every tick (a52q_ui_refresh_tune). V89r36: 16 the panel's
- * own 60 Hz mode, 32 the GPU copies the finished frame (a52q_gpu_frame). */
+ * own 60 Hz mode, 32 the GPU copies the finished frame (a52q_gpu_frame). V89r39: 64 the
+ * whole iOS picture is scaled to the panel instead of cut off at the edges. */
 unsigned a52q_gpu_disp(unsigned bit);
 unsigned
 a52q_gpu_disp(unsigned bit)
@@ -2369,7 +2422,7 @@ bool
 a52q_gpu_frame_ready(void)
 {
 	return a52q_gpu_disp(32u) && __atomic_load_n(&a52p.state, __ATOMIC_ACQUIRE) == 1 && a52p.checked >= 3u &&
-	       a52m.ready && !a52m.hung && !a52f.bad;
+	       a52m.ready && !a52m.hung && !a52f.bad && (a52f.fit || !a52q_gpu_disp(64u));
 }
 
 bool a52q_gpu_frame_done(uint32_t seq);
@@ -2402,6 +2455,28 @@ a52q_gpu_frame_is_gpu(void)
 	return __atomic_load_n(&a52f.gpu, __ATOMIC_ACQUIRE);
 }
 
+/* A scaled pixel mixes neighbours: each colour must lie within those of the 3x3 pixels around
+ * its place in the surface (2 steps of rounding allowed). */
+static bool
+a52g_fit_pixel(uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y, uint32_t px, uint32_t py, uint32_t d)
+{
+	uint32_t cx = (2u * px + 1u) * A52G_FIT_W / (2u * A52Q_UI_WIDTH), cy = (2u * py + 1u) * A52G_FIT_H / (2u * A52Q_UI_HEIGHT);
+	for (unsigned c = 0; c < 32u; c += 8u) {
+		uint32_t lo = 255u, hi = 0, v = (d >> c) & 255u;
+		for (uint32_t j = cy ? cy - 1u : 0; j <= cy + 1u && j < A52G_FIT_H; ++j) {
+			for (uint32_t i = cx ? cx - 1u : 0; i <= cx + 1u && i < A52G_FIT_W; ++i) {
+				uint32_t s = (*(const volatile uint32_t *)(cpu + (uint64_t)(y + j) * pitch + 4u * (x + i)) >> c) & 255u;
+				lo = s < lo ? s : lo;
+				hi = s > hi ? s : hi;
+			}
+		}
+		if (v + 2u < lo || v > hi + 2u) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /* The first pictures are compared with the surface; one wrong pixel ends it for good. */
 static bool
 a52g_frame_check(uint32_t seq, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y)
@@ -2414,14 +2489,14 @@ a52g_frame_check(uint32_t seq, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32
 	bool done = a52q_gpu_frame_done(seq);
 	uint32_t wrong = 0, varied = 0, first = 0;
 	flush_dcache64((addr64_t)(uintptr_t)a52p.shadow, (unsigned)a52p.bytes, FALSE);
-	flush_dcache64((addr64_t)(cpu + (uint64_t)y * pitch), A52Q_UI_HEIGHT * pitch, FALSE);
+	flush_dcache64((addr64_t)(cpu + (uint64_t)y * pitch), (a52f.fit ? A52G_FIT_H : A52Q_UI_HEIGHT) * pitch, FALSE);
 	for (uint32_t i = 0; i < 4096u; ++i) {
 		uint32_t py = (i * 1201u) % A52Q_UI_HEIGHT, px = (i * 769u) % A52Q_UI_WIDTH;
 		uint32_t s = *(const volatile uint32_t *)(cpu + (uint64_t)(y + py) * pitch + 4u * (x + px));
 		uint32_t d = *(const volatile uint32_t *)((uintptr_t)a52p.shadow + (uint64_t)py * A52Q_UI_STRIDE + 4u * px);
 		first = i ? first : s;
 		varied += s != first;
-		wrong += s != d;
+		wrong += a52f.fit ? !a52g_fit_pixel(cpu, pitch, x, y, px, py, d) : s != d;
 	}
 	++a52f.tries;
 	a52f.good += done && !wrong && varied > 64u;
@@ -2438,11 +2513,11 @@ uint32_t a52q_gpu_frame(uint64_t src, uintptr_t cpu, uint32_t pitch, uint32_t x,
 uint32_t
 a52q_gpu_frame(uint64_t src, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t y)
 {
-	uint32_t q[160], n = 0;
+	uint32_t q[320], n = 0;
 	uint32_t ccu = GVA_GPU + POOL_SCRATCH + SCRATCH_CCU_TS, ts = GVA_GPU + POOL_SCRATCH + SCRATCH_FRAME_TS;
 	uint64_t t0 = mach_absolute_time(), ns = 0;
 	if (!a52q_gpu_frame_ready() || !a52f.gpu || (src & 63u) || (pitch & 63u) || pitch > 0x4000u ||
-	    4u * ((uint64_t)x + A52Q_UI_WIDTH) > pitch || y > 0x1000u) {
+	    4u * ((uint64_t)x + (a52f.fit ? A52G_FIT_W : A52Q_UI_WIDTH)) > pitch || y > 0x1000u) {
 		return 0;
 	}
 	(void)a52q_v2_wait(a52f.client, 100000000ull);
@@ -2453,7 +2528,11 @@ a52q_gpu_frame(uint64_t src, uintptr_t cpu, uint32_t pitch, uint32_t x, uint32_t
 	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 1u); q[n++] = A52G_EV_CACHE_INVALIDATE;
 	q[n++] = a52g_pkt7(A52G_CP_WAIT_FOR_IDLE, 0);
 	q[n++] = a52g_pkt4(A6XX_RB_CCU_CNTL, 1u); q[n++] = A52G_RB_CCU_CNTL_BYPASS;
-	a52g_frame_rows(q, &n, src, pitch, x, y);
+	if (a52f.fit) {
+		a52g_fit_rows(q, &n, src, pitch, x, y, ccu, seq);
+	} else {
+		a52g_frame_rows(q, &n, src, pitch, x, y);
+	}
 	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_EV_PC_CCU_FLUSH_COLOR; q[n++] = ccu; q[n++] = 0; q[n++] = seq;
 	q[n++] = a52g_pkt7(A52G_CP_EVENT_WRITE, 4u); q[n++] = A52G_CACHE_FLUSH_TS; q[n++] = ts; q[n++] = 0; q[n++] = seq;
 	lck_mtx_lock(a52m.lock);
