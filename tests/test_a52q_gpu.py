@@ -354,8 +354,7 @@ class GpuProbeTests(unittest.TestCase):
     def test_level12_fast_pacing_only_for_proven_phases(self):
         self.assertIn('#define A52G_STEP_MS      31000u', self.body)
         self.assertIn('#define A52G_FAST_STEP_MS 2000u', self.body)
-        self.assertIn('if (ms == A52G_STEP_MS && a52g.fast) {', self.func('a52g_sleep'))
-        self.assertIn('if (ms == A52G_STEP_MS && a52g.quick) {', self.func('a52g_sleep'))
+        self.assertIn('ms = a52g_pause(ms, a52g.fast, a52g.quick);', self.func('a52g_sleep'))
         self.assertIn('a52g.fast = a52g.level >= 12;', self.body)
         p9 = self.func('a52g_phase9')
         self.assertLess(p9.index('a52g.fast = false;'), p9.index('step 21 next'))
@@ -594,6 +593,25 @@ int main(void) {
             c.write_text(main)
             subprocess.run([cc, '-Wall', '-Werror', '-o', str(exe), str(c)], check=True)
             subprocess.run([str(exe)], check=True)
+
+    def test_step_pause_c(self):
+        """The real pause choice, compiled and run (V89r37 only checked that the lines were there)."""
+        src = (A52Q / 'a52q_gpu.c').read_text(encoding='utf-8')
+        code = src[src.index('static unsigned\na52g_pause('):src.index('static void\na52g_sleep(unsigned ms)\n{')]
+        steps = '\n'.join(l for l in src.split('\n') if l.startswith('#define A52G_') and '_STEP_MS' in l)
+        main = """
+int main(void) {
+	assert(a52g_pause(31000, true, true) == 50 && a52g_pause(31000, false, true) == 50);
+	assert(a52g_pause(31000, true, false) == 2000 && a52g_pause(31000, false, false) == 31000);
+	assert(a52g_pause(1000, true, true) == 1000 && a52g_pause(2000, true, true) == 2000);
+	return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / 'p.c'
+            c.write_text('#include <assert.h>\n#include <stdbool.h>\n' + steps + '\n' + code + main)
+            subprocess.run([shutil.which('clang') or shutil.which('gcc') or self.skipTest('no C compiler'), '-Wall', '-Werror', '-o', str(Path(d) / 'p'), str(c)], check=True)
+            subprocess.run([str(Path(d) / 'p')], check=True)
 
     def test_meter_c(self):
         """The real clock and busy arithmetic, compiled and run."""

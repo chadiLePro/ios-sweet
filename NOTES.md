@@ -1,4 +1,19 @@
-# ACTIVE HANDOFF: V89r37 WRITTEN TO THE PHONE, TRIAL 15 NOT YET BOOTED (2026-12-29)
+# ACTIVE HANDOFF: TRIAL 15 (V89r37) DONE, FULL AUDIT AND PLAN WRITTEN (2026-12-29)
+
+Phone: TWRP, V89r37 installed, /var dirty after trial 15: 4c6f3893 (phone-backup/ios-var-after-metal15.hfs.img, equal to the
+phone). /var must be reset before another boot. Logs: phone-logs/metal15. Audit, Wi-Fi hardware and plan: docs/audit-v89r37.md.
+Observed:
+- Metal ready 48.6 s after power-on (before: 185-195 s), but AFTER iOS (39.3 s): the 30 s wait ran out and the kernel still
+  restarted backboardd and SpringBoard at 62 s. The user saw no circle.
+- Cause: a52g_sleep() applied the 2 s pause before the 50 ms one. Fixed as a52g_pause() with a test that runs it. NOT built
+  into a kernel, not on the phone.
+- 23 draws/s while moving. The drawing thread needs 27.2 ms CPU per frame; GPU busy 11-26 %. The CPU is the first limit.
+- ReportCrash + launchd use 42-55 % of all CPU time; mediaserverd started 41 times in 336 s, CommCenter 24 times.
+- User switched Reduce Transparency off and on during the trial, times unknown.
+Next: V89r38 with the pause fix; then the cause of the mediaserverd loop. User's brief of 2026-12-29: phases, Wi-Fi is a major
+priority, one change at a time, ask before every write, never touch modem calibration, IMEI or NV partitions.
+
+# OLDER: V89r37 AS WRITTEN FOR TRIAL 15 (2026-12-29)
 
 User asked for a faster iOS start, together with the measurement build. Written with the user's yes and
 read back in full: /var 5bf90d7a (VAR_VERIFIED), BOOT e2c8ed92 (BOOT_VERIFIED). One boot only, TWRP Reboot > System.

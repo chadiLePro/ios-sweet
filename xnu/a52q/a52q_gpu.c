@@ -552,16 +552,22 @@ extern void a52q_boot_gpu_done(int);
 
 static int a52g_sleep_chan;
 
+/* quick is asked first: in trial 15 (V89r37) fast came first and turned the step pause into
+ * 2 s, so quick never matched and the GPU was ready 40 s after the kernel started, too late. */
+static unsigned
+a52g_pause(unsigned ms, bool fast, bool quick)
+{
+	if (ms != A52G_STEP_MS) {
+		return ms;
+	}
+	return quick ? A52G_QUICK_STEP_MS : fast ? A52G_FAST_STEP_MS : ms;
+}
+
 static void
 a52g_sleep(unsigned ms)
 {
 	uint64_t deadline;
-	if (ms == A52G_STEP_MS && a52g.fast) {
-		ms = A52G_FAST_STEP_MS;
-	}
-	if (ms == A52G_STEP_MS && a52g.quick) {
-		ms = A52G_QUICK_STEP_MS;
-	}
+	ms = a52g_pause(ms, a52g.fast, a52g.quick);
 	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
 	(void)assert_wait_deadline(&a52g_sleep_chan, THREAD_UNINT, deadline);
 	(void)thread_block(THREAD_CONTINUE_NULL);
