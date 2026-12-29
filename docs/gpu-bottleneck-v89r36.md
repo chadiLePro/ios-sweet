@@ -44,7 +44,7 @@ draws/s when the scene is cheap (3..5 ms of GPU per frame, copies included).
    most gaps were 26..50 ms. Which CPU thread or wait fills the rest is NOT measured yet.
 4. Frame pacing. The panel copy runs on the display timer's thread and waits up to 10 ms for the GPU and the panel link, then for
    the client work queued before it. A copy over about 15.7 ms makes the timer skip a tick, and iOS gets no vsync then. In
-   normal use 41 % of the copies (1145 of 2787) ran into that 10 ms limit. Tick intervals are not logged yet.
+   normal use 41 % of the copies (1132 of 2774 at t=764) ran into that 10 ms limit. Tick intervals are not logged yet.
 5. Scheduler. The kernel treats the 6 small and 2 big cores as equal (A52CPU.cpp: one cluster), so the drawing thread can land on
    a small core. How often it does: not measured.
 6. Heavy scenes are also GPU limited: about 26 ms per draw at t=750. 60 fps there needs less GPU work, not a higher clock.
